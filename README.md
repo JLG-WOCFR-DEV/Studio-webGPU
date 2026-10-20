@@ -1,0 +1,193 @@
+# glass-lab — banc de verre WebGPU (three 0.185.1, TSL)
+
+Implémentation du plan v2.1 : un module verre TypeScript strict, sans React, et un banc de comparaison
+natif / custom. Ce dépôt contient le code, la suite de validation et ses résultats.
+
+## Contenu
+
+```
+src/glass/                 module livrable (dépend uniquement de three/webgpu + three/tsl)
+  GlassMaterial.ts         MeshPhysicalNodeMaterial dérivé ; transmissionNode toujours non nul
+  GlassLightingModel.ts    PhysicalLightingModel(transmission=false) + backdrop custom dans start()
+  transmissionNodes.ts     rayon de volume, dispersion Khronos, LOD, jitter Vogel+IGN, Beer-Lambert, Fresnel DFG
+  BackdropManager.ts       groupes, cibles HalfFloat+mips, passes clean/arrière, restauration try/finally
+  uniforms.ts, layers.ts, index.ts
+src/caustics/              module caustiques, séparé (dépend de src/glass pour lire ior/teinte)
+  CausticsManager.ts       cartes vues de la lumière, grille de rayons réfractée, splat additif, nœud récepteur
+src/gi/                    illumination globale temps réel (DDGI), séparée
+  DDGIVolume.ts            sondes tracées en compute, atlas irradiance/visibilité, branchement sur les matériaux
+  bvh.ts                   BVH triangles (SAH par bacs) parcouru sans pile (liens « miss »)
+src/bench/                 banc de mesure GPU (lots saturés)
+src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
+tools/                     build (esbuild), harnais Chromium headless, tests, captures
+shots/test-results.json    dernier résultat de la suite (19/19)
+```
+
+## Commandes
+
+```bash
+npm ci                       # three 0.185.1 épinglé exactement (lockfile)
+npx tsc -p .                 # typecheck strict (0 erreur)
+node tools/build.mjs         # dist/local.html (tests) + dist/artifact.html (CDN jsDelivr)
+node tools/serve.mjs . 5173 & node tools/tests.mjs
+```
+
+## Utilisation du module
+
+```ts
+import { GlassMaterial, BackdropManager, BACKDROP_ONLY_LAYER } from './glass';
+
+const manager = new BackdropManager(renderer);
+const mesh = new Mesh(geo, new GlassMaterial({ physical: { roughness: 0 }, glass: { thickness: 0.7, dispersion: 0.25 }, samples: 4 }));
+manager.addGroup(mesh, { backside: true, backsideThickness: 0.35 });   // une instance = un groupe
+
+renderer.setAnimationLoop(() => {
+  manager.capture(scene, camera);   // captures de tous les groupes, aucun rendu principal caché
+  renderer.render(scene, camera);   // l'unique rendu principal, fait par l'application
+});
+```
+
+## Résultats de validation (Chromium 141 headless, WebGPU SwiftShader)
+
+| Test | Résultat |
+|---|---|
+| T1 WGSL custom sans bicubique ni texture de viewport natives | PASS (natif : 4 `textureDimensions`, custom : 0) |
+| T2 copies de framebuffer natives en mode custom | PASS (custom 0, natif 1 par frame) |
+| T3 four blanc (fond + env blancs), custom vs natif, tolérance bilatérale | PASS, écart max 0 (samples 1 et 8+arrière) |
+| T3b décor réel, biais moyen custom − natif | PASS, +0.0002 en radiance linéaire |
+| T4 ior = 1 : déplacement UV et effet de la rugosité | PASS, déplacement < 6e-5 UV ; LOD identique à r = 0 et r = 0.6 |
+| T5 Beer-Lambert T(0), T(D), T(2D), D = ∞, composante nulle | PASS, (0.19995, 0.5, 0.7998) pour c = (0.2, 0.5, 0.8) |
+| T6 transmission 0→1→0, dispersion 0→2→0 sur une instance construite à 0 | PASS, images identiques au retour, 0 pipeline créé |
+| T7 isolation des groupes et ordre d'enregistrement | PASS, clean[A]/arrière[A] inchangés au bit près |
+| T8 restauration après erreur injectée et appel réentrant | PASS |
+| T9 création/resize/suppression ×4 | PASS, 19 textures avant et après |
+| T10 dépoli entre échelles de capture 1 et 0.5 | PASS, écart 0.0044 (heuristique du plan : 0.0193) |
+| T11 domaine public (D > 0 ou ∞, ior ≥ 1…) | PASS |
+| T12 capture clean partagée : G+1 captures au lieu de 2G, image identique au bit près | PASS |
+| T13 mips plafonnées (mipLevelCount GPU = 8) | PASS |
+| T14 sans flou : 8 échantillons ≡ 1 au bit près | PASS |
+| T15 caustiques : conservation de l'énergie du splat (poids unitaires) ; transmission physique (Fresnel ×2) | PASS, E moyen 0.997 ; énergie conservée 0.963 ; transmis 0.828 |
+| T16 caustiques à ior = 1 : carte uniforme sous le verre | PASS, médiane \|E−1\| 0.0044, 1.2 % des pixels > 0.02 |
+| T17 caustiques : focalisation et déplacement quand le soleil tourne de 90° | PASS, E max 4888, déplacement 1.03 unité |
+
+Aucune mesure de performance GPU n'est fournie : SwiftShader est un rasteriseur CPU. Le banc affiche le temps
+GPU par frame via les timestamp queries sur la machine de l'utilisateur.
+
+## Dragon (scène « Dragon », préréglage « Ambre »)
+
+Maillage du dragon de Stanford (91 k triangles), extrait du glTF Khronos `DragonAttenuation` par
+`tools/extract-dragon.py` vers `assets/dragon.bin` (2 Mo, positions 16 bits, normales 16 bits), chargé à la demande.
+Sur l'artefact il est servi en base64 (`dragon.b64.txt`) : l'hébergement ne sert pas de binaire brut.
+
+**Licence : pas libre de droits.** © 1996 Stanford University Computer Graphics Laboratory (nettoyage © 2017
+Morgan McGuire). Usage recherche et non commercial, crédit obligatoire (affiché dans le pied du panneau). Pas
+d'usage commercial ni d'intégration dans un produit vendu sans autorisation de Stanford. Stanford demande aussi
+de ne pas l'animer, le déformer ni lui appliquer d'opérations booléennes. Pour un produit : remplacer par un
+modèle CC0 ou CC-BY.
+
+## Caustiques (module séparé)
+
+```ts
+const caustics = new CausticsManager(renderer, { extent: 2.6, center: new Vector3(0, 0.5, 0), dispersion: true });
+floorMat.emissiveNode = caustics.receiverNode();     // récepteurs : + (E − 1) × diffus direct
+caustics.addSource(glassMesh);                       // GlassMaterial requis (ior, teinte, atténuation lus)
+// par frame, avant manager.capture() :
+caustics.update(scene, sunLight, objetsÀMasquer);
+```
+
+Principe : caméra orthographique de la lumière → cartes positions récepteurs, faces avant/arrière du verre
+(position, normale, ior, teinte). Une grille de `gridSize²` rayons est réfractée à l'entrée, sort par point fixe
+sur la carte des faces arrière (TIR → poids 0), atteint le récepteur par point fixe, et dépose
+`T1·T2·absorption·teinte × aire_source/aire_arrivée` en additif. Dispersion : trois grilles (ior ± Δ, Khronos).
+Le panneau du lab règle azimut, élévation, intensité, caustiques on/off et dispersion.
+
+Limites : une lumière directionnelle ; deux interfaces (pas de verre-dans-verre) ; une couche de récepteurs
+(la plus proche de la lumière) ; atténuation/dispersion globales lues sur la première source ; zone couverte
+fixe (`extent`) ; ombre de contact du lab masquée quand les caustiques sont actives (l'ombre vient des caustiques).
+
+## Illumination globale (DDGI, module séparé)
+
+Choix : **DDGI** (Majercik et al. 2019) plutôt que SSGI ou radiance cascades. Le SSGI ne voit que l'écran : il fuit
+en bord d'image et derrière les objets. Les radiance cascades 3D en espace monde restent du domaine de la recherche
+(mémoire, fuites des niveaux grossiers). Le DDGI est la solution temps réel éprouvée hors écran.
+WebGPU n'a pas de ray tracing matériel, donc les rayons parcourent un BVH logiciel en compute.
+
+```ts
+const gi = new DDGIVolume(renderer, { min, max, spacing: 0.5, rays: 96 });
+gi.applyTo(floorMat);                    // irradiance IBL diffuse remplacée par la GI (+ occlusion spéculaire)
+gi.setGeometry(opaqueMeshes);            // BVH + atlas d'albédo cuit depuis les matériaux (statique)
+// par frame : gi.update(scene, sun);   // tracé + mise à jour des atlas, bascules par uniforms (0 recompilation)
+```
+
+Par frame, chaque sonde lance R rayons (spirale de Fibonacci tournée au hasard). Au point touché :
+albédo × (soleil + rayon d'ombre + irradiance du volume à la frame précédente, ce qui donne des rebonds multiples
+par rétroaction). Un rayon perdu lit l'environnement. Atlas octaédriques : irradiance 8×8, visibilité 16×16
+(moments de distance, test de Chebyshev contre les fuites). Hystérésis 0,97 en rampe (moyenne exacte au départ),
+âge ramené à 3 quand le soleil ou l'environnement change.
+
+| Test | Résultat |
+|---|---|
+| T18 four blanc : sondes sans géométrie = π ; sol seul GI ≡ IBL | PASS, écart 0 ; rapports 1,000 |
+| T19 atelier : occlusion de l'environnement au pied du socle et du panneau vs décor seul ; rebond orangé | PASS, −15 % et −22 % ; sol libre −1 % ; R/B 1,41 contre 1,21 en IBL |
+| T20 temporel : bruit frame à frame ; 60 frames après rotation du soleil ≡ reconvergence à froid | PASS, variation 1,0 % ; écart 9,4 % contre 13,1 % entre deux reconvergences à froid (basse qualité, 48 rayons) |
+
+Limites : un seul soleil directionnel ; le verre n'est pas dans le BVH (la lumière qui le traverse relève des
+caustiques) ; géométrie statique (reconstruire le BVH après un déplacement) ; albédo diffus seulement au point
+touché ; un mur `MeshBasic` (non éclairé) émet sa couleur dans la GI ; tests sur SwiftShader en basse qualité
+(1 m, 48 rayons), sauf T19 en qualité nominale.
+
+**Bug corrigé au passage (caustiques)** : `normalWorld`/`normalView` sont des variables partagées que TSL
+initialise à leur premier usage. Lues pour la première fois dans une branche `select`, elles restaient nulles
+dans l'autre branche, et les récepteurs devenaient noirs quand les caustiques étaient coupées. Le calcul est
+maintenant fait hors de la branche.
+
+## Écarts au plan v2.1 (trouvés en implémentant)
+
+1. **LOD de rugosité (§6.4)** : `log2(texW) × r'` n'est pas invariant à l'échelle de capture (le flou double à
+   l'échelle 0.5). Remplacé par `r'·log2(W) + log2(texW/W)`, W = largeur du drawing buffer (≡ natif à l'échelle 1).
+2. **Jitter** : rayon exprimé en pixels du drawing buffer, réduit sous un effet de loupe
+   (`clamp(footprint, 0.2, 1)`), sinon la lentille agrandit le flou de 3 à 4×. [heuristique]
+3. **Passe arrière** : elle partageait `internalBlur` → flou appliqué deux fois. Le matériau arrière est fixé à
+   1 échantillon, sans jitter.
+4. **Faces arrière** : matériau séparé échangé pendant la passe (alternative C5) plutôt que muter `side` et la
+   texture lue. Aucune réaffectation par frame, uniforms partagés.
+5. **`dispersionNode`** non utilisé : le graphe custom lit son propre uniform, la dispersion native n'est jamais
+   construite.
+6. **Hors-image** : fondu vers l'UV écran seulement (pas de repli environnement).
+7. **MSAA des captures** : option ×4, désactivée par défaut (lisse les arêtes agrandies, mais ×~4 mémoire).
+8. **`depthWrite`** laissé à la valeur native (true).
+
+## Limites connues
+
+- Épaisseur estimée, pas d'intersection ; frontière visible là où le rayon avant sort de la silhouette arrière
+  (même classe d'artefact que la double passe native `DoubleSide`).
+- Technique écran : premier plan capturé, contenu hors image absent.
+- Un volume par groupe ; `BACKDROP_ONLY` global.
+- Les branches de debug (`debugView`) restent dans le shader du lab ; à retirer d'un build de production.
+
+## Environnement de test (contournements, pas dans le code livré)
+
+- La présentation d'un canvas WebGPU perd le device dans ce Chromium headless : le harnais remplace
+  `getContext('webgpu')` par une texture hors écran relue en PNG.
+- Ce Chromium 141 connaît une ancienne forme de `GPUTextureViewDescriptor.swizzle` : le harnais retire le champ.
+- `readRenderTargetPixelsAsync` (r185) renvoie des lignes alignées sur 256 octets sauf la dernière : géré dans le lab.
+
+## Performance mesurée (v2.2, RTX 40 Ada, Chrome 155, lots saturés)
+
+Détail : `shots/bench-v22.md`. Méthode : N frames soumises d'affilée puis `onSubmittedWorkDone` (toutes passes,
+copies et mips comprises). La première méthode (timestamp queries) est abandonnée : elle ignore copies et mips
+et laisse le GPU baisser sa fréquence entre deux frames.
+
+- G1 : +0.51 ms (1440p et 4K) — budget 2.5 ms tenu avec ~5× de marge sur ce GPU.
+- Capture clean partagée : G4 +1.81 → +0.97 ms en 4K (−47 %), G2 +0.91 → +0.67 ms. Coût marginal par groupe ≈ 0.15 ms (4K).
+- Plafond de mips (8) : gain non démontré, sous le bruit ; conservé (mémoire, pas de coût mesurable).
+- Sans flou interne, 8 échantillons coûtent comme 1 (raccourci par branche uniform).
+- Natif : moins cher en 1440p (+0.22 ms), à égalité en 4K ; le custom se justifie par ses fonctions, pas par la performance.
+- Un seul GPU haut de gamme mesuré : à requalifier sur une carte milieu de gamme.
+
+### v2.3 : caustiques et GI (détail : `shots/bench-v23.md`)
+
+- Caustiques RGB, recalculées à chaque frame : +0.58 ms (1440p), +0.53 ms (4K) ; blanches : +0.42/+0.34 ms.
+  En scène statique, ne recalculer que si la lumière ou un verre bouge ramène ce coût à zéro.
+- GI DDGI (2040 sondes × 96 rayons) : +0.43 ms, identique en 1440p et en 4K (coût en compute, pas en pixels).
+- Pile complète (verre G1 + caustiques RGB + GI) : +1.54 ms (1440p), +1.86 ms (4K) sur la référence sans verre.

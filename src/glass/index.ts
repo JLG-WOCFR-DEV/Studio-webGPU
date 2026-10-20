@@ -1,0 +1,6 @@
+export { GlassMaterial, GLASS_SAMPLE_VARIANTS, type GlassMaterialOptions, type GlassSamples } from './GlassMaterial.js';
+export { GlassLightingModel } from './GlassLightingModel.js';
+export { BackdropManager, GlassGroup, type GlassGroupOptions } from './BackdropManager.js';
+export { buildGlassBackdrop, type BackdropInputs } from './transmissionNodes.js';
+export { createGlassUniforms, GLASS_DEFAULTS, GlassDebugView, type GlassParams, type GlassUniforms } from './uniforms.js';
+export { BACKDROP_ONLY_LAYER } from './layers.js';

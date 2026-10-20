@@ -1,0 +1,12 @@
+<!doctype html><html><body style="margin:0"><script type="importmap">{"imports":{"three":"/node_modules/three/build/three.webgpu.js","three/webgpu":"/node_modules/three/build/three.webgpu.js","three/tsl":"/node_modules/three/build/three.tsl.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<script type="module">
+import * as T from 'three/webgpu';
+const q = new URLSearchParams(location.search);
+const r = new T.WebGPURenderer({antialias: q.has('aa')}); await r.init(); r.setSize(400,300); document.body.append(r.domElement);
+const s = new T.Scene(); const c = new T.PerspectiveCamera(40, 4/3, .1, 100); c.position.z = 4;
+s.add(new T.Mesh(new T.SphereGeometry(1, 32, 16), new T.MeshStandardNodeMaterial({color: 0xff8800})));
+s.add(new T.DirectionalLight(0xffffff, 2));
+if (q.has('env')) { const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js'); s.environment = new T.PMREMGenerator(r).fromScene(new RoomEnvironment(), 0.04).texture; }
+let n = 0; r.setAnimationLoop(() => { r.render(s, c); n++; document.title = 'frames ' + n; });
+setInterval(() => console.log('frames', n), 3000);
+</script></body></html>

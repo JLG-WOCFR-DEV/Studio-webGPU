@@ -1,0 +1,23 @@
+import { open } from './harness.mjs';
+const { browser, page } = await open({ w: 320, h: 200, qs: '?nots&noloop&gi=low' });
+const r = await page.evaluate(async () => {
+  const L = window.__lab; L.setCaustics(false); L.setMode('custom'); L.setScene('atelier');
+  const V = L.camera.position.constructor, sun = L.scene.children.find((c) => c.isDirectionalLight);
+  const q = L.renderer.backend.device.queue;
+  const n = L.gi.stats.probes, ids = Array.from({ length: 24 }, (_, k) => Math.floor((k + 0.5) * n / 24)), d = new V(0.3, 0.8, 0.5).normalize();
+  const read = async () => (await Promise.all(ids.map((i) => L.gi.readProbe(i, d)))).map((x) => x[1]);
+  const rel = (A, B) => { let e = 0, m = 0; A.forEach((x, k) => { e = Math.max(e, Math.abs(x - B[k])); m = Math.max(m, B[k]); }); return +(e / m).toFixed(4); };
+  const out = {};
+  L.gi.reset(); L.gi.update(L.scene, sun, 1); await q.onSubmittedWorkDone(); const s1 = await read();
+  L.gi.reset(); L.gi.update(L.scene, sun, 1); await q.onSubmittedWorkDone(); const s2 = await read();
+  out.single = rel(s1, s2);
+  L.gi.reset(); L.gi.update(L.scene, sun, 60); await q.onSubmittedWorkDone(); const b1 = await read();
+  L.gi.reset(); L.gi.update(L.scene, sun, 60); await q.onSubmittedWorkDone(); const b2 = await read();
+  out.batch60 = rel(b1, b2);
+  const sep = async () => { L.gi.reset(); for (let i = 0; i < 60; i++) { L.gi.update(L.scene, sun, 1); await q.onSubmittedWorkDone(); } return read(); };
+  const c1 = await sep(), c2 = await sep();
+  out.sep60 = rel(c1, c2); out.batchVsSep = rel(b1, c1);
+  out.vals = c1.map((x) => +x.toFixed(3));
+  return out;
+});
+console.log(JSON.stringify(r)); await browser.close();

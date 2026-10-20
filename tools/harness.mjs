@@ -1,0 +1,95 @@
+// Harnais de test : Chromium headless + WebGPU SwiftShader.
+// Deux contournements de L'ENVIRONMENT DE TEST (pas du code livré) :
+//  1. La présentation d'un canvas WebGPU perd le device immédiatement dans ce Chromium headless
+//     ("A valid external Instance reference no longer exists") alors que le rendu hors écran marche.
+//     → getContext('webgpu') renvoie un faux contexte dont getCurrentTexture() est une texture
+//       hors écran ; les captures PNG sont relues depuis cette texture (sortie réelle de three).
+//  2. Ce Chromium 141 connaît une ancienne forme de GPUTextureViewDescriptor.swizzle ; three r185
+//     passe la chaîne 'rgba' → on retire ce champ.
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+import zlib from 'node:zlib';
+
+function initScript() {
+  const origView = GPUTexture.prototype.createView;
+  GPUTexture.prototype.createView = function (d) {
+    if (d && typeof d.swizzle === 'string') { d = { ...d }; delete d.swizzle; }
+    return origView.call(this, d);
+  };
+  const origGet = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, opts) {
+    if (type !== 'webgpu') return origGet.call(this, type, opts);
+    const canvas = this;
+    const ctx = {
+      canvas, _cfg: null, _tex: null,
+      configure(cfg) { this._cfg = cfg; },
+      unconfigure() { this._cfg = null; },
+      getConfiguration() { return this._cfg; },
+      getCurrentTexture() {
+        const { device, format } = this._cfg;
+        if (!this._tex || this._tex.width !== canvas.width || this._tex.height !== canvas.height) {
+          this._tex?.destroy();
+          this._tex = device.createTexture({ size: [canvas.width, canvas.height], format,
+            usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+        }
+        return this._tex;
+      },
+    };
+    window.__fakeCtx = ctx;
+    return ctx;
+  };
+  window.__readCanvas = async () => {
+    const ctx = window.__fakeCtx; const tex = ctx._tex; const device = ctx._cfg.device;
+    const w = tex.width, h = tex.height, bpr = Math.ceil(w * 4 / 256) * 256;
+    const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: tex }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
+    device.queue.submit([enc.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const src = new Uint8Array(buf.getMappedRange()); const out = new Uint8Array(w * h * 4);
+    const bgra = ctx._cfg.format.startsWith('bgra');
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * bpr + x * 4, o = (y * w + x) * 4;
+      out[o] = src[i + (bgra ? 2 : 0)]; out[o + 1] = src[i + 1]; out[o + 2] = src[i + (bgra ? 0 : 2)]; out[o + 3] = 255;
+    }
+    buf.unmap(); buf.destroy();
+    let s = ''; for (let i = 0; i < out.length; i += 0x8000) s += String.fromCharCode(...out.subarray(i, i + 0x8000));
+    return { w, h, b64: btoa(s) };
+  };
+}
+
+function crc32(buf) {
+  let c, crc = 0xffffffff;
+  for (let n = 0; n < buf.length; n++) { c = (crc ^ buf[n]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+export function writePNG(path, w, h, rgba) {
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; rgba.copy(raw, y * (w * 4 + 1) + 1, y * w * 4, (y + 1) * w * 4); }
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  fs.writeFileSync(path, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
+export async function open({ w = 960, h = 540, qs = '?nots&noloop' } = {}) {
+  const browser = await chromium.launch({
+    executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
+    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'],
+  });
+  const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
+  await page.addInitScript(initScript);
+  const logs = [];
+  const t0 = Date.now();
+  page.on('console', (m) => { const t = m.text(); if (!/TUNNEL|404|experimental/.test(t)) logs.push(`${((Date.now() - t0) / 1000).toFixed(1)}s [${m.type()}] ${t.slice(0, 400)}`); });
+  page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+  await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/local.html` + qs);
+  await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 300000 });
+  return { browser, page, logs };
+}
+
+/** Rend une frame (boucle arrêtée) et écrit la sortie réelle du canvas en PNG. */
+export async function snap(page, path) {
+  await page.evaluate(async () => { window.__lab.renderOnce(); await window.__lab.renderer.backend.device.queue.onSubmittedWorkDone(); });
+  const { w, h, b64 } = await page.evaluate(() => window.__readCanvas());
+  writePNG(path, w, h, Buffer.from(b64, 'base64'));
+}

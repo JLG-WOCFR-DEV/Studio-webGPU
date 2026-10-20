@@ -1,0 +1,13 @@
+import { open, snap } from './harness.mjs';
+const qs = process.argv[3] ?? '?nots&noloop&gi=low';
+const { browser, page, logs } = await open({ w: 800, h: 500, qs });
+const sceneName = process.argv[2] ?? 'atelier';
+await page.evaluate(async (s) => { const L = window.__lab; L.setCaustics(true); L.setMode('custom'); L.setScene(s); await L.convergeGI(40); }, sceneName);
+await page.evaluate(() => window.__lab.setGI(true));
+await snap(page, `shots/gi-${sceneName}-on.png`);
+await page.evaluate(() => window.__lab.setCamera([1.2, 3.6, 4.6], [0, 0.3, 0]));
+await snap(page, `shots/gi-${sceneName}-top-on.png`);
+await page.evaluate(() => window.__lab.setGI(false));
+await snap(page, `shots/gi-${sceneName}-top-off.png`);
+console.log(logs.filter((l) => /error|ERR/i.test(l)).slice(0, 10).join('\n'));
+await browser.close();

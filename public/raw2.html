@@ -1,0 +1,9 @@
+<!doctype html><html><body><script type=module>
+const log = (...a) => console.log(...a);
+const a = await navigator.gpu.requestAdapter(); log('adapter', !!a); const d = await a.requestDevice();
+d.lost.then((i) => log('LOST', i.reason, i.message));
+const t = d.createTexture({ size: [64, 64], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+let n = 0; for (let k = 0; k < 50; k++) { const e = d.createCommandEncoder(); const p = e.beginRenderPass({ colorAttachments: [{ view: t.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [1,0,0,1] }] }); p.end(); d.queue.submit([e.finish()]); n++; }
+await d.queue.onSubmittedWorkDone(); log('ok offscreen', n);
+setTimeout(async () => { await d.queue.onSubmittedWorkDone(); log('still ok after 3s'); }, 3000);
+</script></body></html>

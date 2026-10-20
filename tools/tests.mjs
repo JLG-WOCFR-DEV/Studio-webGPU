@@ -1,0 +1,403 @@
+// Suite de validation du plan v2.1 §11, exécutée dans Chromium headless (WebGPU SwiftShader).
+// Toutes les mesures numériques sont faites en LINÉAIRE (cible HalfFloat, avant tone mapping).
+import { open } from './harness.mjs';
+import fs from 'node:fs';
+
+const { browser, page, logs } = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+const results = [];
+const rec = (id, name, pass, detail) => { results.push({ id, name, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${id}  ${name}\n      ${JSON.stringify(detail)}`); };
+
+// ------------------------------------------------------------------ helpers côté page
+await page.evaluate(() => {
+  const L = window.__lab;
+  const C = [0, 1.03, 0];
+  window.__t = {
+    centerCam() { L.setCamera([0, 1.03, 4.0], C); },
+    projR(h) { const d = 4.0; return 0.85 / (d * Math.tan((L.camera.fov * Math.PI / 180) / 2)) * (h / 2); },
+    roi(img, frac) {
+      const { w, h, data } = img; const R = this.projR(h) * frac; const cx = w / 2, cy = h / 2;
+      const idx = [];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const dx = x + 0.5 - cx, dy = y + 0.5 - cy; if (dx * dx + dy * dy <= R * R) idx.push((y * w + x) * 4); }
+      return idx;
+    },
+    stats(img, idx) {
+      const s = [0, 0, 0], mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; let bad = 0;
+      for (const i of idx) for (let c = 0; c < 3; c++) { const v = img.data[i + c]; if (!Number.isFinite(v)) bad++; s[c] += v; mn[c] = Math.min(mn[c], v); mx[c] = Math.max(mx[c], v); }
+      return { n: idx.length, mean: s.map((v) => +(v / idx.length).toFixed(5)), min: mn.map((v) => +v.toFixed(5)), max: mx.map((v) => +v.toFixed(5)), nonFinite: bad };
+    },
+    cmp(a, b, idx, eAbs = 0.001, eRel = 0.01) {
+      let viol = 0, maxAbs = 0, sumSigned = 0, n = 0;
+      for (const i of idx) for (let c = 0; c < 3; c++) {
+        const d = a.data[i + c] - b.data[i + c]; const tol = eAbs + eRel * Math.abs(b.data[i + c]);
+        if (Math.abs(d) > tol) viol++; maxAbs = Math.max(maxAbs, Math.abs(d)); sumSigned += d; n++;
+      }
+      return { violFrac: +(viol / n).toFixed(5), maxAbs: +maxAbs.toFixed(5), meanSigned: +(sumSigned / n).toFixed(6), samples: n };
+    },
+    fullIdx(img) { const idx = []; for (let i = 0; i < img.w * img.h; i++) idx.push(i * 4); return idx; },
+    maxAbsArr(a, b) { let m = 0; for (let i = 0; i < a.data.length; i++) m = Math.max(m, Math.abs(a.data[i] - b.data[i])); return m; },
+  };
+});
+const ev = (fn, arg) => page.evaluate(fn, arg);
+await ev(() => { window.__lab.setCaustics(false); window.__lab.setGI(false); });
+
+const BASE = { ior: 1.5, thickness: 0.5, dispersion: 0, transmission: 1, roughness: 0, internalBlur: 0, clearcoat: 0, iridescence: 0,
+  attenuationInfinite: true, color: '#ffffff', samples: 1, backside: false, distortion: 0, envMapIntensity: 1, specularIntensity: 1, metalness: 0 };
+
+// ------------------------------------------------------------------ T1 WGSL
+{
+  const r = await ev(async () => {
+    const L = window.__lab; L.setMode('custom'); L.setScene('boule'); L.applyPreset('clair'); L.renderOnce();
+    const c = (await L.shader(0, 'custom')).fragmentShader, n = (await L.shader(0, 'native')).fragmentShader;
+    const count = (s, re) => (s.match(re) || []).length;
+    return {
+      custom: { textureDimensions: count(c, /textureDimensions/g), bicubicWeights: count(c, /0\.1666/g), glassLodSamples: count(c, /glassLod\s*\)/g), textures: count(c, /texture_2d</g) },
+      native: { textureDimensions: count(n, /textureDimensions/g), bicubicWeights: count(n, /0\.1666/g), textures: count(n, /texture_2d</g) },
+    };
+  });
+  rec('T1', 'WGSL custom sans chemin de transmission natif (bicubique/viewport)', r.custom.textureDimensions === 0 && r.custom.bicubicWeights === 0 && r.custom.glassLodSamples > 0 && r.native.textureDimensions > 0, r);
+}
+
+// ------------------------------------------------------------------ T2 copies de framebuffer
+{
+  const r = await ev(async () => {
+    const L = window.__lab; const R = L.renderer; let copies = 0;
+    const orig = R.copyFramebufferToTexture.bind(R);
+    R.copyFramebufferToTexture = (...a) => { copies++; return orig(...a); };
+    await L.renderLinear('custom'); const customCopies = copies; copies = 0;
+    await L.renderLinear('native'); const nativeCopies = copies;
+    R.copyFramebufferToTexture = orig;
+    return { customCopies, nativeCopies };
+  });
+  rec('T2', 'Aucune copie native du framebuffer en mode custom (le natif en fait)', r.customCopies === 0 && r.nativeCopies > 0, r);
+}
+
+// ------------------------------------------------------------------ T3 énergie bilatérale
+for (const variant of [{ samples: 1, backside: false }, { samples: 8, backside: true }]) {
+  const r = await ev(async ([base, v]) => {
+    const L = window.__lab, T = window.__t;
+    L.setScene('boule'); L.set({ ...base, ...v }); T.centerCam(); L.energyScene(true);
+    const n = await L.renderLinear('native'); const c = await L.renderLinear('custom');
+    const idx = T.roi(n, 0.85);
+    const out = { native: T.stats(n, idx), custom: T.stats(c, idx), cmp: T.cmp(c, n, idx) };
+    L.energyScene(false);
+    return out;
+  }, [BASE, variant]);
+  const ok = r.cmp.violFrac <= 0.01 && Math.abs(r.cmp.meanSigned) <= 0.002 && r.custom.nonFinite === 0;
+  rec('T3', `Énergie vs natif, fond+env blancs, tolérance bilatérale 0.001+1% (samples ${variant.samples}, backside ${variant.backside})`, ok, r);
+}
+
+// ------------------------------------------------------------------ T3b biais sur décor réel
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t;
+    L.setScene('boule'); L.set({ ...base, backdropScale: 1.0 }); T.centerCam();
+    const n = await L.renderLinear('native'); const c = await L.renderLinear('custom');
+    const idx = T.roi(n, 0.85);
+    return { native: T.stats(n, idx).mean, custom: T.stats(c, idx).mean, cmp: T.cmp(c, n, idx, 0.01, 0.05) };
+  }, BASE);
+  // Images non identiques par construction (bilinéaire+LOD vs bicubique) : on vérifie l'absence de biais systématique.
+  const ok = Math.abs(r.cmp.meanSigned) <= 0.005;
+  rec('T3b', 'Décor réel, mêmes paramètres, capture ×1 : biais moyen custom − natif ≤ 0.005 (pas d’assombrissement/éclaircissement systématique)', ok, r);
+}
+
+// ------------------------------------------------------------------ T4 invariants ior = 1
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t;
+    L.setScene('boule'); L.set({ ...base, thickness: 1 }); T.centerCam(); L.debugScene(true);
+    L.set({ ior: 1.0 }); L.setDebugView(1); const d1 = await L.renderLinear('custom');
+    L.set({ ior: 1.5 }); const d15 = await L.renderLinear('custom');
+    const idx = T.roi(d1, 0.9);
+    // LOD à ior = 1 : la rugosité ne doit rien changer
+    L.set({ ior: 1.0, roughness: 0.0 }); L.setDebugView(2); const l0 = await L.renderLinear('custom');
+    L.set({ ior: 1.0, roughness: 0.6 }); const l6 = await L.renderLinear('custom');
+    L.set({ ior: 1.5, roughness: 0.6 }); const l6b = await L.renderLinear('custom');
+    L.setDebugView(0); L.debugScene(false);
+    return { displacement_ior1: T.stats(d1, idx), displacement_ior15: T.stats(d15, idx), lod_ior1_r0: T.stats(l0, idx).mean, lod_ior1_r06: T.stats(l6, idx).mean, lod_ior15_r06: T.stats(l6b, idx).mean };
+  }, BASE);
+  // vue 1 = |uv_réfracté − uv_écran| × 50 ; seuil 5e-3 ⇒ < 1e-4 en UV (≈ 0,05 px sur 540 px) : précision flottante
+  const ok = Math.max(...r.displacement_ior1.max.slice(0, 2)) < 5e-3 && r.displacement_ior15.mean[0] > 0.05
+    && Math.abs(r.lod_ior1_r0[0] - r.lod_ior1_r06[0]) < 1e-3 && r.lod_ior15_r06[0] > r.lod_ior1_r06[0] + 0.05;
+  rec('T4', 'ior = 1 : aucun déplacement, rugosité sans effet sur le LOD (sensibilité vérifiée à ior 1.5)', ok, r);
+}
+
+// ------------------------------------------------------------------ T5 Beer-Lambert
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t;
+    L.setScene('boule'); L.set(base); T.centerCam(); L.debugScene(true); L.setDebugView(3);
+    const g = L.objects[0].custom.material.glass;
+    g.attenuationColor.value.setRGB(0.2, 0.5, 0.8); g.attenuationDistance.value = 1.0; g.attenuationEnabled.value = 1;
+    const out = {};
+    for (const Lm of [0, 1, 2]) { g.debugLength.value = Lm; const img = await L.renderLinear('custom'); out[`L${Lm}`] = T.stats(img, T.roi(img, 0.3)).mean; }
+    g.attenuationColor.value.setRGB(0.05, 0.05, 0.05); g.attenuationEnabled.value = 0; g.debugLength.value = 2;
+    { const img = await L.renderLinear('custom'); out.infinite_darkColor_L2 = T.stats(img, T.roi(img, 0.3)).mean; }
+    g.attenuationColor.value.setRGB(0.0, 0.5, 1.0); g.attenuationEnabled.value = 1; g.debugLength.value = 1;
+    { const img = await L.renderLinear('custom'); out.zeroComponent_L1 = T.stats(img, T.roi(img, 0.3)); }
+    g.debugLength.value = -1; L.setDebugView(0); L.debugScene(false);
+    return out;
+  }, BASE);
+  const near = (a, e) => a.every((v, i) => Math.abs(v - e[i]) <= 2e-3 + 0.01 * e[i]);
+  const ok = near(r.L0, [1, 1, 1]) && near(r.L1, [0.2, 0.5, 0.8]) && near(r.L2, [0.04, 0.25, 0.64]) && near(r.infinite_darkColor_L2, [1, 1, 1]) && r.zeroComponent_L1.nonFinite === 0;
+  rec('T5', 'Beer-Lambert : T(0)=1, T(D)=c, T(2D)=c², D=∞ → 1, composante nulle sans NaN', ok, r);
+}
+
+// ------------------------------------------------------------------ T6 transitions sans recompilation
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t; const B = L.renderer.backend;
+    let pipelines = 0; const orig = B.createRenderPipeline.bind(B); B.createRenderPipeline = (...a) => { pipelines++; return orig(...a); };
+    L.set({ ...base, transmission: 0 }); L.setScene('boule'); T.centerCam();     // instance CONSTRUITE à transmission 0
+    const m = L.objects[0].custom.material, back = L.objects[0].group.back;
+    const A = await L.renderLinear('custom');
+    const v0 = [m.version, back.version]; const p0 = pipelines;
+    L.set({ transmission: 1 }); const Bimg = await L.renderLinear('custom');
+    L.set({ transmission: 0 }); const Cimg = await L.renderLinear('custom');
+    const p1 = pipelines;
+    L.set({ transmission: 1, dispersion: 0 }); const D0 = await L.renderLinear('custom');
+    L.set({ dispersion: 2 }); const D2 = await L.renderLinear('custom');
+    L.set({ dispersion: 0 }); const D0b = await L.renderLinear('custom');
+    const p2 = pipelines; const v1 = [m.version, back.version];
+    B.createRenderPipeline = orig;
+    const full = T.fullIdx(A);
+    return {
+      transmission_0_vs_0: T.maxAbsArr(A, Cimg), transmission_0_vs_1_meanDiff: T.cmp(Bimg, A, full).meanSigned,
+      dispersion_0_vs_0: T.maxAbsArr(D0, D0b), dispersion_0_vs_2_maxDiff: T.maxAbsArr(D0, D2),
+      materialVersions_before: v0, materialVersions_after: v1, newPipelines_during_transitions: [p1 - p0, p2 - p1],
+    };
+  }, BASE);
+  const ok = r.transmission_0_vs_0 <= 1e-3 && Math.abs(r.transmission_0_vs_1_meanDiff) > 1e-3 && r.dispersion_0_vs_0 <= 1e-3 && r.dispersion_0_vs_2_maxDiff > 1e-3
+    && r.materialVersions_before.join() === r.materialVersions_after.join() && r.newPipelines_during_transitions.every((n) => n === 0);
+  rec('T6', 'transmission 0→1→0 et dispersion 0→2→0 : images identiques au retour, 0 pipeline créé, version inchangée', ok, r);
+}
+
+// ------------------------------------------------------------------ T7 isolation des groupes
+{
+  const r = await ev(async () => {
+    const L = window.__lab, T = window.__t;
+    L.applyPreset('clair'); L.setScene('deux'); L.setCamera([0, 1.2, 4.2], [0, 0.64, 0]);
+    const M1 = await L.renderLinear('custom');
+    const c0 = await L.readGroupTarget(0, 'clean'), b0 = await L.readGroupTarget(0, 'backside');
+    L.objects[1].custom.material.color.setRGB(1, 0, 1);                      // teinte forte sur B
+    await L.renderLinear('custom');
+    const c1 = await L.readGroupTarget(0, 'clean'), b1 = await L.readGroupTarget(0, 'backside');
+    L.objects[1].custom.material.color.set(L.objects[1].tint);
+    const M1b = await L.renderLinear('custom');
+    L.reverseGroups();                                                        // ordre d'enregistrement inversé
+    const M2 = await L.renderLinear('custom');
+    const bindOk = L.objects.every((o) => o.custom.material.backdropTextureNode.value === (o.group.options.backside ? o.group.backsideTarget.texture : o.group.clean.texture));
+    return { cleanA_change_when_B_tinted: T.maxAbsArr(c0, c1), backsideA_change_when_B_tinted: T.maxAbsArr(b0, b1), main_order_AB_vs_BA: T.maxAbsArr(M1b, M2), main_repeat: T.maxAbsArr(M1, M1b), faceAvantLitSaCible: bindOk };
+  });
+  const ok = r.cleanA_change_when_B_tinted === 0 && r.backsideA_change_when_B_tinted === 0 && r.main_order_AB_vs_BA <= 1e-3 && r.faceAvantLitSaCible;
+  rec('T7', 'Groupes indépendants : teinter B ne touche pas clean[A]/backside[A] ; ordre A/B sans effet', ok, r);
+}
+
+// ------------------------------------------------------------------ T8 restauration et réentrance
+{
+  const r = await ev(async () => {
+    const L = window.__lab; const M = L.manager, S = L.scene, Cam = L.camera, R = L.renderer;
+    L.setScene('deux'); L.setMode('custom');
+    const snap = () => ({ vis: L.objects.map((o) => o.custom.visible), mats: L.objects.map((o) => o.custom.material === o.group.front), mask: Cam.layers.mask, bg: S.background, rt: R.getRenderTarget() });
+    const before = snap();
+    let err1 = null; M.debugFailAfterMutation = true; try { M.capture(S, Cam); } catch (e) { err1 = e.message; } M.debugFailAfterMutation = false;
+    const after1 = snap();
+    // Réentrance : une capture déclenchée pendant une capture
+    const victim = S.children.find((c) => c.isGroup && c.children.length > 1); const wall = victim.children[0];
+    let err2 = null; wall.onBeforeRender = () => { wall.onBeforeRender = () => {}; M.capture(S, Cam); };
+    try { M.capture(S, Cam); } catch (e) { err2 = e.message; } wall.onBeforeRender = () => {};
+    const after2 = snap();
+    let err3 = null; try { M.capture(S, Cam); } catch (e) { err3 = e.message; }  // le verrou ne doit pas rester pris
+    const eq = (a, b) => a.vis.join() === b.vis.join() && a.mats.join() === b.mats.join() && a.mask === b.mask && a.bg === b.bg && a.rt === b.rt;
+    return { err1, err2, err3, restoredAfterInjected: eq(before, after1), restoredAfterReentrant: eq(before, after2), mats: after2.mats, vis: after2.vis };
+  });
+  const ok = !!r.err1 && /réentrant/.test(r.err2 || '') && r.err3 === null && r.restoredAfterInjected && r.restoredAfterReentrant;
+  rec('T8', 'Restauration try/finally après erreur injectée et après appel réentrant ; verrou libéré', ok, r);
+}
+
+// ------------------------------------------------------------------ T9 cycle de vie / resize
+{
+  const r = await ev(async () => {
+    const L = window.__lab, R = L.renderer;
+    const size = () => { const [x, y] = L.dbSize(); return { x, y }; };
+    L.setScene('boule'); await L.renderLinear('custom');
+    const tex0 = R.info.memory.textures;
+    const s0 = size(); const W = s0.x, H = s0.y;
+    for (let k = 0; k < 4; k++) {
+      L.setScene('deux'); await L.renderLinear('custom');
+      R.setSize(W / 2 + 37 * k, H / 2 + 11 * k, false); await L.renderLinear('custom');
+      L.setScene('boule'); await L.renderLinear('custom');
+      R.setSize(W, H, false);
+    }
+    await L.renderLinear('custom'); await L.renderLinear('custom');
+    const tex1 = R.info.memory.textures;
+    const g = L.objects[0].group; const s1 = size();
+    return { texturesBefore: tex0, texturesAfter: tex1, cleanSize: [g.clean.width, g.clean.height], expectedClean: [Math.round(s1.x * 0.75), Math.round(s1.y * 0.75)], backsideSize: [g.backsideTarget.width, g.backsideTarget.height], expectedBackside: [Math.round(s1.x * 0.5), Math.round(s1.y * 0.5)] };
+  });
+  const ok = r.texturesAfter === r.texturesBefore && r.cleanSize.join() === r.expectedClean.join() && r.backsideSize.join() === r.expectedBackside.join();
+  rec('T9', 'Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle', ok, r);
+}
+
+// ------------------------------------------------------------------ T10 invariance d'échelle du dépoli
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t;
+    L.setScene('boule'); L.set({ ...base, roughness: 0.35, backside: false, backdropScale: 1.0 }); T.centerCam();
+    const nat = await L.renderLinear('native');
+    const c100 = await L.renderLinear('custom');
+    L.set({ backdropScale: 0.5 }); const c50 = await L.renderLinear('custom');
+    // Heuristique du plan v2.1 §6.4 (lodRough = r'·log2(texW)) : on la simule en forçant refSize = texSize
+    const m = L.objects[0].custom.material; m.backdropRefSize.value.copy(m.backdropSize.value);
+    const L50 = await (async () => { L.renderer.setRenderTarget(null); const img = await L.renderLinear('custom'); return img; })();
+    L.set({ backdropScale: 1.0 }); await L.renderLinear('custom'); m.backdropRefSize.value.copy(m.backdropSize.value);
+    const L100 = await L.renderLinear('custom');
+    const idx = T.roi(c100, 0.8);
+    const mad = (a, b) => { let s = 0; for (const i of idx) for (let k = 0; k < 3; k++) s += Math.abs(a.data[i + k] - b.data[i + k]); return +(s / (idx.length * 3)).toFixed(5); };
+    return { corrige: { scale1_vs_scale05: mad(c100, c50), natif_vs_scale1: mad(nat, c100), natif_vs_scale05: mad(nat, c50) },
+             heuristiquePlan: { scale1_vs_scale05: mad(L100, L50), natif_vs_scale05: mad(nat, L50) } };
+  }, BASE);
+  const ok = r.corrige.scale1_vs_scale05 < r.heuristiquePlan.scale1_vs_scale05 && r.corrige.natif_vs_scale05 < r.heuristiquePlan.natif_vs_scale05;
+  rec('T10', 'Dépoli : écart entre échelles de capture 1 et 0.5 (LOD corrigé vs heuristique du plan v2.1)', ok, r);
+}
+
+// ------------------------------------------------------------------ T11 domaine des paramètres
+{
+  const r = await ev(() => {
+    const L = window.__lab; const m = L.objects[0].custom.material; const tries = {};
+    const t = (k, f) => { try { f(); tries[k] = 'accepté'; } catch (e) { tries[k] = 'refusé'; } };
+    t('attenuationDistance=0', () => m.setGlassParams({ attenuationDistance: 0 }));
+    t('attenuationDistance=-1', () => m.setGlassParams({ attenuationDistance: -1 }));
+    t('attenuationDistance=Infinity', () => m.setGlassParams({ attenuationDistance: Infinity }));
+    t('ior=0.9', () => m.setIOR(0.9));
+    t('ior=NaN', () => m.setIOR(NaN));
+    t('dispersion=-0.1', () => m.setGlassParams({ dispersion: -0.1 }));
+    t('transmission=1.2', () => m.setGlassParams({ transmission: 1.2 }));
+    t('samples=3', () => { m.samples = 3; });
+    return tries;
+  });
+  const ok = r['attenuationDistance=0'] === 'refusé' && r['attenuationDistance=-1'] === 'refusé' && r['attenuationDistance=Infinity'] === 'accepté'
+    && r['ior=0.9'] === 'refusé' && r['ior=NaN'] === 'refusé' && r['dispersion=-0.1'] === 'refusé' && r['transmission=1.2'] === 'refusé' && r['samples=3'] === 'refusé';
+  rec('T11', 'Domaine public validé à l’affectation (D>0 ou ∞, ior ≥ 1, dispersion ≥ 0, samples ∈ {1,4,8,16})', ok, r);
+}
+
+// ------------------------------------------------------------------ T12 capture clean partagée
+{
+  const r = await ev(async () => {
+    const L = window.__lab, T = window.__t, M = L.manager, R = L.renderer;
+    L.applyPreset('clair'); L.setScene('deux'); L.setCamera([0, 1.2, 4.2], [0, 0.64, 0]);
+    M.options.shareClean = true; L.reverseGroups(); L.reverseGroups();
+    let calls = 0; const orig = R.render.bind(R); R.render = (...a) => { calls++; return orig(...a); };
+    await L.renderLinear('custom'); const sharedCalls = calls - 1; // −1 : rendu principal
+    R.render = orig;
+    const sameTarget = L.objects[0].group.clean === L.objects[1].group.clean;
+    const sharedImg = await L.renderLinear('custom');
+    M.options.shareClean = false; L.reverseGroups(); L.reverseGroups();
+    calls = 0; R.render = (...a) => { calls++; return orig(...a); };
+    const soloImg = await L.renderLinear('custom'); const soloCalls = calls - 1;
+    R.render = orig;
+    const soloCount = M.cleanCaptureCount;
+    M.options.shareClean = true; L.reverseGroups(); L.reverseGroups();
+    return { capturesParFrame_partage: sharedCalls, capturesParFrame_solo: soloCalls, cibleClean_identique: sameTarget, cleanCount_solo: soloCount, cleanCount_partage: M.cleanCaptureCount, image_partage_vs_solo_maxAbs: T.maxAbsArr(sharedImg, soloImg) };
+  });
+  const ok = r.capturesParFrame_partage === 3 && r.capturesParFrame_solo === 4 && r.cibleClean_identique && r.cleanCount_solo === 2 && r.cleanCount_partage === 1 && r.image_partage_vs_solo_maxAbs === 0;
+  rec('T12', 'Capture clean partagée : G+1 captures au lieu de 2G, image identique au bit près au mode non partagé', ok, r);
+}
+
+// ------------------------------------------------------------------ T13 plafond de mips
+{
+  const r = await ev(async () => {
+    const L = window.__lab; const M = L.manager, B = L.renderer.backend;
+    L.setScene('boule'); await L.renderLinear('custom');
+    const g = L.objects[0].group;
+    const lv = (rt) => B.get(rt.texture)?.texture?.mipLevelCount;
+    const full = (rt) => Math.floor(Math.log2(Math.max(rt.width, rt.height))) + 1;
+    const out = { clean: [lv(g.clean), full(g.clean)], backside: [lv(g.backsideTarget), full(g.backsideTarget)], uniformFront: L.objects[0].custom.material.backdropMipCount.value };
+    M.options.maxMipLevels = 0; L.setScene('boule'); await L.renderLinear('custom');
+    const g2 = L.objects[0].group; out.sansPlafond = [lv(g2.clean), full(g2.clean)];
+    M.options.maxMipLevels = 8; L.setScene('boule'); await L.renderLinear('custom');
+    return out;
+  });
+  const ok = r.clean[0] === Math.min(8, r.clean[1]) && r.backside[0] === Math.min(8, r.backside[1]) && r.uniformFront === r.backside[0] && r.sansPlafond[0] === r.sansPlafond[1];
+  rec('T13', 'Mips plafonnées à 8 niveaux sur le GPU (mipLevelCount) et uniform de LOD cohérent ; 0 = chaîne complète', ok, r);
+}
+
+// ------------------------------------------------------------------ T14 raccourci sans flou interne
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t;
+    L.setScene('boule'); L.set({ ...base, internalBlur: 0, samples: 1, dispersion: 0.5, backside: true }); T.centerCam();
+    const s1 = await L.renderLinear('custom');
+    L.set({ samples: 8 }); const s8 = await L.renderLinear('custom');
+    const wgsl = (await L.shader(0, 'custom')).fragmentShader;
+    return { s1_vs_s8_sansFlou_maxAbs: T.maxAbsArr(s1, s8), brancheUniform: /if\s*\(\s*\(?\s*object\.nodeUniform\d+\s*>\s*0\.0/.test(wgsl) || wgsl.includes('> 0.0 )') };
+  }, BASE);
+  const ok = r.s1_vs_s8_sansFlou_maxAbs === 0;
+  rec('T14', 'internalBlur = 0 : 8 échantillons ≡ 1 échantillon au bit près (une seule lecture via branche uniform)', ok, r);
+}
+
+// ------------------------------------------------------------------ T15–T17 caustiques
+await ev(() => window.__lab.setCaustics(true, false));
+const causMean = `async (L) => { const m = await L.readCausticMap(); let s = 0; const n = m.w * m.h; for (let i = 0; i < n; i++) s += m.data[i * 4 + 1]; return s / n; }`;
+{
+  const r = await ev(async (code) => {
+    const mean = eval(code);
+    const L = window.__lab, C = L.caustics;
+    L.setScene('boule'); L.applyPreset('clair'); L.set({ attenuationInfinite: true, dispersion: 0 }); L.setLight(-37, 50);
+    C.debugUnitWeight.value = 1; const unit = await mean(L);
+    C.debugUnitWeight.value = 0; const phys = await mean(L);
+    // fraction de la carte couverte par le verre (vue d'origine des rayons)
+    C.debugOrigin.value = 1; const m = await L.readCausticMap(); C.debugOrigin.value = 0;
+    let glass = 0, tir = 0; for (let i = 0; i < m.w * m.h; i++) { if (m.data[i*4+1] > 0.5) glass++; if (m.data[i*4+2] > 0.5) tir++; }
+    const gf = glass / (m.w * m.h);
+    return { E_moyen_poidsUnitaires: +unit.toFixed(5), E_moyen_physique: +phys.toFixed(5), fractionVerre: +gf.toFixed(4), pixelsReflexionTotaleSphere: tir,
+             energieTransmiseParLeVerre: +((phys - (1 - gf)) / gf).toFixed(4), energieConserveeSplat: +((unit - (1 - gf)) / gf).toFixed(4) };
+  }, causMean);
+  const ok = r.energieConserveeSplat > 0.95 && r.energieConserveeSplat < 1.01 && r.energieTransmiseParLeVerre > 0.75 && r.energieTransmiseParLeVerre < r.energieConserveeSplat && r.pixelsReflexionTotaleSphere < 50;
+  rec('T15', 'Caustiques : conservation de l’énergie du splat (poids unitaires) et transmission physique plausible (Fresnel ×2)', ok, r);
+}
+{
+  const r = await ev(async () => {
+    const L = window.__lab, C = L.caustics;
+    L.setScene('boule'); L.applyPreset('clair'); L.set({ attenuationInfinite: true, dispersion: 0, color: '#ffffff' }); L.setLight(-37, 50);
+    L.objects[0].custom.material.setIOR(1.0);
+    const m = await L.readCausticMap();
+    L.caustics.debugOrigin.value = 1; const o = await L.readCausticMap(); L.caustics.debugOrigin.value = 0;
+    const errs = []; let mx = 0;
+    for (let i = 0; i < m.w * m.h; i++) { const e = Math.abs(m.data[i * 4 + 1] - 1); mx = Math.max(mx, e); if (o.data[i * 4 + 1] > 0.5) errs.push(e); }
+    errs.sort((a, b) => a - b);
+    const q = (p) => errs[Math.min(errs.length - 1, Math.floor(p * errs.length))];
+    const over = errs.filter((e) => e > 0.02).length / errs.length;
+    L.applyPreset('clair');
+    return { pixelsVerre: errs.length, ecartMedian: +q(0.5).toFixed(5), ecartP99: +q(0.99).toFixed(5), ecartMax: +mx.toFixed(4), fractionAuDela002: +over.toFixed(4) };
+  });
+  const ok = r.ecartMedian < 0.005 && r.fractionAuDela002 < 0.03;
+  rec('T16', 'Caustiques à ior = 1 : carte uniforme sous le verre (médiane |E − 1| < 0,005 ; < 3 % des pixels au-delà de 0,02)', ok, r);
+}
+{
+  const r = await ev(async () => {
+    const L = window.__lab;
+    L.setScene('boule'); L.applyPreset('clair'); L.set({ attenuationInfinite: true, dispersion: 0 });
+    const centroid = async () => {
+      const E = await L.readCausticMap();
+      const R = await (async () => { const raw = await L.renderer.readRenderTargetPixelsAsync(L.caustics.receivers, 0, 0, E.w, E.h); return raw; })();
+      const stride = (R.length - E.w * 4) / (E.h - 1);
+      let sx = 0, sz = 0, sw = 0, mx = 0;
+      for (let y = 0; y < E.h; y++) for (let x = 0; x < E.w; x++) {
+        const v = E.data[(y * E.w + x) * 4 + 1]; mx = Math.max(mx, v);
+        if (v > 3) { const o = y * stride + x * 4; sx += R[o] * v; sz += R[o + 2] * v; sw += v; }
+      }
+      return { x: sx / sw, z: sz / sw, max: mx };
+    };
+    L.setLight(-37, 50); const a = await centroid();
+    L.setLight(53, 50); const b = await centroid();
+    return { foyerA: { x: +a.x.toFixed(3), z: +a.z.toFixed(3), Emax: +a.max.toFixed(1) }, foyerB: { x: +b.x.toFixed(3), z: +b.z.toFixed(3), Emax: +b.max.toFixed(1) }, deplacement: +Math.hypot(a.x - b.x, a.z - b.z).toFixed(3) };
+  });
+  const ok = r.foyerA.Emax > 20 && r.foyerB.Emax > 20 && r.deplacement > 0.1;
+  rec('T17', 'Caustiques : focalisation (E max > 20) et la tache se déplace quand le soleil tourne de 90°', ok, r);
+}
+await ev(() => window.__lab.setCaustics(false));
+
+const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
+fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
+console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);
+if (pageErrors.length) console.log('Erreurs page :\n' + pageErrors.join('\n'));
+await browser.close();

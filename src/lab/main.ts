@@ -1,0 +1,739 @@
+import {
+  WebGPURenderer, Scene, PerspectiveCamera, OrthographicCamera, Color, Mesh, Group, PMREMGenerator,
+  MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SphereGeometry, BoxGeometry,
+  TorusKnotGeometry, PlaneGeometry, CylinderGeometry, IcosahedronGeometry, DirectionalLight, AmbientLight,
+  DoubleSide, FrontSide, BackSide, RenderTarget, HalfFloatType, DataUtils, Vector3, ACESFilmicToneMapping,
+  TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D,
+} from 'three/webgpu';
+import {
+  Fn, uv, vec2, vec3, vec4, float, floor, fract, mod, mix, step, smoothstep, length, max, normalize, uniform,
+  texture, normalViewGeometry, faceDirection, mx_noise_vec3, positionWorld, time, sin,
+} from 'three/tsl';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { GlassMaterial, BackdropManager, BACKDROP_ONLY_LAYER, type GlassGroup, type GlassSamples } from '../glass/index.js';
+import { Panel, type Control } from './ui.js';
+import { DDGIVolume } from '../gi/DDGIVolume.js';
+import { loadDragon, DRAGON_CREDIT } from './dragon.js';
+import { CausticsManager } from '../caustics/CausticsManager.js';
+
+// ============================================================================ paramètres
+type Mode = 'native' | 'split' | 'custom';
+type SceneName = 'boule' | 'cube' | 'noeud' | 'plaque' | 'deux' | 'revelateur' | 'atelier' | 'dragon';
+type PresetName = 'clair' | 'demo' | 'depoli' | 'gel' | 'ambre';
+
+interface Params {
+  ior: number; thickness: number; dispersion: number; transmission: number; color: string;
+  attenuationColor: string; attenuationDistance: number; attenuationInfinite: boolean;
+  roughness: number; metalness: number; clearcoat: number; clearcoatRoughness: number;
+  iridescence: number; iridescenceIOR: number; envMapIntensity: number; specularIntensity: number;
+  internalBlur: number; samples: GlassSamples; distortion: number; distortionScale: number; temporalDistortion: number;
+  backside: boolean; backsideThickness: number; backdropScale: number; backsideScale: number;
+  nativeDoubleSide: boolean;
+  captureMSAA: boolean;
+}
+
+const PRESETS: Record<PresetName, Params> = {
+  clair: {
+    ior: 1.5, thickness: 0.7, dispersion: 0.25, transmission: 1, color: '#ffffff',
+    attenuationColor: '#e9f7f2', attenuationDistance: 3, attenuationInfinite: false,
+    roughness: 0, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, iridescence: 0, iridescenceIOR: 1.3,
+    envMapIntensity: 1, specularIntensity: 1, internalBlur: 0, samples: 4, distortion: 0, distortionScale: 0.6,
+    temporalDistortion: 0.2, backside: true, backsideThickness: 0.35, backdropScale: 0.75, backsideScale: 0.5,
+    nativeDoubleSide: false, captureMSAA: false,
+  },
+  demo: {
+    ior: 1.25, thickness: 2.2, dispersion: 6.5, transmission: 1, color: '#c9ffa1',
+    attenuationColor: '#ffffff', attenuationDistance: 0.5, attenuationInfinite: true,
+    roughness: 0, metalness: 0, clearcoat: 0.2, clearcoatRoughness: 0, iridescence: 0.45, iridescenceIOR: 1.14,
+    envMapIntensity: 0.85, specularIntensity: 1, internalBlur: 0.47, samples: 8, distortion: 0, distortionScale: 0.3,
+    temporalDistortion: 0.2, backside: true, backsideThickness: 1.5, backdropScale: 0.75, backsideScale: 0.5,
+    nativeDoubleSide: false, captureMSAA: false,
+  },
+  depoli: {
+    ior: 1.5, thickness: 0.8, dispersion: 0.4, transmission: 1, color: '#ffffff',
+    attenuationColor: '#dde7f7', attenuationDistance: 3, attenuationInfinite: false,
+    roughness: 0.35, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.04, iridescence: 0, iridescenceIOR: 1.3,
+    envMapIntensity: 1, specularIntensity: 1, internalBlur: 0.12, samples: 8, distortion: 0, distortionScale: 0.6,
+    temporalDistortion: 0.2, backside: true, backsideThickness: 0.4, backdropScale: 0.75, backsideScale: 0.5,
+    nativeDoubleSide: false, captureMSAA: false,
+  },
+  // Ambre : la teinte vient du volume (Beer-Lambert), pas de la surface — les griffes fines restent claires.
+  ambre: {
+    ior: 1.5, thickness: 0.6, dispersion: 0.4, transmission: 1, color: '#ffffff',
+    attenuationColor: '#f2a530', attenuationDistance: 0.45, attenuationInfinite: false,
+    roughness: 0, metalness: 0, clearcoat: 0, clearcoatRoughness: 0, iridescence: 0, iridescenceIOR: 1.3,
+    envMapIntensity: 1, specularIntensity: 1, internalBlur: 0, samples: 4, distortion: 0, distortionScale: 0.6,
+    temporalDistortion: 0.2, backside: true, backsideThickness: 0.3, backdropScale: 0.75, backsideScale: 0.5,
+    nativeDoubleSide: false, captureMSAA: false,
+  },
+  gel: {
+    ior: 1.33, thickness: 1.4, dispersion: 1.5, transmission: 1, color: '#c4f1ff',
+    attenuationColor: '#7cc8e6', attenuationDistance: 2.4, attenuationInfinite: false,
+    roughness: 0.04, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.1, iridescence: 0.15, iridescenceIOR: 1.3,
+    envMapIntensity: 1, specularIntensity: 1, internalBlur: 0.15, samples: 8, distortion: 0.18, distortionScale: 1.2,
+    temporalDistortion: 0.25, backside: true, backsideThickness: 0.8, backdropScale: 0.75, backsideScale: 0.5,
+    nativeDoubleSide: false, captureMSAA: false,
+  },
+};
+
+const SCENES: readonly { value: SceneName; label: string }[] = [
+  { value: 'boule', label: 'Boule' }, { value: 'cube', label: 'Cube' }, { value: 'noeud', label: 'Nœud' },
+  { value: 'plaque', label: 'Plaque' }, { value: 'deux', label: 'Deux volumes' }, { value: 'revelateur', label: 'Révélateur' },
+  { value: 'atelier', label: 'Atelier (GI)' }, { value: 'dragon', label: 'Dragon' },
+];
+
+const qs0 = new URLSearchParams(location.search);
+const state = {
+  mode: (qs0.get('mode') as Mode | null) ?? 'split',
+  scene: 'boule' as SceneName,
+  preset: 'clair' as PresetName,
+  split: 0.5,
+  autoRotate: false,
+  thumbs: false,
+  caustics: true,
+  causticsDispersion: true,
+  gi: qs0.get('gi') !== 'off',
+  giBounce: true,
+  giSpecOcc: true,
+  lightAz: -37,
+  lightEl: 50,
+  debugView: 0,
+  P: structuredClone(PRESETS.clair),
+};
+
+// ============================================================================ renderer
+const viewport = document.getElementById('viewport') as HTMLElement;
+const canvasHost = document.getElementById('canvas-host') as HTMLElement;
+const status = document.getElementById('status') as HTMLElement;
+
+function fail(msg: string): never {
+  status.hidden = false;
+  status.textContent = msg;
+  throw new Error(msg);
+}
+
+if (!('gpu' in navigator)) fail('WebGPU n’est pas disponible dans ce navigateur. Ce banc vise WebGPU uniquement (pas de repli WebGL) : ouvrez-le dans Chrome, Edge ou Safari récent.');
+
+const query = new URLSearchParams(location.search);
+const renderer = new WebGPURenderer({ antialias: true, trackTimestamp: !query.has('nots') });
+try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
+if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Le renderer est retombé sur WebGL. Ce banc exige le backend WebGPU.');
+renderer.toneMapping = ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+canvasHost.append(renderer.domElement);
+
+const scene = new Scene();
+scene.background = new Color(0x1d1f24);
+const camera = new PerspectiveCamera(30, 1, 0.1, 100);
+camera.position.set(2.5, 1.75, 4.3);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.05, 0);
+controls.enableDamping = true;
+controls.minDistance = 2.5; controls.maxDistance = 14;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.update();
+
+const pmrem = new PMREMGenerator(renderer);
+const studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = studioEnv;
+scene.environmentIntensity = 0.6;
+
+const key = new DirectionalLight(0xfff4e6, 3.4); // soleil légèrement chaud, dominant face à l'environnement
+key.position.set(-3, 6, 4);
+scene.add(key);
+const ambient = new AmbientLight(0xffffff, 0.0); // toujours présent : garantit hasLights même en scène de test
+scene.add(ambient);
+
+const manager = new BackdropManager(renderer);
+const caustics = new CausticsManager(renderer, { extent: 2.6, center: new Vector3(0, 0.5, 0) });
+// GI : volume de sondes sur la zone utile du décor (le mur du fond et le sol au-delà restent couverts par le bord).
+const gi = new DDGIVolume(renderer, {
+  ...(query.get('gi') === 'low' ? { spacing: 1.0, rays: 48 } : {}),
+  ...(query.has('gis') ? { spacing: Number(query.get('gis')) } : {}),
+  ...(query.has('gir') ? { rays: Number(query.get('gir')) } : {}),
+});
+
+/** Meshes opaques tracés par la GI : tout sauf le verre, les ombres factices et les calques hors vue principale. */
+function giMeshes(): Mesh[] {
+  const glass = new Set<Object3D>(objects.flatMap((o) => [o.native, o.custom]));
+  const out: Mesh[] = [];
+  scene.traverse((o) => {
+    const m = o as Mesh;
+    if (!m.isMesh || glass.has(m) || m.userData.contactShadow || m.userData.noGI || !m.layers.isEnabled(0)) return;
+    out.push(m);
+  });
+  return out;
+}
+
+function updateGI(): void {
+  gi.enabled = state.gi;
+  gi.enabledU.value = state.gi ? 1 : 0;
+  gi.bounceU.value = state.giBounce ? 1 : 0;
+  gi.specOccU.value = state.giSpecOcc ? 1 : 0;
+  if (state.gi) gi.update(scene, key);
+}
+
+/** Lumière principale en coordonnées sphériques (azimut, élévation en degrés). */
+function applyLight(): void {
+  const el = state.lightEl * Math.PI / 180, az = state.lightAz * Math.PI / 180;
+  key.position.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(8);
+}
+
+function updateCaustics(): void {
+  // Les vraies ombres claires des caustiques remplacent les ombres de contact factices.
+  objRoot.traverse((o) => { if (o.userData.contactShadow) o.visible = !state.caustics; });
+  caustics.enabled = state.caustics;
+  caustics.options.dispersion = state.causticsDispersion;
+  caustics.update(scene, key, objects.flatMap((o) => [o.native, o.custom]));
+}
+
+// ============================================================================ décor (asymétrique)
+const decor = new Group();
+scene.add(decor);
+{
+  // Mur : damier + grille fine + repères colorés distincts (gauche rouge, droite bleu, haut jaune, bas vert)
+  const wallMat = new MeshBasicNodeMaterial();
+  wallMat.colorNode = Fn(() => {
+    const p = uv().mul(vec2(20.0, 10.0));
+    const c = mod(floor(p.x).add(floor(p.y)), 2.0);
+    const base = mix(vec3(0.62, 0.6, 0.56), vec3(0.11, 0.115, 0.13), c).toVar();
+    const f = fract(p.mul(4.0));
+    const line = step(0.92, max(f.x, f.y));
+    base.assign(mix(base, base.mul(0.55), line.mul(0.6)));
+    const u = uv();
+    base.assign(mix(base, vec3(0.75, 0.08, 0.05), step(u.x, 0.1)));
+    base.assign(mix(base, vec3(0.03, 0.18, 0.8), step(0.9, u.x)));
+    base.assign(mix(base, vec3(0.9, 0.62, 0.05), step(0.88, u.y).mul(step(0.3, u.x)).mul(step(u.x, 0.7))));
+    const disk = smoothstep(0.075, 0.07, length(u.sub(vec2(0.62, 0.3)).mul(vec2(1.75, 1.0))));
+    base.assign(mix(base, vec3(0.05, 0.55, 0.18), disk));
+    // Bande de texte fictive (traits fins) pour juger la netteté de la réfraction
+    const t = uv().mul(vec2(140.0, 8.0));
+    const glyph = step(0.55, fract(t.x.mul(0.37).add(sin(floor(t.x).mul(12.9898)).mul(43758.5)))).mul(step(0.45, fract(t.y)).mul(step(fract(t.y), 0.62)));
+    const band = step(0.42, u.y).mul(step(u.y, 0.5)).mul(step(0.18, u.x)).mul(step(u.x, 0.82));
+    base.assign(mix(base, vec3(0.92, 0.92, 0.9), glyph.mul(band)));
+    return base;
+  })();
+  const wall = new Mesh(new PlaneGeometry(20, 10), wallMat);
+  wall.position.set(0, 4.2, -3.4);
+  decor.add(wall);
+
+  const floorMat = new MeshStandardNodeMaterial({ roughness: 0.85, metalness: 0 });
+  floorMat.emissiveNode = caustics.receiverNode();
+  gi.applyTo(floorMat);
+  floorMat.colorNode = Fn(() => {
+    const p = uv().mul(20.0);
+    const c = mod(floor(p.x).add(floor(p.y)), 2.0);
+    return mix(vec3(0.34, 0.33, 0.31), vec3(0.17, 0.17, 0.18), c);
+  })();
+  const floorMesh = new Mesh(new PlaneGeometry(20, 20), floorMat);
+  floorMesh.rotation.x = -Math.PI / 2;
+  decor.add(floorMesh);
+}
+
+// Ombre de contact (décor, donc présente dans les captures)
+function contactShadow(radius: number, x = 0, z = 0): Mesh {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  m.colorNode = vec3(0.0);
+  m.opacityNode = smoothstep(0.5, 0.0, length(uv().sub(0.5))).pow(1.6).mul(0.75);
+  const s = new Mesh(new PlaneGeometry(radius * 2, radius * 2), m);
+  s.rotation.x = -Math.PI / 2; s.position.set(x, 0.003, z);
+  s.userData.contactShadow = true;
+  return s;
+}
+
+// ============================================================================ matériaux
+const nativeDistortion = uniform(0);
+const nativeDistScale = uniform(0.6);
+const nativeDistSpeed = uniform(0.2);
+
+function makeNativeMaterial(): MeshPhysicalNodeMaterial {
+  const m = new MeshPhysicalNodeMaterial({ transmission: 1 });
+  m.name = 'natif';
+  // Distorsion native via normalNode (espace vue), pour l'étape 0 : perturbe aussi les réflexions.
+  m.normalNode = Fn(() => {
+    const p = positionWorld.mul(nativeDistScale).add(vec3(0.0, time.mul(nativeDistSpeed), 0.0));
+    return normalize(normalViewGeometry.mul(faceDirection).add(mx_noise_vec3(p).mul(nativeDistortion)));
+  })();
+  return m;
+}
+
+interface GlassObj { native: Mesh; custom: Mesh; group: GlassGroup; tint: string | null }
+const objRoot = new Group();
+scene.add(objRoot);
+let objects: GlassObj[] = [];
+const disposables: { dispose(): void }[] = [];
+
+function applyParams(): void {
+  const P = state.P;
+  for (const o of objects) {
+    const n = o.native.material as MeshPhysicalNodeMaterial;
+    const g = o.custom.material as GlassMaterial;
+    const tint = o.tint ?? P.color;
+    for (const m of [n, g]) {
+      m.color.set(tint);
+      m.roughness = P.roughness; m.metalness = P.metalness;
+      m.clearcoat = P.clearcoat; m.clearcoatRoughness = P.clearcoatRoughness;
+      m.iridescence = P.iridescence; m.iridescenceIOR = P.iridescenceIOR;
+      m.envMapIntensity = P.envMapIntensity; m.specularIntensity = P.specularIntensity;
+    }
+    n.ior = P.ior; n.thickness = P.thickness; n.dispersion = P.dispersion; n.transmission = P.transmission;
+    n.attenuationColor.set(P.attenuationColor);
+    n.attenuationDistance = P.attenuationInfinite ? Infinity : P.attenuationDistance;
+    const side = P.nativeDoubleSide ? DoubleSide : FrontSide;
+    if (n.side !== side) { n.side = side; n.needsUpdate = true; }
+
+    g.setIOR(P.ior);
+    g.setGlassParams({
+      thickness: P.thickness, dispersion: P.dispersion, transmission: P.transmission, internalBlur: P.internalBlur,
+      attenuationColor: new Color(P.attenuationColor),
+      attenuationDistance: P.attenuationInfinite ? Infinity : P.attenuationDistance,
+      distortion: P.distortion, distortionScale: P.distortionScale, temporalDistortion: P.temporalDistortion,
+    });
+    g.samples = P.samples;
+    manager.setGroupOptions(o.group, {
+      backside: P.backside, backsideThickness: P.backsideThickness,
+      backdropResolutionScale: P.backdropScale, backsideResolutionScale: P.backsideScale,
+    });
+    g.glass.debugView.value = state.debugView;
+  }
+  nativeDistortion.value = P.distortion; nativeDistScale.value = P.distortionScale; nativeDistSpeed.value = P.temporalDistortion;
+}
+
+function addGlass(geo: BufferGeometry, place: (o: Object3D) => void, tint: string | null = null): GlassObj {
+  const native = new Mesh(geo, makeNativeMaterial());
+  const custom = new Mesh(geo, new GlassMaterial({ samples: state.P.samples }));
+  custom.name = 'glass';
+  native.name = 'native';
+  place(native); place(custom);
+  objRoot.add(native, custom);
+  const group = manager.addGroup(custom, { captureSamples: state.P.captureMSAA ? 4 : 1 });
+  caustics.addSource(custom);
+  const o: GlassObj = { native, custom, group, tint };
+  objects.push(o);
+  return o;
+}
+
+function clearScene(): void {
+  for (const o of objects) {
+    manager.removeGroup(o.group);
+    caustics.removeSource(o.custom);
+    (o.native.material as MeshPhysicalNodeMaterial).dispose();
+    (o.custom.material as GlassMaterial).dispose();
+  }
+  objects = [];
+  for (const d of disposables) d.dispose();
+  disposables.length = 0;
+  objRoot.clear();
+}
+
+function pedestal(r = 1.15, h = 0.18): void {
+  const geo = new CylinderGeometry(r, r * 1.04, h, 96);
+  const mat = new MeshStandardNodeMaterial({ color: 0x9a968e, roughness: 0.6, metalness: 0.0 }); // pierre claire : reçoit les caustiques
+  mat.emissiveNode = caustics.receiverNode();
+  gi.applyTo(mat);
+  const m = new Mesh(geo, mat); m.position.y = h / 2;
+  objRoot.add(m); disposables.push(geo, mat);
+}
+
+// Dragon : chargé à la demande (2 Mo), géométrie gardée en cache (jamais libérée avec la scène).
+const DRAGON_URL = (document.querySelector('meta[name="dragon-url"]') as HTMLMetaElement | null)?.content ?? 'dragon.bin';
+let dragonGeo: BufferGeometry | null = null;
+let dragonError: string | null = null;
+
+const footEl = document.querySelector('.panel-foot') as HTMLElement | null;
+const footDefault = footEl?.textContent ?? '';
+
+function buildScene(name: SceneName): void {
+  if (footEl) footEl.textContent = name === 'dragon' ? DRAGON_CREDIT : footDefault;
+  clearScene();
+  const keep = (g: BufferGeometry) => { disposables.push(g); return g; };
+  switch (name) {
+    case 'boule': {
+      pedestal();
+      addGlass(keep(new SphereGeometry(0.85, 128, 96)), (o) => o.position.set(0, 1.03, 0));
+      break;
+    }
+    case 'cube': {
+      pedestal();
+      addGlass(keep(new RoundedBoxGeometry(1.3, 1.3, 1.3, 8, 0.12)), (o) => { o.position.set(0, 1.05, 0); o.rotation.set(0.35, 0.65, 0.1); });
+      break;
+    }
+    case 'noeud': {
+      pedestal();
+      addGlass(keep(new TorusKnotGeometry(0.55, 0.2, 320, 48)), (o) => { o.position.set(0, 1.12, 0); o.rotation.set(0.2, 0.3, 0); });
+      break;
+    }
+    case 'plaque': {
+      objRoot.add(contactShadow(1.4, 0, 0.2));
+      addGlass(keep(new RoundedBoxGeometry(2.2, 1.5, 0.14, 4, 0.04)), (o) => { o.position.set(0, 0.76, 0.2); o.rotation.set(0, -0.35, 0); });
+      break;
+    }
+    case 'deux': {
+      objRoot.add(contactShadow(0.9, -0.9, 0), contactShadow(0.9, 0.9, 0));
+      const geo = keep(new SphereGeometry(0.62, 96, 64));
+      addGlass(geo, (o) => o.position.set(-0.9, 0.64, 0), '#ffc46b');
+      addGlass(geo, (o) => o.position.set(0.9, 0.64, 0), '#7fe0ff');
+      break;
+    }
+    case 'atelier': {
+      // Coin d'atelier : panneau orangé à droite (face intérieure au soleil) et panneau blanc au fond.
+      // Lumière qui rebondit (sol → socle, orange → sol) : ce que la GI ajoute à l'IBL.
+      pedestal();
+      const panelBox = (w: number, h2: number, d: number, color: number, x: number, y: number, z: number, ry: number) => {
+        const geo = keep(new BoxGeometry(w, h2, d));
+        const mat = new MeshStandardNodeMaterial({ color, roughness: 0.85, metalness: 0 });
+        mat.emissiveNode = caustics.receiverNode();
+        gi.applyTo(mat);
+        disposables.push(mat);
+        const m = new Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry;
+        objRoot.add(m);
+      };
+      panelBox(0.08, 1.7, 2.6, 0xe0662a, 1.75, 0.85, -0.2, 0.25);
+      panelBox(3.4, 2.0, 0.08, 0xdedad2, -0.2, 1.0, -1.55, 0);
+      addGlass(keep(new TorusKnotGeometry(0.55, 0.2, 320, 48)), (o) => { o.position.set(0, 1.12, 0); o.rotation.set(0.2, 0.3, 0); });
+      break;
+    }
+    case 'dragon': {
+      pedestal();
+      if (dragonGeo) {
+        addGlass(dragonGeo, (o) => { o.position.set(0, 0.18, 0); o.rotation.set(0, 0.42, 0); });
+      } else if (!dragonError) {
+        loadDragon(DRAGON_URL).then((g) => { dragonGeo = g; if (state.scene === 'dragon') buildScene('dragon'); })
+          .catch((e: Error) => { dragonError = e.message; status.hidden = false; status.textContent = `Dragon indisponible : ${e.message}`; });
+      }
+      break;
+    }
+    case 'revelateur': {
+      objRoot.add(contactShadow(1.4, 0, 0.6));
+      addGlass(keep(new RoundedBoxGeometry(2.0, 1.4, 0.3, 4, 0.08)), (o) => { o.position.set(0, 0.72, 0.6); });
+      // Contenu BACKDROP_ONLY : visible uniquement à travers le verre custom (impossible en natif)
+      const hiddenGeo = keep(new IcosahedronGeometry(0.42, 0));
+      const hiddenMats = [0xff6a1a, 0x1f4dff, 0xe8173c].map((c) => new MeshStandardNodeMaterial({ color: c, roughness: 0.45, metalness: 0.0, flatShading: true }));
+      disposables.push(...hiddenMats);
+      for (const [k, [x, y, s]] of ([[-0.45, 0.8, 1], [0.35, 0.62, 0.7], [0.15, 1.12, 0.45]] as const).entries()) {
+        const hm = new Mesh(hiddenGeo, hiddenMats[k]!);
+        hm.position.set(x, y, -0.6); hm.scale.setScalar(s); hm.rotation.set(x * 2, y * 3, 0.4);
+        hm.layers.set(BACKDROP_ONLY_LAYER);
+        objRoot.add(hm);
+      }
+      break;
+    }
+  }
+  applyParams();
+  applyModeVisibility();
+  gi.setGeometry(giMeshes());
+}
+
+// ============================================================================ modes
+function showNative(): void { for (const o of objects) { o.native.visible = true; o.custom.visible = false; } }
+function showCustom(): void { for (const o of objects) { o.native.visible = false; o.custom.visible = true; } }
+function applyModeVisibility(): void { if (state.mode === 'native') showNative(); else showCustom(); }
+
+// ============================================================================ vignettes de capture
+const thumbScene = new Scene();
+const thumbCam = new OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const thumbPlaceholder = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, RGBAFormat);
+thumbPlaceholder.needsUpdate = true;
+const thumbTex = texture(thumbPlaceholder);
+const thumbMat = new MeshBasicNodeMaterial();
+thumbMat.colorNode = thumbTex.sample(vec2(uv().x, uv().y.oneMinus())).rgb;
+const thumbQuad = new Mesh(new PlaneGeometry(2, 2), thumbMat);
+thumbScene.add(thumbQuad);
+
+function drawThumb(tex: Texture, x: number, y: number, w: number, hgt: number): void {
+  thumbTex.value = tex;
+  renderer.setViewport(x, y, w, hgt);
+  renderer.render(thumbScene, thumbCam);
+}
+
+// ============================================================================ boucle
+const size = { w: 1, h: 1 };
+let gpuMs: number | null = null;
+let tsPending = false;
+let frameCount = 0;
+
+function resize(): void {
+  const r = viewport.getBoundingClientRect();
+  size.w = Math.max(1, Math.floor(r.width)); size.h = Math.max(1, Math.floor(r.height));
+  renderer.setSize(size.w, size.h, true);
+  camera.aspect = size.w / size.h;
+  // Écran portrait : on garde le champ horizontal d'un 16:10 (borné à 55° vertical) pour voir l'objet entier.
+  const hHalf = Math.atan(Math.tan((30 * Math.PI / 180) / 2) * 1.5);
+  camera.fov = Math.min(55, Math.max(30, 2 * Math.atan(Math.tan(hHalf) / camera.aspect) * 180 / Math.PI));
+  camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(viewport);
+resize();
+
+function renderFrame(): void {
+  updateGI();
+  updateCaustics();
+  if (state.mode === 'split') {
+    const x = Math.round(state.split * size.w);
+    renderer.setScissorTest(true);
+    showNative();
+    renderer.setScissor(0, 0, x, size.h);
+    renderer.render(scene, camera);
+    showCustom();
+    manager.capture(scene, camera);
+    renderer.autoClear = false;
+    renderer.setScissor(x, 0, size.w - x, size.h);
+    renderer.render(scene, camera);
+    renderer.autoClear = true;
+    renderer.setScissorTest(false);
+  } else {
+    applyModeVisibility();
+    if (state.mode === 'custom') manager.capture(scene, camera);
+    renderer.render(scene, camera);
+  }
+  if (state.thumbs && state.mode !== 'native' && objects[0]) {
+    const g = objects[0].group;
+    const tw = Math.round(Math.min(220, size.w * 0.28)), th = Math.round(tw * size.h / size.w);
+    renderer.autoClear = false;
+    const ty = size.h - th - 40;
+    drawThumb(g.clean.texture, 12, ty, tw, th);
+    if (g.options.backside) drawThumb(g.backsideTarget.texture, 24 + tw, ty, tw, th);
+    if (state.caustics) drawThumb(caustics.map.texture, 36 + 2 * tw, ty, th, th);
+    if (state.gi) { const t = gi.textures.irradiance as Texture & { image: { width: number; height: number } }; const gw = Math.min(size.w - 24, Math.round(tw * 2.4)); drawThumb(t, 12, ty - Math.round(gw * t.image.height / t.image.width) - 12, gw, Math.round(gw * t.image.height / t.image.width)); }
+    renderer.autoClear = true;
+    renderer.setViewport(0, 0, size.w, size.h);
+  }
+}
+
+function loop(): void {
+  controls.autoRotate = state.autoRotate;
+  controls.update();
+  renderFrame();
+  frameCount++;
+  if (!tsPending && renderer.hasFeature('timestamp-query')) {
+    tsPending = true;
+    renderer.resolveTimestampsAsync(TimestampQuery.RENDER).then((v) => {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) gpuMs = gpuMs === null ? v : gpuMs * 0.9 + v * 0.1;
+    }).catch(() => { /* instrumentation indisponible */ }).finally(() => { tsPending = false; });
+  }
+  if (frameCount % 15 === 0) gpuReadout.refresh();
+}
+
+// ============================================================================ panneau
+const panel = new Panel(document.getElementById('panel-body') as HTMLElement);
+const P = () => state.P;
+const set = <K extends keyof Params>(k: K) => (v: Params[K]) => { state.P[k] = v; applyParams(); };
+
+const head = panel.section('Vue');
+panel.segmented(head, '', [{ value: 'native', label: 'Natif' }, { value: 'split', label: 'Comparer' }, { value: 'custom', label: 'Custom' }] as const,
+  () => state.mode, (v) => { state.mode = v; applyModeVisibility(); updateVisibilityOfSections(); updateSplitUI(); });
+const gpuReadout = panel.readout(head, 'GPU / frame', () => gpuMs === null ? 'n/d' : `${gpuMs.toFixed(2)} ms`);
+panel.toggle(head, 'Rotation auto', () => state.autoRotate, (v) => { state.autoRotate = v; });
+
+const scn = panel.section('Scène');
+panel.segmented(scn, '', SCENES, () => state.scene, (v) => { state.scene = v; buildScene(v); });
+const presets = panel.section('Préréglage', 'clair = juge de réalisme · démo = parité référence');
+panel.segmented(presets, '', [{ value: 'clair', label: 'Verre clair' }, { value: 'demo', label: 'Démo' }, { value: 'depoli', label: 'Dépoli' }, { value: 'gel', label: 'Gel' }, { value: 'ambre', label: 'Ambre' }] as const,
+  () => state.preset, (v) => { state.preset = v; state.P = structuredClone(PRESETS[v]); applyParams(); });
+
+const opt = panel.section('Optique', 'communs aux deux matériaux');
+const fmtN = (n: number) => n.toFixed(4);
+panel.slider(opt, 'IOR (n)', 1, 2.333, 0.001, () => P().ior, set('ior'), (v) => v.toFixed(3), () => {
+  const p = P(); const hh = 0.025 * (p.ior - 1) * p.dispersion;
+  return `n_R ${fmtN(Math.max(p.ior - hh, 1))} · n_G ${fmtN(p.ior)} · n_B ${fmtN(p.ior + hh)}`;
+});
+panel.slider(opt, 'Dispersion', 0, 10, 0.01, () => P().dispersion, set('dispersion'), (v) => v.toFixed(2),
+  () => P().dispersion > 0 ? `nombre d’Abbe V_d ≈ ${(20 / P().dispersion).toFixed(1)}` : 'V_d = ∞ (aucune dispersion)');
+panel.slider(opt, 'Épaisseur (local)', 0, 4, 0.01, () => P().thickness, set('thickness'));
+panel.slider(opt, 'Transmission', 0, 1, 0.01, () => P().transmission, set('transmission'));
+panel.color(opt, 'Teinte', () => P().color, set('color'));
+panel.color(opt, 'Couleur d’atténuation', () => P().attenuationColor, set('attenuationColor'));
+const attDist = panel.slider(opt, 'Distance d’atténuation', 0.05, 10, 0.01, () => P().attenuationDistance, set('attenuationDistance'));
+panel.toggle(opt, 'Pas d’atténuation (D = ∞)', () => P().attenuationInfinite, (v) => { state.P.attenuationInfinite = v; applyParams(); });
+
+const surf = panel.section('Surface');
+panel.slider(surf, 'Rugosité', 0, 1, 0.01, () => P().roughness, set('roughness'));
+panel.slider(surf, 'Clearcoat', 0, 1, 0.01, () => P().clearcoat, set('clearcoat'));
+panel.slider(surf, 'Iridescence', 0, 1, 0.01, () => P().iridescence, set('iridescence'));
+panel.slider(surf, 'IOR film mince', 1, 2.333, 0.01, () => P().iridescenceIOR, set('iridescenceIOR'));
+panel.slider(surf, 'Intensité env.', 0, 3, 0.01, () => P().envMapIntensity, set('envMapIntensity'));
+
+const cust = panel.section('Custom uniquement');
+panel.slider(cust, 'Flou interne', 0, 1, 0.01, () => P().internalBlur, set('internalBlur'));
+panel.segmented(cust, 'Échantillons', [{ value: 1, label: '1' }, { value: 4, label: '4' }, { value: 8, label: '8' }, { value: 16, label: '16' }] as const,
+  () => P().samples, (v) => { state.P.samples = v; applyParams(); });
+panel.toggle(cust, 'Passe faces arrière', () => P().backside, (v) => { state.P.backside = v; applyParams(); });
+panel.slider(cust, 'Épaisseur arrière', 0, 3, 0.01, () => P().backsideThickness, set('backsideThickness'));
+panel.slider(cust, 'Résolution capture', 0.25, 1, 0.05, () => P().backdropScale, set('backdropScale'), (v) => `×${v.toFixed(2)}`);
+panel.slider(cust, 'Résolution arrière', 0.25, 1, 0.05, () => P().backsideScale, set('backsideScale'), (v) => `×${v.toFixed(2)}`);
+panel.toggle(cust, 'MSAA ×4 des captures', () => state.P.captureMSAA, (v) => { state.P.captureMSAA = v; buildScene(state.scene); });
+panel.toggle(cust, 'Vignettes (clean · arrière)', () => state.thumbs, (v) => { state.thumbs = v; });
+panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label: 'Dépl.' }, { value: 2, label: 'LOD' }, { value: 3, label: 'T(L)' }, { value: 4, label: 'Capture' }] as const,
+  () => state.debugView, (v) => { state.debugView = v; applyParams(); });
+
+const caus = panel.section('Lumière et caustiques', 'carte depuis la lumière · sol et socle récepteurs');
+panel.toggle(caus, 'Caustiques', () => state.caustics, (v) => { state.caustics = v; });
+panel.toggle(caus, 'Dispersion des caustiques', () => state.causticsDispersion, (v) => { state.causticsDispersion = v; });
+panel.slider(caus, 'Azimut du soleil', -180, 180, 1, () => state.lightAz, (v) => { state.lightAz = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
+panel.slider(caus, 'Élévation du soleil', 8, 89, 1, () => state.lightEl, (v) => { state.lightEl = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
+panel.slider(caus, 'Intensité du soleil', 0, 6, 0.05, () => key.intensity, (v) => { key.intensity = v; });
+
+const gis = panel.section('Illumination globale', 'DDGI : sondes tracées en compute · rebonds multiples');
+panel.toggle(gis, 'GI (sinon IBL seul)', () => state.gi, (v) => { state.gi = v; if (v) gi.reset(); });
+panel.toggle(gis, 'Rebonds multiples', () => state.giBounce, (v) => { state.giBounce = v; });
+panel.toggle(gis, 'Occlusion spéculaire', () => state.giSpecOcc, (v) => { state.giSpecOcc = v; });
+panel.readout(gis, 'Sondes · rayons', () => { const s = gi.stats; return `${s.counts.join('×')} · ${(s.rays / 1000).toFixed(0)} k/frame · ${s.tris} tri.`; });
+
+const dist = panel.section('Distorsion', 'custom : réfraction seule · natif : normalNode');
+panel.slider(dist, 'Intensité', 0, 1, 0.01, () => P().distortion, set('distortion'));
+panel.slider(dist, 'Échelle', 0, 3, 0.01, () => P().distortionScale, set('distortionScale'));
+panel.slider(dist, 'Vitesse', 0, 1, 0.01, () => P().temporalDistortion, set('temporalDistortion'));
+
+const nat = panel.section('Natif uniquement');
+panel.toggle(nat, 'DoubleSide (double passe native)', () => P().nativeDoubleSide, (v) => { state.P.nativeDoubleSide = v; applyParams(); });
+
+const sectionEls = { cust, nat };
+function updateVisibilityOfSections(): void {
+  sectionEls.cust.hidden = state.mode === 'native';
+  sectionEls.nat.hidden = state.mode === 'custom';
+}
+const attDistControl: Control = attDist;
+const origRefresh = panel.refreshAll.bind(panel);
+panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); };
+
+// ---------------------------------------------------------------- séparateur du mode Comparer
+const divider = document.getElementById('divider') as HTMLElement;
+const tagL = document.getElementById('tag-left') as HTMLElement;
+const tagR = document.getElementById('tag-right') as HTMLElement;
+function updateSplitUI(): void {
+  const on = state.mode === 'split';
+  divider.hidden = !on;
+  tagL.textContent = state.mode === 'custom' ? 'Custom' : 'Natif';
+  tagR.hidden = !on;
+  divider.style.left = `${state.split * 100}%`;
+}
+let dragging = false;
+divider.addEventListener('pointerdown', (e) => { dragging = true; divider.setPointerCapture(e.pointerId); controls.enabled = false; });
+divider.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const r = viewport.getBoundingClientRect();
+  state.split = Math.min(0.95, Math.max(0.05, (e.clientX - r.left) / r.width));
+  updateSplitUI();
+});
+divider.addEventListener('pointerup', () => { dragging = false; controls.enabled = true; });
+divider.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') state.split = Math.max(0.05, state.split - 0.02);
+  if (e.key === 'ArrowRight') state.split = Math.min(0.95, state.split + 0.02);
+  updateSplitUI();
+});
+
+// ---------------------------------------------------------------- tiroir mobile
+const panelEl = document.getElementById('panel') as HTMLElement;
+(document.getElementById('panel-toggle') as HTMLButtonElement).addEventListener('click', () => {
+  const open = panelEl.classList.toggle('open');
+  (document.getElementById('panel-toggle') as HTMLButtonElement).setAttribute('aria-expanded', String(open));
+});
+
+// ============================================================================ démarrage
+applyLight();
+buildScene(state.scene);
+updateVisibilityOfSections();
+updateSplitUI();
+panel.refreshAll();
+status.textContent = 'Compilation des shaders…';
+status.hidden = false;
+await renderer.compileAsync(scene, camera);
+status.hidden = true;
+if (!query.has('noloop')) renderer.setAnimationLoop(loop);
+
+// ============================================================================ API de test (lab)
+async function readTargetFloats(rt: RenderTarget): Promise<Float32Array> {
+  const w = rt.width, h = rt.height;
+  const raw = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h) as Uint16Array | Float32Array;
+  // r185 renvoie les lignes alignées (bytesPerRow multiple de 256) sauf la dernière : on retire le remplissage.
+  const stride = h > 1 ? (raw.length - w * 4) / (h - 1) : w * 4;
+  const out = new Float32Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w * 4; x++) {
+    const v = raw[y * stride + x]!;
+    out[y * w * 4 + x] = raw instanceof Float32Array ? v : DataUtils.fromHalfFloat(v);
+  }
+  return out;
+}
+
+const linearRT = new RenderTarget(1, 1, { type: HalfFloatType, format: RGBAFormat, depthBuffer: true });
+
+const lab = {
+  state, renderer, scene, camera, manager, PRESETS,
+  get objects() { return objects; },
+  stop() { renderer.setAnimationLoop(null); },
+  start() { renderer.setAnimationLoop(loop); },
+  setMode(m: Mode) { state.mode = m; applyModeVisibility(); updateVisibilityOfSections(); updateSplitUI(); panel.refreshAll(); },
+  setScene(s: SceneName) { state.scene = s; buildScene(s); panel.refreshAll(); },
+  applyPreset(p: PresetName) { state.preset = p; state.P = structuredClone(PRESETS[p]); applyParams(); panel.refreshAll(); },
+  set(patch: Partial<Params>) { Object.assign(state.P, patch); applyParams(); panel.refreshAll(); },
+  setDebugView(v: number) { state.debugView = v; applyParams(); },
+  setCamera(pos: [number, number, number], target: [number, number, number]) {
+    camera.position.set(...pos); controls.target.set(...target); camera.lookAt(new Vector3(...target)); controls.update();
+  },
+  /** Fond + environnement blancs (radiance linéaire 1), décor et lumière directe masqués. */
+  energyScene(on: boolean) {
+    decor.visible = !on; key.visible = !on;
+    for (const c of objRoot.children) if (!objects.some((o) => o.native === c || o.custom === c)) c.visible = !on;
+    if (on) {
+      const white = new Scene(); white.background = new Color(1, 1, 1);
+      const sph = new Mesh(new SphereGeometry(10, 16, 8), new MeshBasicNodeMaterial({ color: 0xffffff, side: BackSide }));
+      white.add(sph);
+      scene.environment = pmrem.fromScene(white, 0).texture;
+      scene.environmentIntensity = 1; scene.background = new Color(1, 1, 1);
+    } else { scene.environment = studioEnv; scene.environmentIntensity = 0.6; scene.background = new Color(0x1d1f24); }
+  },
+  /** Sans environnement ni lumière directe : la sortie = backdrop (vues de debug lisibles). */
+  debugScene(on: boolean) {
+    key.visible = !on;
+    scene.environment = on ? null : studioEnv;
+  },
+  /** Rend la vue courante (mode natif ou custom) dans une cible HalfFloat, AVANT tone mapping. */
+  async renderLinear(mode: 'native' | 'custom'): Promise<{ w: number; h: number; data: Float32Array }> {
+    const s = renderer.getDrawingBufferSize(new Vector2());
+    if (linearRT.width !== s.x || linearRT.height !== s.y) linearRT.setSize(s.x, s.y);
+    updateCaustics();
+    if (mode === 'native') showNative(); else { showCustom(); manager.capture(scene, camera); }
+    renderer.setRenderTarget(linearRT);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    applyModeVisibility();
+    return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
+  },
+  caustics, gi,
+  /** Géométrie GI explicite (tests) : 'scene' = défaut, 'none' = BVH vide, 'floor' = sol seul. */
+  giGeometry(kind: 'scene' | 'none' | 'floor' | 'decor') {
+    const floorMesh = decor.children.find((c) => (c as Mesh).geometry?.type === 'PlaneGeometry' && c.rotation.x !== 0) as Mesh;
+    gi.setGeometry(kind === 'scene' ? giMeshes() : kind === 'floor' ? [floorMesh] : kind === 'decor' ? decor.children.filter((c) => (c as Mesh).isMesh) as Mesh[] : []);
+  },
+  /** Décor visible ou non (sans toucher l'environnement). */
+  showDecor(floorOnly: boolean) { for (const c of decor.children) c.visible = !floorOnly || (c as Mesh).geometry?.type === 'PlaneGeometry' && c.rotation.x !== 0; },
+  setGI(on: boolean, opts: { bounce?: boolean; specOcc?: boolean } = {}) { state.gi = on; if (opts.bounce !== undefined) state.giBounce = opts.bounce; if (opts.specOcc !== undefined) state.giSpecOcc = opts.specOcc; updateGI(); panel.refreshAll(); },
+  /** Fait converger la GI (n frames de tracé sans rendu). */
+  async convergeGI(n: number) { state.gi = true; updateGI(); gi.reset(); gi.update(scene, key, n); gi.restartAverage(); gi.update(scene, key, n); await (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device.queue.onSubmittedWorkDone(); },
+  setCaustics(on: boolean, dispersion = state.causticsDispersion) { state.caustics = on; state.causticsDispersion = dispersion; panel.refreshAll(); },
+  setLight(az: number, el: number) { state.lightAz = az; state.lightEl = el; applyLight(); panel.refreshAll(); },
+  async readCausticMap() { updateCaustics(); return { w: caustics.map.width, h: caustics.map.height, data: await readTargetFloats(caustics.map) }; },
+  async readGroupTarget(i: number, which: 'clean' | 'backside') {
+    const g = objects[i]!.group; const rt = which === 'clean' ? g.clean : g.backsideTarget;
+    return { w: rt.width, h: rt.height, data: await readTargetFloats(rt) };
+  },
+  async shader(i: number, which: 'native' | 'custom') {
+    const o = objects[i]!; const mesh = which === 'native' ? o.native : o.custom;
+    if (which === 'native') showNative(); else showCustom();
+    const s = await renderer.debug.getShaderAsync(scene, camera, mesh);
+    applyModeVisibility();
+    return s;
+  },
+  reverseGroups() {
+    for (const o of objects) manager.removeGroup(o.group);
+    for (const o of [...objects].reverse()) o.group = manager.addGroup(o.custom, { captureSamples: state.P.captureMSAA ? 4 : 1 });
+    applyParams();
+  },
+  renderOnce() { renderFrame(); },
+  dbSize(): [number, number] { const v = renderer.getDrawingBufferSize(new Vector2()); return [v.x, v.y]; },
+};
+(window as unknown as { __lab: typeof lab }).__lab = lab;
+document.documentElement.dataset.ready = '1';

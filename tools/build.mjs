@@ -1,0 +1,39 @@
+// Bundle du lab (three externe via importmap) → dist/local.html (tests) et dist/artifact.html (CDN).
+import { build } from 'esbuild';
+import fs from 'node:fs';
+
+const THREE = '0.185.1';
+await build({
+  entryPoints: ['src/lab/main.ts'],
+  bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/lab.js',
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*'],
+  minify: process.argv.includes('--min'), legalComments: 'none', logLevel: 'warning',
+});
+const js = fs.readFileSync('dist/lab.js', 'utf8');
+const tpl = fs.readFileSync('src/lab/index.template.html', 'utf8');
+const map = (base) => `<script type="importmap">${JSON.stringify({ imports: {
+  three: `${base}/build/three.webgpu.js`,
+  'three/webgpu': `${base}/build/three.webgpu.js`,
+  'three/tsl': `${base}/build/three.tsl.js`,
+  'three/addons/': `${base}/examples/jsm/`,
+} })}</script>`;
+const page = (base) => tpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${js}\n</script>`);
+fs.writeFileSync('dist/local.html', `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>\n${page('/node_modules/three')}\n</body></html>`);
+fs.writeFileSync('dist/artifact.html', page(`https://cdn.jsdelivr.net/npm/three@${THREE}`).replace('<!--IMPORTMAP-->', '').replace(/^/, '<meta name="dragon-url" content="dragon.b64.txt">\n'));
+fs.writeFileSync('dist/dragon.b64.txt', fs.readFileSync('assets/dragon.bin').toString('base64'));
+fs.copyFileSync('assets/dragon.bin', 'dist/dragon.bin');
+console.log('built', (js.length / 1024).toFixed(1), 'KiB');
+
+// Banc de mesure GPU → dist/bench-local.html (headless) et dist/bench-artifact.html (CDN).
+await build({
+  entryPoints: ['src/bench/bench.ts'],
+  bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/bench.js',
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*'],
+  minify: process.argv.includes('--min'), legalComments: 'none', logLevel: 'warning',
+});
+const bjs = fs.readFileSync('dist/bench.js', 'utf8');
+const btpl = fs.readFileSync('src/bench/bench.template.html', 'utf8');
+const bpage = (base) => btpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${bjs}\n</script>`);
+fs.writeFileSync('dist/bench-local.html', `<!doctype html><html><head><meta charset="utf-8"></head><body>${bpage('/node_modules/three')}</body></html>`);
+fs.writeFileSync('dist/bench-artifact.html', bpage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
+console.log('bench', (bjs.length / 1024).toFixed(1), 'KiB');

@@ -1,0 +1,72 @@
+<title>Mesure GPU du verre</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Fiche de mesure : en-tête, aperçu du rendu mesuré, puis tableau de résultats. Même instrument que le Banc de verre. */
+  :root {
+    color-scheme: dark;
+    --bg: #15171b; --panel: #1c1f24; --line: #30353d; --fg: #e6e4df; --muted: #8d939c;
+    --accent: #f0b04a; --accent-ink: #1a1408; --cold: #7fc6ff;
+    --font-ui: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  }
+  body { background: var(--bg); color: var(--fg); font-family: var(--font-ui);
+         padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 28px 40px; }
+  .wrap { max-width: 980px; margin: 0 auto; display: grid; gap: 20px; }
+  header { display: grid; gap: 6px; }
+  h1 { margin: 0; font: 650 26px/1.1 var(--font-ui); font-stretch: 82%; text-wrap: balance; }
+  .sub { margin: 0; font: 400 12px/1.5 var(--font-mono); color: var(--muted); max-width: 72ch; }
+  #device { font: 500 12px/1.4 var(--font-mono); color: var(--accent); }
+  #preview { aspect-ratio: 16 / 9; width: 100%; max-width: 640px; background: #0e0f12; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { font: 600 13px/1 var(--font-ui); padding: 11px 16px; border-radius: 3px; cursor: pointer; border: 1px solid var(--line); background: var(--panel); color: var(--fg); }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--cold); outline-offset: 2px; }
+  #status { font: 400 12px/1.4 var(--font-mono); color: var(--muted); }
+  .res-label { font: 500 12px/1 var(--font-ui); color: var(--muted); }
+  select { font: 500 13px/1 var(--font-mono); background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 3px; padding: 9px 10px; }
+  select:focus-visible { outline: 2px solid var(--cold); outline-offset: 2px; }
+  td.warn { color: var(--cold); }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; font: 400 13px/1.35 var(--font-ui); min-width: 760px; }
+  th { text-align: left; font: 600 10.5px/1.2 var(--font-ui); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  td:not(:first-child), th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  td:nth-child(2) { color: var(--accent); }
+  tbody tr:last-child td { border-bottom: none; }
+  .empty td { color: var(--muted); text-align: left !important; font-family: var(--font-ui); }
+  textarea { width: 100%; min-height: 160px; font: 400 11px/1.4 var(--font-mono); background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; padding: 10px; box-sizing: border-box; }
+  .notes { margin: 0; padding-left: 18px; font: 400 12px/1.6 var(--font-ui); color: var(--muted); max-width: 72ch; }
+</style>
+<!--IMPORTMAP-->
+<div class="wrap">
+  <header>
+    <h1>Mesure GPU du verre</h1>
+    <p class="sub">Protocole du plan v2.1 §12, méthode v2 : three 0.185.1, drawing buffer en pixels physiques, frames soumises d’affilée puis attente de fin du GPU. Le temps par frame compte toutes les passes, copies de framebuffer et mipmaps compris. Chauffe saturée, 4 tours entrelacés × 3 lots de 60 frames par configuration. Comparaison sur le même code : v2.1 (une capture du décor par groupe, chaîne de mips complète) contre v2.2 (capture partagée, mips plafonnées à 8), à G = 1, 2 et 4 ; plus l’effet séparé de chaque optimisation et du raccourci sans flou.</p>
+    <span id="device">Détection du GPU…</span>
+  </header>
+  <div id="preview" aria-label="Aperçu de la scène mesurée"></div>
+  <div class="actions">
+    <label class="res-label" for="res">Résolution</label>
+    <select id="res"><option value="2560x1440" selected>2560×1440</option><option value="3840x2160">3840×2160</option></select>
+    <button class="primary" id="run" type="button" disabled>Lancer la mesure</button>
+    <button id="copy" type="button" disabled>Copier les résultats</button>
+    <span id="status" role="status">Initialisation WebGPU…</span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Configuration</th><th>ms / frame</th><th>Min</th><th>CPU ms / frame</th><th>Limite</th><th>Surcoût vs réf.</th><th>Couverture</th><th>Rendus</th></tr></thead>
+      <tbody id="rows"><tr class="empty"><td colspan="8">Les 19 configurations apparaîtront ici au fil de la mesure (environ une minute et demie).</td></tr></tbody>
+    </table>
+  </div>
+  <textarea id="json" hidden aria-label="Résultats JSON"></textarea>
+  <ul class="notes">
+    <li>« ms / frame » : médiane des lots. « Limite = CPU » signifie que la soumission JavaScript prend presque tout le temps du lot : le GPU n’est pas le facteur limitant et son coût réel est inférieur au chiffre affiché. Passez alors en 3840×2160.</li>
+    <li>Gardez l’onglet visible pendant la mesure : un onglet en arrière-plan est ralenti par le navigateur.</li>
+    <li>Le surcoût se lit par rapport à la ligne « référence sans verre » ; l’objectif à qualifier est ≤ 2,5 ms à G = 1 en 2560×1440.</li>
+  </ul>
+</div>
+<!--SCRIPT-->
