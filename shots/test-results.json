@@ -318,8 +318,8 @@
       "name": "Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle",
       "pass": true,
       "detail": {
-        "texturesBefore": 24,
-        "texturesAfter": 24,
+        "texturesBefore": 25,
+        "texturesAfter": 25,
         "cleanSize": [
           405,
           390
@@ -472,6 +472,37 @@
         "age": 48,
         "converged": true,
         "ageApresDeplacementSoleil": 1
+      }
+    },
+    {
+      "id": "T23",
+      "name": "Ordonnanceur : rien ne tourne en scène statique ; soleil → ombres + caustiques + GI ; verre déplacé → caustiques seules",
+      "pass": true,
+      "detail": {
+        "statique": {
+          "ombres": 0,
+          "gi-geometrie": 0,
+          "gi": 0,
+          "caustiques": 0
+        },
+        "soleil": {
+          "ombres": 1,
+          "gi-geometrie": 0,
+          "gi": 6,
+          "caustiques": 1
+        },
+        "verre": {
+          "ombres": 0,
+          "gi-geometrie": 0,
+          "gi": 0,
+          "caustiques": 2
+        },
+        "total": {
+          "ombres": 3,
+          "gi-geometrie": 1,
+          "gi": 12,
+          "caustiques": 4
+        }
       }
     }
   ],

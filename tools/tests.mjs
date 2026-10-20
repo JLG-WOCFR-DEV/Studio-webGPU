@@ -285,13 +285,15 @@ for (const variant of [{ samples: 1, backside: false }, { samples: 8, backside: 
     const L = window.__lab, T = window.__t, M = L.manager, R = L.renderer;
     L.applyPreset('clair'); L.setScene('deux'); L.setCamera([0, 1.2, 4.2], [0, 0.64, 0]);
     M.options.shareClean = true; L.reverseGroups(); L.reverseGroups();
-    let calls = 0; const orig = R.render.bind(R); R.render = (...a) => { calls++; return orig(...a); };
+    // Le shadow map du soleil passe aussi par renderer.render (caméra de l'ombre) : exclu du comptage.
+    const shadowCam = L.scene.children.find((c) => c.isDirectionalLight).shadow.camera;
+    let calls = 0; const orig = R.render.bind(R); R.render = (...a) => { if (a[1] !== shadowCam) calls++; return orig(...a); };
     await L.renderLinear('custom'); const sharedCalls = calls - 1; // −1 : rendu principal
     R.render = orig;
     const sameTarget = L.objects[0].group.clean === L.objects[1].group.clean;
     const sharedImg = await L.renderLinear('custom');
     M.options.shareClean = false; L.reverseGroups(); L.reverseGroups();
-    calls = 0; R.render = (...a) => { calls++; return orig(...a); };
+    calls = 0; R.render = (...a) => { if (a[1] !== shadowCam) calls++; return orig(...a); };
     const soloImg = await L.renderLinear('custom'); const soloCalls = calls - 1;
     R.render = orig;
     const soloCount = M.cleanCaptureCount;
@@ -433,7 +435,7 @@ await ev(() => window.__lab.setCaustics(false));
 // un changement de soleil relance ombres + caustiques + GI ; un déplacement du verre relance les caustiques seules.
 {
   const r = await ev(async () => {
-    const L = window.__lab; L.setMode('custom'); L.setScene('boule'); L.setCaustics(true, false); L.setGI(true); L.setShadows(true);
+    const L = window.__lab; L.setMode('custom'); L.setScene('boule'); L.setCaustics(true, false); L.setCausticsOptions({ accumulate: false }); L.setGI(true); L.setShadows(true);
     L.gi.options.convergeFrames = 6;
     const runs = () => Object.fromEntries(L.scheduler.status.map((p) => [p.name, p.runs]));
     const diff = (a, b) => Object.fromEntries(Object.keys(b).map((k) => [k, b[k] - a[k]]));
@@ -441,7 +443,7 @@ await ev(() => window.__lab.setCaustics(false));
     const s0 = runs(); for (let i = 0; i < 10; i++) L.renderOnce(); const statique = diff(s0, runs());
     const s1 = runs(); L.setLight(40, 45); for (let i = 0; i < 10; i++) L.renderOnce(); const soleil = diff(s1, runs());
     const s2 = runs(); const g = L.scene.getObjectByName('glass'); g.position.x += 0.2; for (let i = 0; i < 4; i++) L.renderOnce(); g.position.x -= 0.2; for (let i = 0; i < 4; i++) L.renderOnce(); const verre = diff(s2, runs());
-    L.setLight(-37, 50); L.gi.options.convergeFrames = 96;
+    L.setLight(-37, 50); L.gi.options.convergeFrames = 96; L.setCausticsOptions({ accumulate: true });
     return { statique, soleil, verre, total: runs() };
   });
   const z = (d, ks) => ks.every((k) => d[k] === 0);

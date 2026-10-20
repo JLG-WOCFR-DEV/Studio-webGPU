@@ -96,7 +96,7 @@ const state = {
   thumbs: false,
   caustics: true,
   causticsDispersion: true,
-  causticsSoftness: 0.25,
+  causticsSoftness: 0.27,
   causticsAccumulate: true,
   gi: qs0.get('gi') !== 'off',
   shadows: qs0.get('shadows') !== 'off',
@@ -499,7 +499,7 @@ scheduler.trackObjects('glass', glassMeshes);
 scheduler.track('glassParams', () => {
   const P = state.P, c = new Color(P.color), a = new Color(P.attenuationColor);
   return [P.ior, P.thickness, P.dispersion, P.transmission, c.r, c.g, c.b, a.r, a.g, a.b, P.attenuationInfinite ? -1 : P.attenuationDistance,
-    state.caustics ? 1 : 0, state.causticsDispersion ? 1 : 0, ...objects.map((o) => { const t = new Color(o.tint ?? P.color); return t.r + 2 * t.g + 4 * t.b; })];
+    state.caustics ? 1 : 0, state.causticsDispersion ? 1 : 0, state.causticsSoftness, state.causticsAccumulate ? 1 : 0, ...objects.map((o) => { const t = new Color(o.tint ?? P.color); return t.r + 2 * t.g + 4 * t.b; })];
 });
 scheduler.track('env', () => [scene.environment ? 1 : 0, scene.environmentIntensity, state.gi ? 1 : 0, state.giBounce ? 1 : 0, state.giSpecOcc ? 1 : 0]);
 scheduler.add('ombres', { deps: ['sun', 'opaques'], enabled: () => state.shadows, run: () => { key.shadow.needsUpdate = true; } });
@@ -615,7 +615,6 @@ panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label:
 const caus = panel.section('Lumière et caustiques', 'carte depuis la lumière · sol et socle récepteurs');
 panel.toggle(caus, 'Caustiques', () => state.caustics, (v) => { state.caustics = v; });
 panel.toggle(caus, 'Dispersion des caustiques', () => state.causticsDispersion, (v) => { state.causticsDispersion = v; });
-panel.slider(caus, 'Soleil étendu (demi-angle)', 0, 2, 0.05, () => state.causticsSoftness, (v) => { state.causticsSoftness = v; }, (v) => `${v.toFixed(2)}°`);
 panel.toggle(caus, 'Accumulation des caustiques', () => state.causticsAccumulate, (v) => { state.causticsAccumulate = v; });
 panel.slider(caus, 'Azimut du soleil', -180, 180, 1, () => state.lightAz, (v) => { state.lightAz = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Élévation du soleil', 8, 89, 1, () => state.lightEl, (v) => { state.lightEl = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
@@ -623,7 +622,7 @@ panel.slider(caus, 'Intensité du soleil', 0, 6, 0.05, () => key.intensity, (v) 
 
 const sched = panel.section('Ordonnanceur', 'passes exécutées seulement si une entrée a changé ou tant qu’une accumulation converge');
 panel.toggle(sched, 'Ombres du soleil', () => state.shadows, (v) => { state.shadows = v; });
-panel.slider(sched, 'Demi-angle du soleil (ombres douces)', 0, 4, 0.01, () => state.sunAngle, (v) => { state.sunAngle = v; pcss.halfAngle.value = v; }, (v) => `${v.toFixed(2)}°`);
+panel.slider(sched, 'Demi-angle du soleil (ombres et caustiques douces)', 0, 4, 0.01, () => state.sunAngle, (v) => { state.sunAngle = v; state.causticsSoftness = v; pcss.halfAngle.value = v; }, (v) => `${v.toFixed(2)}°`);
 panel.toggle(sched, 'Tout recalculer à chaque frame', () => state.forceAll, (v) => { state.forceAll = v; });
 const schedReadout = panel.readout(sched, 'Cette frame', () => scheduler.status.filter((p) => p.name !== 'gi-geometrie').map((p) => `${p.name} ${p.ran ? '●' : '○'}${p.converged === false ? '…' : ''}`).join('  '));
 
@@ -755,7 +754,7 @@ const lab = {
     return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
   },
   caustics, gi, scheduler,
-  setShadows(on: boolean, halfAngleDeg?: number) { state.shadows = on; if (halfAngleDeg !== undefined) { state.sunAngle = halfAngleDeg; pcss.halfAngle.value = halfAngleDeg; } panel.refreshAll(); },
+  setShadows(on: boolean, halfAngleDeg?: number) { state.shadows = on; if (halfAngleDeg !== undefined) { state.sunAngle = halfAngleDeg; state.causticsSoftness = halfAngleDeg; pcss.halfAngle.value = halfAngleDeg; } panel.refreshAll(); },
   setForceAll(on: boolean) { state.forceAll = on; },
   /** Géométrie GI explicite (tests) : 'scene' = défaut, 'none' = BVH vide, 'floor' = sol seul. */
   giGeometry(kind: 'scene' | 'none' | 'floor' | 'decor') {

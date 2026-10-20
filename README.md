@@ -86,6 +86,25 @@ d'usage commercial ni d'intégration dans un produit vendu sans autorisation de 
 de ne pas l'animer, le déformer ni lui appliquer d'opérations booléennes. Pour un produit : remplacer par un
 modèle CC0 ou CC-BY.
 
+## Ordonnanceur de frame et ombres (v2.4)
+
+`src/render/FrameScheduler.ts` : des passes nommées, exécutées seulement si une entrée déclarée a changé
+(traqueurs : lumière, matrices des objets, paramètres) ou tant qu'une accumulation n'a pas convergé.
+Dans le lab : `ombres` (soleil, opaques), `gi-geometrie` (opaques → BVH), `gi` (jusqu'à `gi.converged`),
+`caustiques` (soleil, verre, paramètres, opaques ; jusqu'à `caustics.converged`). Captures du verre et rendu
+principal restent par frame (ils dépendent de la caméra). Réglage « Tout recalculer à chaque frame » pour le pire cas.
+
+Ombres du soleil : shadow map natif 2048², mis à jour par l'ordonnanceur (`shadow.autoUpdate = false`), filtre
+PCSS maison (`src/render/pcssShadow.ts`) : recherche de bloqueurs (16 taps Vogel + IGN, `textureLoad`), pénombre
+= (dRécepteur − dBloqueur) · tan(θ), PCF 16 taps dans ce rayon (1 à 24 texels). θ est le demi-angle du soleil,
+partagé avec les caustiques douces (0,27° = soleil réel). Le verre ne projette pas d'ombre : ombre et lumière
+sous le verre viennent de la carte de caustiques (E < 1 / E > 1). Détail d'implémentation : une texture n'a
+qu'un sampler en WGSL, choisi par le premier nœud rencontré ; le filtre émet une comparaison avant les lectures brutes.
+
+| Test | Résultat |
+|---|---|
+| T23 ordonnanceur : scène statique → 0 passe ; soleil tourné → ombres 1, caustiques ≥ 1, GI jusqu'à convergence ; verre déplacé → caustiques seules | PASS |
+
 ## Caustiques (module séparé)
 
 ```ts
