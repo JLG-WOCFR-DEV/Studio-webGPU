@@ -30,7 +30,9 @@ export interface GlassMaterialOptions {
 export const GLASS_DEPTH_OUTPUT = 'glassDepth';
 
 let placeholder: DataTexture | null = null;
-function placeholderTexture(): DataTexture {
+let placeholderDepth: DataTexture | null = null;
+function placeholderTexture(depth = false): DataTexture {
+  if (depth) { placeholderDepth ??= placeholderTexture().clone(); placeholderDepth.needsUpdate = true; return placeholderDepth; }
   if (!placeholder) {
     placeholder = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, RGBAFormat);
     placeholder.needsUpdate = true;
@@ -81,7 +83,10 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     this.glass = options.shared ?? createGlassUniforms();
     this.thicknessInput = options.thicknessNode ?? this.glass.thickness;
     this.backdropTextureNode = texture(placeholderTexture());
-    this.backsideDepthNode = texture(placeholderTexture());
+    // Texture de remplacement DISTINCTE de celle du backdrop : deux TextureNode dont les valeurs ont le
+    // même uuid fusionnent en un seul uniform à la construction du shader (getUniformHash = uuid), et le
+    // backdrop lirait alors la carte de profondeur (sphère orange : ACES de (7, 0, 0)).
+    this.backsideDepthNode = texture(placeholderTexture(true));
     this.role = options.role ?? 'front';
     if (this.role === 'back') {
       // Distance le long du rayon de vue (pas −z) : la différence avec celle du fragment avant, sur le même

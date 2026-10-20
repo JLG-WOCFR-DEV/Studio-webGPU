@@ -493,6 +493,13 @@ await ev(() => window.__lab.setCaustics(false));
   rec('T21', 'Épaisseur mesurée : boule plus sombre au centre qu’au bord (uniforme : écart faible) ; plaque 0,14 ± 15 % ; sans passe arrière ≡ uniforme', ok, r);
 }
 
+// T24 — régression : les textures de remplacement du backdrop et de la profondeur arrière doivent être distinctes
+// (même uuid → un seul uniform après fusion des TextureNode → le backdrop lit la profondeur ; vu sur le banc).
+{
+  const r = await ev(() => { const m = window.__lab.objects[0].custom.material; return { distinct: m.backdropTextureNode.value !== m.backsideDepthNode.value, backdropIsTarget: m.backdropTextureNode.value === (window.__lab.objects[0].group.options.backside ? window.__lab.objects[0].group.backsideTarget.texture : window.__lab.objects[0].group.clean.texture) }; });
+  rec('T24', 'Textures de remplacement distinctes (backdrop ≠ profondeur arrière) ; le backdrop lu est bien la cible du groupe', r.distinct && r.backdropIsTarget, r);
+}
+
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);

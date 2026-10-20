@@ -318,8 +318,8 @@
       "name": "Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle",
       "pass": true,
       "detail": {
-        "texturesBefore": 31,
-        "texturesAfter": 31,
+        "texturesBefore": 32,
+        "texturesAfter": 32,
         "cleanSize": [
           405,
           390
@@ -550,6 +550,15 @@
           "epaisseur": 0.5,
           "fractionMesuree": 0
         }
+      }
+    },
+    {
+      "id": "T24",
+      "name": "Textures de remplacement distinctes (backdrop ≠ profondeur arrière) ; le backdrop lu est bien la cible du groupe",
+      "pass": true,
+      "detail": {
+        "distinct": true,
+        "backdropIsTarget": true
       }
     }
   ],

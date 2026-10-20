@@ -185,7 +185,7 @@ async function run(names?: string[], rounds = 4, onProgress?: (rows: Row[], done
   }
   return accs.map(summarize);
 }
-(window as unknown as { __bench: unknown }).__bench = { run, names: CFGS.map((c) => c.name) };
+(window as unknown as { __bench: unknown }).__bench = { run, names: CFGS.map((c) => c.name), manager, renderer, scene, camera, meshes: () => meshes };
 
 // ------------------------------------------------------------------ interface
 const $ = (id: string) => document.getElementById(id) as HTMLElement;

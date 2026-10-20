@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
-function initScript() {
+export function initScript() {
   const origView = GPUTexture.prototype.createView;
   GPUTexture.prototype.createView = function (d) {
     if (d && typeof d.swizzle === 'string') { d = { ...d }; delete d.swizzle; }

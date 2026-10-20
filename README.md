@@ -104,6 +104,7 @@ qu'un sampler en WGSL, choisi par le premier nœud rencontré ; le filtre émet 
 
 | Test | Résultat |
 |---|---|
+| T24 régression : textures de remplacement distinctes (backdrop ≠ profondeur arrière) | PASS |
 | T23 ordonnanceur : scène statique → 0 passe ; soleil tourné → ombres 1, caustiques ≥ 1, GI jusqu'à convergence ; verre déplacé → caustiques seules | PASS |
 ## Épaisseur mesurée (`thicknessMode: 'measured'`)
 
@@ -223,6 +224,12 @@ et laisse le GPU baisser sa fréquence entre deux frames.
 - Sans flou interne, 8 échantillons coûtent comme 1 (raccourci par branche uniform).
 - Natif : moins cher en 1440p (+0.22 ms), à égalité en 4K ; le custom se justifie par ses fonctions, pas par la performance.
 - Un seul GPU haut de gamme mesuré : à requalifier sur une carte milieu de gamme.
+
+### v2.4 : ordonnanceur et ombres (détail : `shots/bench-v24.md`)
+
+- Scène statique : GI + caustiques RGB convergées puis arrêtées → +0.00 ms (contre +0.97 ms en recalcul continu
+  en 1440p, +0.92 ms en 4K). La pile complète coûte alors le prix du verre seul.
+- Ombres PCSS 1° (2048², 16 + 16 taps) : +0.18 ms (1440p), +0.28 ms (4K), shadow map rendu à chaque frame (pire cas).
 
 ### v2.3 : caustiques et GI (détail : `shots/bench-v23.md`)
 
