@@ -335,7 +335,7 @@ for (const variant of [{ samples: 1, backside: false }, { samples: 8, backside: 
 }
 
 // ------------------------------------------------------------------ T15–T17 caustiques
-await ev(() => window.__lab.setCaustics(true, false));
+await ev(() => { window.__lab.setCaustics(true, false); window.__lab.setCausticsOptions({ softness: 0, accumulate: false }); });   // T15–T17 : mode une direction, sans accumulation
 const causMean = `async (L) => { const m = await L.readCausticMap(); let s = 0; const n = m.w * m.h; for (let i = 0; i < n; i++) s += m.data[i * 4 + 1]; return s / n; }`;
 {
   const r = await ev(async (code) => {
@@ -393,6 +393,39 @@ const causMean = `async (L) => { const m = await L.readCausticMap(); let s = 0; 
   });
   const ok = r.foyerA.Emax > 20 && r.foyerB.Emax > 20 && r.deplacement > 0.1;
   rec('T17', 'Caustiques : focalisation (E max > 20) et la tache se déplace quand le soleil tourne de 90°', ok, r);
+}
+// ------------------------------------------------------------------ T22 caustiques douces (soleil étendu + accumulation)
+{
+  const r = await ev(async () => {
+    const L = window.__lab, C = L.caustics;
+    L.setScene('boule'); L.applyPreset('clair'); L.set({ attenuationInfinite: true, dispersion: 0 }); L.setLight(-37, 50);
+    L.setCaustics(true, false);
+    const stat = (m) => { let e = 0, mx = 0; const n = m.w * m.h; for (let i = 0; i < n; i++) { const v = m.data[i * 4 + 1]; e += v; if (v > mx) mx = v; } return { e, mx }; };
+    // dur : une direction, pas d'accumulation
+    L.setCausticsOptions({ softness: 0, accumulate: false }); L.causticsUpdates(1);
+    const hard = stat(await L.readCausticMap(false));
+    // doux : cône de 0,25°, accumulation, 48 updates
+    L.setCausticsOptions({ softness: 0.25, accumulate: true }); L.causticsUpdates(48);
+    const ageAfter = C.age, converged = C.converged;
+    const m1 = await L.readCausticMap(false);
+    const soft = stat(m1);
+    const d = [];
+    let prev = new Float32Array(m1.data);
+    for (let k = 0; k < 3; k++) {
+      L.causticsUpdates(1);
+      const m = await L.readCausticMap(false);
+      let diff = 0, sum = 0; const n = m.w * m.h;
+      for (let i = 0; i < n; i++) { diff += Math.abs(m.data[i * 4 + 1] - prev[i * 4 + 1]); sum += prev[i * 4 + 1]; }
+      d.push(diff / sum); prev = new Float32Array(m.data);
+    }
+    // invalidation : bouger le soleil remet l'âge à 0
+    L.setLight(-30, 50); L.causticsUpdates(1); const ageAfterMove = C.age;
+    L.setLight(-37, 50); L.setCausticsOptions({ softness: 0, accumulate: false });
+    return { energieDur: +hard.e.toFixed(1), energieDoux: +soft.e.toFixed(1), ecartEnergie: +(soft.e / hard.e - 1).toFixed(4), EmaxDur: +hard.mx.toFixed(1), EmaxDoux: +soft.mx.toFixed(1),
+             variationInterFrame: d.map((v) => +v.toFixed(5)), age: ageAfter, converged, ageApresDeplacementSoleil: ageAfterMove };
+  });
+  const ok = Math.abs(r.ecartEnergie) < 0.02 && r.EmaxDoux < r.EmaxDur && Math.max(...r.variationInterFrame) < 0.01 && r.converged && r.ageApresDeplacementSoleil === 1;
+  rec('T22', 'Caustiques douces : énergie conservée (±2 %), E max plus faible, carte stable après convergence (< 1 %), invalidation au déplacement du soleil', ok, r);
 }
 await ev(() => window.__lab.setCaustics(false));
 

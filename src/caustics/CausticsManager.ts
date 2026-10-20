@@ -1,12 +1,12 @@
 import {
   OrthographicCamera, RenderTarget, HalfFloatType, FloatType, RGBAFormat, NearestFilter, LinearFilter, Scene, Mesh,
-  PlaneGeometry, MeshBasicNodeMaterial, AdditiveBlending, BackSide, FrontSide, DoubleSide, Color, Vector3, Matrix4, TSL,
+  PlaneGeometry, MeshBasicNodeMaterial, QuadMesh, NoBlending, AdditiveBlending, BackSide, FrontSide, DoubleSide, Color, Vector3, Matrix4, TSL,
   type WebGPURenderer, type DirectionalLight, type Object3D, type Material, type Node, type Texture,
 } from 'three/webgpu';
 import {
   Fn, If, vec2, vec3, vec4, float, uv, uniform, texture, positionWorld, normalWorld, refract, normalize, dot,
   length, max, min, clamp, abs, exp, log, pow, select, dFdx, dFdy, varyingProperty, cameraProjectionMatrix,
-  cameraViewMatrix, PI, renderGroup,
+  cameraViewMatrix, PI, renderGroup, mix,
 } from 'three/tsl';
 import { GlassMaterial } from '../glass/GlassMaterial.js';
 
@@ -28,9 +28,20 @@ export interface CausticsOptions {
   maxRatio: number;
   /** Dispersion RGB des caustiques (3 grilles au lieu d'une). */
   dispersion: boolean;
+  /** Demi-angle (degrés) du cône de lumière : 0.25 = soleil (diamètre angulaire ≈ 0,5°). 0 = une seule direction. */
+  softness: number;
+  /** Accumulation temporelle de la carte E (une direction du cône par update). Sans effet si softness = 0. */
+  accumulate: boolean;
 }
 
-const DEFAULTS: CausticsOptions = { mapSize: 1024, gridSize: 384, extent: 2.5, center: new Vector3(0, 0.6, 0), maxRatio: 4000, dispersion: true };
+const DEFAULTS: CausticsOptions = { mapSize: 1024, gridSize: 384, extent: 2.5, center: new Vector3(0, 0.6, 0), maxRatio: 4000, dispersion: true, softness: 0.25, accumulate: true };
+
+/** Âge au-delà duquel la carte accumulée est considérée convergée. */
+const CONVERGED_AGE = 32;
+/** Poids maximal de l'historique (fenêtre effective ≈ 20 frames). */
+const H_MAX = 0.95;
+/** Séquence R2 (Roberts) : faible discrépance 2D. */
+const R2_A = 0.7548776662466927, R2_B = 0.5698402909980532;
 
 /**
  * Cartes de positions/normales en Float32 (lecture au plus proche) : en demi-flottant, l'erreur sur une
@@ -76,8 +87,8 @@ export class CausticsManager {
   readonly frontTint: RenderTarget;
   readonly backPos: RenderTarget;
   readonly backNrm: RenderTarget;
-  /** Carte d'éclairement E (rgb), dans l'espace de la lumière. */
-  readonly map: RenderTarget;
+  /** Carte d'éclairement E (rgb), dans l'espace de la lumière : la carte accumulée COURANTE (change à chaque update accumulé). */
+  get map(): RenderTarget { return this.cur; }
   enabled = true;
   /** Lab : 1 = poids de transmission forcé à 1 (test de conservation du splat). */
   readonly debugUnitWeight = uniform(0);
@@ -85,6 +96,8 @@ export class CausticsManager {
   readonly debugOrigin = uniform(0);
 
   private readonly lightDir = uniform(new Vector3(0, -1, 0)).setGroup(renderGroup);
+  /** Direction d'incidence des rayons dans le splat (perturbée dans le cône) ; lightDir reste l'axe de la caméra de lumière. */
+  private readonly lightInc = uniform(new Vector3(0, -1, 0)).setGroup(renderGroup);
   private readonly lightColor = uniform(new Color(1, 1, 1)).setGroup(renderGroup);
   private readonly lightVP = uniform(new Matrix4()).setGroup(renderGroup);
   private readonly extentU = uniform(1).setGroup(renderGroup);
@@ -96,6 +109,16 @@ export class CausticsManager {
   private readonly maxRatioU = uniform(40);
 
   private readonly receiverMat: MeshBasicNodeMaterial;
+  private readonly accA: RenderTarget;
+  private readonly accB: RenderTarget;
+  private readonly frameE: RenderTarget;
+  private cur: RenderTarget;
+  private readonly hU = uniform(0);
+  private readonly blendQuads: { quad: QuadMesh; target: RenderTarget }[] = [];
+  private readonly eTexNodes: { value: Texture }[] = [];
+  private _age = 0;
+  private sig: number[] | null = null;
+  private wasEnabled = false;
   private readonly splatScene = new Scene();
   private readonly splatMeshes: Mesh[] = [];
   private readonly passes = new Map<Mesh, SourcePass>();
@@ -114,8 +137,18 @@ export class CausticsManager {
     this.frontTint = rt(s, 'geometry', f32);
     this.backPos = rt(s, 'geometry', f32);
     this.backNrm = rt(s, 'geometry', f32);
-    this.map = rt(s, 'irradiance', f32);
-    this.map.texture.name = 'caustics.E';
+    this.accA = rt(s, 'irradiance', f32);
+    this.accB = rt(s, 'irradiance', f32);
+    this.frameE = rt(s, 'irradiance', f32);
+    this.accA.texture.name = 'caustics.E'; this.accB.texture.name = 'caustics.E.b'; this.frameE.texture.name = 'caustics.E.frame';
+    this.cur = this.accA;
+    // E_acc = mix(E_frame, E_prev, h) ; deux passes fixes (A→B, B→A) : aucune permutation de texture dans les matériaux de passe.
+    for (const [prev, target] of [[this.accA, this.accB], [this.accB, this.accA]] as const) {
+      const m = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
+      m.blending = NoBlending;
+      m.outputNode = mix(texture(this.frameE.texture).level(float(0)), texture(prev.texture).level(float(0)), this.hU);
+      this.blendQuads.push({ quad: new QuadMesh(m), target });
+    }
     this.receiverMat = passMaterial(vec4(positionWorld, 1.0));
     this.maxRatioU.value = this.options.maxRatio;
     this.buildSplat();
@@ -156,7 +189,9 @@ export class CausticsManager {
       const ndc = clip.xy;
       const tuv = vec2(ndc.x.mul(0.5).add(0.5), ndc.y.mul(0.5).add(0.5).oneMinus());
       const inside = abs(ndc.x).lessThan(1.0).and(abs(ndc.y).lessThan(1.0));
-      const E = texture(this.map.texture, tuv).rgb;
+      const eNode = texture(this.cur.texture, tuv);
+      this.eTexNodes.push(eNode);
+      const E = eNode.rgb;
       const R = texture(this.receivers.texture, tuv);
       // Le point doit être celui que la lumière voit en premier (sinon : pas de caustique, pas d'ombre ajoutée).
       const visible = R.w.greaterThan(0.5).and(length(R.xyz.sub(positionWorld)).lessThan(this.extentU.mul(0.02)));
@@ -187,7 +222,8 @@ export class CausticsManager {
    * Étage vertex : rayon complet (entrée, sortie, récepteur, transmission) → varyings ; étage fragment : rapport d'aires.
    */
   private splatMaterial(chan: Vector3, k: number): MeshBasicNodeMaterial {
-    const L = this.lightDir;
+    const L = this.lightDir;                                       // axe de la caméra de lumière (profondeur, cartes)
+    const Li = this.lightInc;                                      // direction d'incidence des rayons (cône)
     const tex = (t: Texture, p: Node<'vec2'>): Node<'vec4'> => texture(t, p).level(float(0));
     const toTex = (P: Node<'vec3'>): Node<'vec2'> => {
       const c = this.lightVP.mul(vec4(P, 1.0));
@@ -225,7 +261,7 @@ export class CausticsManager {
         const iorM = NP.w.div(max(F.w, 1e-4));
         const h = iorM.sub(1.0).mul(this.dispersionU).mul(0.025);
         const ior = max(iorM.add(h.mul(k)), 1.0);
-        const d1 = normalize(refract(L, nF, float(1.0).div(ior)));
+        const d1 = normalize(refract(Li, nF, float(1.0).div(ior)));
         // Sortie : intersection du rayon réfracté avec la face arrière, par point fixe sur la carte des faces
         // arrière vue depuis la lumière (même méthode que pour les récepteurs). Une estimation à la profondeur du
         // point d'entrée seulement est fausse près du bord et produit de fausses réflexions totales internes.
@@ -253,7 +289,7 @@ export class CausticsManager {
         newXY.assign(cameraViewMatrix.mul(P4).xy);
         // Transmission : Fresnel (Schlick) aux deux interfaces, Beer-Lambert sur le trajet intérieur, teinte.
         const f0 = pow(ior.sub(1.0).div(ior.add(1.0)), 2.0);
-        const T1 = schlick(dot(L.negate(), nF), f0).oneMinus();
+        const T1 = schlick(dot(Li.negate(), nF), f0).oneMinus();
         const T2 = schlick(dot(d2, nB.negate()), f0).oneMinus();
         const sigma = log(max(this.attColor as unknown as Node<'vec3'>, vec3(1e-4))).negate().div(max(float(this.attDist), 1e-4));
         const absorb = select(this.attOn.greaterThan(0.5), exp(sigma.negate().mul(t)), vec3(1.0));
@@ -286,7 +322,7 @@ export class CausticsManager {
   update(scene: Scene, light: DirectionalLight, hide: readonly Object3D[] = []): void {
     const r = this.renderer;
     this.enabledU.value = this.enabled ? 1 : 0;
-    if (!this.enabled || this.sources.length === 0) return;
+    if (!this.enabled || this.sources.length === 0) { this.wasEnabled = false; return; }
     const o = this.options;
     // Caméra de lumière : orthographique, centrée sur la zone, alignée sur la direction de la lumière.
     const dir = new Vector3().subVectors(light.target.getWorldPosition(new Vector3()), light.getWorldPosition(new Vector3())).normalize();
@@ -299,6 +335,8 @@ export class CausticsManager {
     cam.up.set(Math.abs(dir.y) > 0.99 ? 1 : 0, Math.abs(dir.y) > 0.99 ? 0 : 1, 0);
     cam.lookAt(o.center);
     cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+    // La caméra de lumière reste sur la direction NOMINALE (receiverNode() lit la carte avec lightVP) ; seule la
+    // direction d'incidence des rayons du splat est tirée dans le cône.
     (this.lightVP.value as Matrix4).multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.extentU.value = o.extent;
     this.dispersionU.value = 0;
@@ -309,6 +347,31 @@ export class CausticsManager {
     this.attDist.value = u.attenuationDistance.value as number;
     this.attOn.value = u.attenuationEnabled.value as number;
     this.dispersionU.value = o.dispersion ? (u.dispersion.value as number) : 0;
+
+    // --- invalidation de l'accumulation -------------------------------------------------------------
+    const sig: number[] = [dir.x, dir.y, dir.z, this.lightColor.value.r, this.lightColor.value.g, this.lightColor.value.b,
+      o.dispersion ? 1 : 0, o.softness, o.extent, o.center.x, o.center.y, o.center.z, o.maxRatio,
+      this.attColor.value.r, this.attColor.value.g, this.attColor.value.b, this.attDist.value as number, this.attOn.value as number, this.dispersionU.value as number];
+    for (const m of this.sources) {
+      m.updateWorldMatrix(true, false);
+      const g = m.material as GlassMaterial;
+      sig.push(...m.matrixWorld.elements, g.ior, g.color.r, g.color.g, g.color.b);
+    }
+    if (!this.wasEnabled || !this.sig || this.sig.length !== sig.length || sig.some((v, i) => v !== this.sig![i])) this._age = 0;
+    this.sig = sig; this.wasEnabled = true;
+
+    // --- direction d'incidence : disque uniforme dans le cône (R2 indexée par l'âge) ---------------
+    const acc = o.accumulate && o.softness > 0;
+    const inc = this.lightInc.value as Vector3;
+    inc.copy(dir);
+    if (o.softness > 0) {
+      const n = this._age + 1;
+      const a = (0.5 + R2_A * n) % 1, b = (0.5 + R2_B * n) % 1;
+      const rad = Math.sqrt(a) * Math.tan(o.softness * Math.PI / 180), phi = 2 * Math.PI * b;
+      const up = Math.abs(dir.y) > 0.99 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
+      const tu = new Vector3().crossVectors(dir, up).normalize(), tv = new Vector3().crossVectors(dir, tu);
+      inc.addScaledVector(tu, rad * Math.cos(phi)).addScaledVector(tv, rad * Math.sin(phi)).normalize();
+    }
 
     const prevTarget = r.getRenderTarget();
     const prevBg = scene.background, prevOverride = scene.overrideMaterial;
@@ -345,7 +408,17 @@ export class CausticsManager {
       const disp = o.dispersion && (this.dispersionU.value as number) > 0;
       this.splatMeshes.forEach((s, i) => { s.visible = disp ? i < 3 : i === 3; });
       cam.layers.set(0);
-      r.setRenderTarget(this.map); r.render(this.splatScene, cam);
+      const prev = this.cur;
+      r.setRenderTarget(acc ? this.frameE : this.accA); r.render(this.splatScene, cam);
+      if (acc) {
+        // E_acc = mix(E_frame, E_prev, h), h = min(hMax, n/(n+1)) : moyenne exacte puis lissage exponentiel.
+        this.hU.value = Math.min(H_MAX, this._age / (this._age + 1));
+        const bq = this.blendQuads[prev === this.accA ? 0 : 1]!;
+        r.setRenderTarget(bq.target); bq.quad.render(r);
+        this.cur = bq.target;
+      } else this.cur = this.accA;
+      for (const n of this.eTexNodes) n.value = this.cur.texture;
+      this._age++;
     } finally {
       for (let i = 0; i < this.sources.length; i++) { this.sources[i]!.visible = this.savedVis[i]!; this.sources[i]!.material = this.savedMats[i]!; }
       hide.forEach((h, i) => { h.visible = hideVis[i]!; });
@@ -356,8 +429,18 @@ export class CausticsManager {
     }
   }
 
+  /** Âge de l'accumulation (nombre d'updates depuis la dernière invalidation). */
+  get age(): number { return this._age; }
+  /** Vrai quand la carte n'évolue plus : âge > 32 en mode accumulé, dès la première frame sinon (un ordonnanceur externe peut alors cesser d'appeler update()). */
+  get converged(): boolean { return this._age >= (this.options.accumulate && this.options.softness > 0 ? CONVERGED_AGE + 1 : 1); }
+  /** Repart de zéro (âge 0). */
+  reset(): void { this._age = 0; }
+  /** Invalide l'accumulation (à appeler si le décor récepteur change : non détecté automatiquement). */
+  invalidate(): void { this._age = 0; }
+
   dispose(): void {
-    for (const t of [this.receivers, this.frontPos, this.frontNrm, this.frontTint, this.backPos, this.backNrm, this.map]) t.dispose();
+    for (const t of [this.receivers, this.frontPos, this.frontNrm, this.frontTint, this.backPos, this.backNrm, this.accA, this.accB, this.frameE]) t.dispose();
+    for (const b of this.blendQuads) (b.quad.material as Material).dispose();
     for (const m of [...this.sources]) this.removeSource(m);
     this.receiverMat.dispose();
     for (const s of this.splatMeshes) (s.material as Material).dispose();
