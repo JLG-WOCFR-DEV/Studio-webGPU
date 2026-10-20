@@ -396,6 +396,47 @@ const causMean = `async (L) => { const m = await L.readCausticMap(); let s = 0; 
 }
 await ev(() => window.__lab.setCaustics(false));
 
+// ------------------------------------------------------------------ T21 épaisseur mesurée
+{
+  const r = await ev(async (base) => {
+    const L = window.__lab, T = window.__t;
+    const ring = (img, f0, f1) => {
+      const { w, h } = img; const R = T.projR(h); const cx = w / 2, cy = h / 2; const idx = [];
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy); if (d >= R * f0 && d <= R * f1) idx.push((y * w + x) * 4); }
+      return idx;
+    };
+    // Canal vert : le rouge d'une atténuation rouge/orangée vaut 1 (non atténué) et masquerait l'écart.
+    const lum = (m) => m[1];
+    // (a) boule : transmission Beer-Lambert (vue 3 = T) au centre vs anneau de bord, orangé, D = 0,5
+    L.setScene('boule'); L.set({ ...base, backside: true, attenuationInfinite: false, attenuationColor: '#ff8a50', attenuationDistance: 0.5 });
+    T.centerCam(); L.debugScene(true); L.setDebugView(3);
+    const out = {};
+    for (const mode of ['uniform', 'measured']) {
+      L.set({ thicknessMode: mode });
+      const img = await L.renderLinear('custom');
+      const c = T.stats(img, T.roi(img, 0.15)).mean, e = T.stats(img, ring(img, 0.6, 0.75)).mean;
+      out[mode] = { centre: c, bord: e, rapportCentreBord_vert: +(lum(c) / lum(e)).toFixed(4) };
+    }
+    // (b) plaque (RoundedBox 2,2 × 1,5 × 0,14) vue de face : vue 5 = épaisseur effective (r), g = 1 si mesurée
+    L.setScene('plaque'); L.set({ ...base, backside: true, thicknessMode: 'measured' });
+    const a = -0.35; L.setCamera([4 * Math.sin(a), 0.76, 0.2 + 4 * Math.cos(a)], [0, 0.76, 0.2]);
+    L.setDebugView(5);
+    const patch = (img) => { const idx = []; const cx = img.w >> 1, cy = img.h >> 1; for (let y = cy - 6; y <= cy + 6; y++) for (let x = cx - 6; x <= cx + 6; x++) idx.push((y * img.w + x) * 4); return T.stats(img, idx); };
+    { const s = patch(await L.renderLinear('custom')); out.plaque_mesuree = { epaisseur: s.mean[0], min: s.min[0], max: s.max[0], fractionMesuree: s.mean[1] }; }
+    L.set({ thicknessMode: 'uniform' });
+    { const s = patch(await L.renderLinear('custom')); out.plaque_uniforme = { epaisseur: s.mean[0], fractionMesuree: s.mean[1] }; }
+    // repli : mode measured sans passe arrière ≡ uniforme
+    L.set({ thicknessMode: 'measured', backside: false });
+    { const s = patch(await L.renderLinear('custom')); out.plaque_mesuree_sansArriere = { epaisseur: s.mean[0], fractionMesuree: s.mean[1] }; }
+    L.set({ thicknessMode: 'uniform' }); L.setDebugView(0); L.debugScene(false);
+    return out;
+  }, BASE);
+  const ok = r.measured.rapportCentreBord_vert < 0.7 && Math.abs(r.uniform.rapportCentreBord_vert - 1) < 0.05
+    && Math.abs(r.plaque_mesuree.epaisseur - 0.14) <= 0.15 * 0.14 && r.plaque_mesuree.fractionMesuree === 1
+    && Math.abs(r.plaque_mesuree_sansArriere.epaisseur - r.plaque_uniforme.epaisseur) < 1e-6 && r.plaque_mesuree_sansArriere.fractionMesuree === 0;
+  rec('T21', 'Épaisseur mesurée : boule plus sombre au centre qu’au bord (uniforme : écart faible) ; plaque 0,14 ± 15 % ; sans passe arrière ≡ uniforme', ok, r);
+}
+
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);

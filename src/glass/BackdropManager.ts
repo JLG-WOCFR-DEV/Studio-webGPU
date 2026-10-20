@@ -1,9 +1,9 @@
 import {
-  RenderTarget, HalfFloatType, RGBAFormat, LinearFilter, LinearMipmapLinearFilter, BackSide,
+  RenderTarget, HalfFloatType, RGBAFormat, LinearFilter, LinearMipmapLinearFilter, NearestFilter, BackSide,
   Vector2, type WebGPURenderer, type Mesh, type Scene, type Camera, type Color, type Texture, type Material,
 } from 'three/webgpu';
-import { uniform } from 'three/tsl';
-import { GlassMaterial } from './GlassMaterial.js';
+import { uniform, mrt, output, vec4 } from 'three/tsl';
+import { GlassMaterial, GLASS_DEPTH_OUTPUT } from './GlassMaterial.js';
 import { BACKDROP_ONLY_LAYER } from './layers.js';
 
 export interface GlassGroupOptions {
@@ -44,12 +44,22 @@ const GROUP_DEFAULTS: GlassGroupOptions = {
 
 const MANAGER_DEFAULTS: BackdropManagerOptions = { backdropOnlyLayer: BACKDROP_ONLY_LAYER, shareClean: true, maxMipLevels: 8 };
 
-function makeTarget(samples: number): RenderTarget {
+function makeTarget(samples: number, count = 1): RenderTarget {
   return new RenderTarget(1, 1, {
-    type: HalfFloatType, format: RGBAFormat, generateMipmaps: true,
+    type: HalfFloatType, format: RGBAFormat, generateMipmaps: true, count,
     minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, depthBuffer: true, samples: samples > 1 ? samples : 0,
   });
 }
+
+/**
+ * Épaisseur mesurée : la passe arrière écrit, en plus de la couleur, la distance caméra → face arrière
+ * dans une 2e attache (MRT). Choix MRT plutôt que l'alpha de la cible couleur : cet alpha est lu par les
+ * faces avant (accA → alpha du backdrop → diffuseColor.a) et il est moyenné par la chaîne de mips, alors
+ * que la profondeur doit être lue au texel exact, sans mips ni filtrage. Le décor écrit r = 0 (« pas de
+ * verre ») ; three r185 efface les attaches MRT secondaires à (0, 0, 0, 1), donc r > 0 ⇔ face arrière.
+ * MRTNode associe chaque sortie à la texture de MÊME NOM : textures[0] s'appelle donc 'output'.
+ */
+const BACKSIDE_MRT = mrt({ output, [GLASS_DEPTH_OUTPUT]: vec4(0.0) });
 
 const fullMipCount = (w: number, h: number) => Math.floor(Math.log2(Math.max(w, h))) + 1;
 
@@ -95,11 +105,14 @@ export class GlassGroup {
 
   constructor(readonly mesh: Mesh, readonly front: GlassMaterial, options: Partial<GlassGroupOptions>) {
     this.options = { ...GROUP_DEFAULTS, ...options };
-    this.backsideTarget = makeTarget(this.options.captureSamples);
+    this.backsideTarget = makeTarget(this.options.captureSamples, 2);
     this.backsideThickness.value = this.options.backsideThickness;
-    this.back = new GlassMaterial({ shared: front.glass, thicknessNode: this.backsideThickness, side: BackSide, samples: 1 });
+    this.back = new GlassMaterial({ shared: front.glass, thicknessNode: this.backsideThickness, side: BackSide, samples: 1, role: 'back' });
     this.back.name = `${front.name || 'glass'}:back`;
-    this.backsideTarget.texture.name = 'glass.backside';
+    this.backsideTarget.texture.name = 'output'; // nom imposé par MRTNode (voir BACKSIDE_MRT)
+    const depth = this.backsideTarget.textures[1]!;
+    depth.name = GLASS_DEPTH_OUTPUT;
+    depth.generateMipmaps = false; depth.minFilter = NearestFilter; depth.magFilter = NearestFilter;
   }
 
   /** Capture du décor sans aucun verre (éventuellement partagée avec d'autres groupes). */
@@ -118,7 +131,14 @@ export class GlassGroup {
     this.back.backdropTextureNode.value = c.target.texture;
     this.back.backdropSize.value.set(c.target.width, c.target.height);
     this.back.backdropMipCount.value = c.levels;
+    const depth = this.backsideTarget.textures[1]!;
+    this.front.backsideDepthNode.value = depth;
+    this.front.backsideDepthSize.value.set(this.backsideTarget.width, this.backsideTarget.height);
+    this.front.backsideDepthEnabled.value = useBack ? 1 : 0;
   }
+
+  /** Attache de profondeur arrière (r = distance caméra → face arrière, 0 = pas de verre). */
+  get backsideDepth(): Texture { return this.backsideTarget.textures[1]!; }
 
   dispose(): void { this.backsideTarget.dispose(); this.back.dispose(); }
 }
@@ -230,6 +250,7 @@ export class BackdropManager {
     const prevTarget = r.getRenderTarget();
     const prevMask = camera.layers.mask;
     const prevBackground = scene.background;
+    const prevMRT = r.getMRT();
     this.savedVisible.length = 0;
     this.savedMaterial.length = 0;
     for (const g of groups) { this.savedVisible.push(g.mesh.visible); this.savedMaterial.push(g.mesh.material); }
@@ -257,7 +278,9 @@ export class BackdropManager {
         g.mesh.material = g.back;
         g.mesh.visible = true;
         r.setRenderTarget(g.backsideTarget);
-        r.render(scene, camera); // décor + faces arrière de G ; mips générées une fois en fin de rendu
+        r.setMRT(BACKSIDE_MRT);
+        r.render(scene, camera); // décor + faces arrière de G (+ profondeur arrière) ; mips de la couleur en fin de rendu
+        r.setMRT(prevMRT);
         g.mesh.visible = false;
         g.mesh.material = g.front;
       }
@@ -268,6 +291,7 @@ export class BackdropManager {
       }
       camera.layers.mask = prevMask;
       scene.background = prevBackground;
+      r.setMRT(prevMRT);
       r.setRenderTarget(prevTarget);
       this.capturing = false;
     }

@@ -1,6 +1,6 @@
 import { TSL, type Node, type TextureNode, type UniformNode, type Vector2 } from 'three/webgpu';
 import {
-  Fn, If, Loop, vec2, vec3, vec4, float, int, refract, normalize, length, dot, max, min, clamp,
+  Fn, If, Loop, vec2, vec3, vec4, float, int, ivec2, floor, positionView, refract, normalize, length, dot, max, min, clamp,
   log, log2, exp, mix, select, sqrt, cos, sin, abs, dFdx, dFdy, mx_noise_vec3, time,
   interleavedGradientNoise, screenCoordinate, screenUV, cameraPosition, positionWorld, normalWorld,
   modelWorldMatrix, cameraViewMatrix, cameraProjectionMatrix, ior, roughness, materialRoughness,
@@ -25,6 +25,17 @@ export interface BackdropInputs {
   refSize: UniformNode<'vec2', Vector2>;
   /** Constante de compilation. 1 = pas de boucle. */
   samples: number;
+  /**
+   * Distance caméra → face arrière écrite par la passe arrière (faces avant uniquement ; null = passe
+   * arrière elle-même, constante de compilation). Lue en texel exact (textureLoad) : pas de filtrage entre
+   * verre et décor (r = 0) aux silhouettes.
+   */
+  backDepth: {
+    texture: TextureNode;
+    size: UniformNode<'vec2', Vector2>;
+    /** 1 = cible arrière rendue pour ce groupe. */
+    enabled: UniformNode<'float', number>;
+  } | null;
 }
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -36,7 +47,7 @@ const TAU = 6.283185307179586;
  * Doit être appelé depuis LightingModel.start() : tout est émis dans le flux principal du fragment.
  */
 export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
-  const { u, thicknessNode, backdrop, texSize, mipCount, refSize, samples } = inp;
+  const { u, thicknessNode, backdrop, texSize, mipCount, refSize, samples, backDepth } = inp;
 
   return Fn(() => {
     const v = cameraPosition.sub(positionWorld).normalize().toVar('glassV');
@@ -50,7 +61,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       n.assign(normalize(n.add(d.mul(u.distortion))));
     });
 
-    // --- Rayon de volume (estimation, pas une intersection) ----------------------------------
+    // --- Rayon de volume (longueur estimée ou mesurée, direction réfractée ; pas une intersection) ---
     // Échelle indépendante de la rotation : longueurs des colonnes de la matrice monde (comme le natif).
     const modelScale = vec3(
       length(modelWorldMatrix.mul(vec4(1.0, 0.0, 0.0, 0.0)).xyz),
@@ -58,12 +69,31 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       length(modelWorldMatrix.mul(vec4(0.0, 0.0, 1.0, 0.0)).xyz),
     ).toVar('glassModelScale');
 
+    // --- Épaisseur : uniforme (thickness × échelle) ou mesurée par pixel ------------------------
+    // Mesurée = distance(caméra → face arrière la plus proche, même pixel) − distance(caméra → fragment),
+    // en unités monde (espace vue sans échelle). Bornée à 4 × l'épaisseur uniforme (faces arrière
+    // manquantes, sous-résolution aux silhouettes) ; repli uniforme là où la cible arrière n'a pas de verre.
+    const thickUniform = modelScale.mul(thicknessNode).toVar('glassThickU');
+    const thickUniformS = thicknessNode.mul(max(modelScale.x, max(modelScale.y, modelScale.z))).toVar('glassThickUS');
+    const thickVec = vec3(thickUniform).toVar('glassThick');
+    const thickS = float(thickUniformS).toVar('glassThickS');
+    const measuredUsed = float(0.0).toVar('glassThickMeasured');
+    if (backDepth) {
+      const px = ivec2(clamp(floor(vec2(screenUV).mul(backDepth.size)), vec2(0.0), backDepth.size.sub(1.0)));
+      const dBack = backDepth.texture.load(px).r;
+      const tm = min(max(dBack.sub(length(positionView)), 0.0), thickUniformS.mul(4.0));
+      const on = u.thicknessMode.greaterThan(0.5).and(backDepth.enabled.greaterThan(0.5)).and(dBack.greaterThan(0.0));
+      measuredUsed.assign(select(on, float(1.0), float(0.0)));
+      thickS.assign(select(on, tm, thickUniformS));
+      thickVec.assign(select(on, vec3(tm), thickUniform));
+    }
+
     const rayOffset = (iorN: Node<'float'>): Node<'vec3'> => {
       const r = refract(v.negate(), n, float(1.0).div(iorN)).toVar();
       // PROTECTION NUMÉRIQUE (vecteur dégénéré / NaN de distorsion) — pas une réflexion totale interne :
       // dans le domaine v1 (air → ior ≥ 1, vecteurs unitaires) le discriminant de refract est ≥ 0.
       const safe = select(dot(r, r).lessThan(1e-8), n.negate(), r);
-      return normalize(safe).mul(modelScale.mul(thicknessNode));
+      return normalize(safe).mul(thickVec);
     };
 
     const projectUV = (offset: Node<'vec3'>): Node<'vec2'> => {
@@ -170,6 +200,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     If(u.debugView.equal(2), () => { out.assign(vec4(vec3(lod.div(max(mipCount.sub(1.0), 1.0))), 1.0)); });
     If(u.debugView.equal(3), () => { out.assign(vec4(T, 1.0)); });
     If(u.debugView.equal(4), () => { out.assign(vec4(acc, 1.0)); });
+    If(u.debugView.equal(5), () => { out.assign(vec4(thickS, measuredUsed, 0.0, 1.0)); });
 
     return out;
   })();

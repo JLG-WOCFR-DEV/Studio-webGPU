@@ -32,6 +32,8 @@ interface Params {
   backside: boolean; backsideThickness: number; backdropScale: number; backsideScale: number;
   nativeDoubleSide: boolean;
   captureMSAA: boolean;
+  /** Absent = 'uniform' (les préréglages ne le fixent pas). */
+  thicknessMode?: 'uniform' | 'measured';
 }
 
 const PRESETS: Record<PresetName, Params> = {
@@ -287,7 +289,7 @@ function applyParams(): void {
 
     g.setIOR(P.ior);
     g.setGlassParams({
-      thickness: P.thickness, dispersion: P.dispersion, transmission: P.transmission, internalBlur: P.internalBlur,
+      thickness: P.thickness, thicknessMode: P.thicknessMode ?? 'uniform', dispersion: P.dispersion, transmission: P.transmission, internalBlur: P.internalBlur,
       attenuationColor: new Color(P.attenuationColor),
       attenuationDistance: P.attenuationInfinite ? Infinity : P.attenuationDistance,
       distortion: P.distortion, distortionScale: P.distortionScale, temporalDistortion: P.temporalDistortion,
@@ -543,6 +545,8 @@ panel.slider(opt, 'IOR (n)', 1, 2.333, 0.001, () => P().ior, set('ior'), (v) => 
 panel.slider(opt, 'Dispersion', 0, 10, 0.01, () => P().dispersion, set('dispersion'), (v) => v.toFixed(2),
   () => P().dispersion > 0 ? `nombre d’Abbe V_d ≈ ${(20 / P().dispersion).toFixed(1)}` : 'V_d = ∞ (aucune dispersion)');
 panel.slider(opt, 'Épaisseur (local)', 0, 4, 0.01, () => P().thickness, set('thickness'));
+panel.segmented(opt, 'Épaisseur', [{ value: 'uniform', label: 'Uniforme' }, { value: 'measured', label: 'Mesurée' }] as const,
+  () => P().thicknessMode ?? 'uniform', (v) => { state.P.thicknessMode = v; applyParams(); });
 panel.slider(opt, 'Transmission', 0, 1, 0.01, () => P().transmission, set('transmission'));
 panel.color(opt, 'Teinte', () => P().color, set('color'));
 panel.color(opt, 'Couleur d’atténuation', () => P().attenuationColor, set('attenuationColor'));
@@ -566,7 +570,7 @@ panel.slider(cust, 'Résolution capture', 0.25, 1, 0.05, () => P().backdropScale
 panel.slider(cust, 'Résolution arrière', 0.25, 1, 0.05, () => P().backsideScale, set('backsideScale'), (v) => `×${v.toFixed(2)}`);
 panel.toggle(cust, 'MSAA ×4 des captures', () => state.P.captureMSAA, (v) => { state.P.captureMSAA = v; buildScene(state.scene); });
 panel.toggle(cust, 'Vignettes (clean · arrière)', () => state.thumbs, (v) => { state.thumbs = v; });
-panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label: 'Dépl.' }, { value: 2, label: 'LOD' }, { value: 3, label: 'T(L)' }, { value: 4, label: 'Capture' }] as const,
+panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label: 'Dépl.' }, { value: 2, label: 'LOD' }, { value: 3, label: 'T(L)' }, { value: 4, label: 'Capture' }, { value: 5, label: 'Ép.' }] as const,
   () => state.debugView, (v) => { state.debugView = v; applyParams(); });
 
 const caus = panel.section('Lumière et caustiques', 'carte depuis la lumière · sol et socle récepteurs');
