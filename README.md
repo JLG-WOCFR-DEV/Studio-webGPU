@@ -69,6 +69,7 @@ renderer.setAnimationLoop(() => {
 | T15 caustiques : conservation de l'énergie du splat (poids unitaires) ; transmission physique (Fresnel ×2) | PASS, E moyen 0.997 ; énergie conservée 0.963 ; transmis 0.828 |
 | T16 caustiques à ior = 1 : carte uniforme sous le verre | PASS, médiane \|E−1\| 0.0044, 1.2 % des pixels > 0.02 |
 | T17 caustiques : focalisation et déplacement quand le soleil tourne de 90° | PASS, E max 4888, déplacement 1.03 unité |
+| T22 caustiques douces (0,25°, accumulation 48 frames) : énergie ±2 % du mode dur, E max plus faible, variation inter-frame < 1 %, invalidation au déplacement du soleil | PASS, énergie +1.1 %, E max 4292 (dur 4888), variation 0.16–0.19 % |
 
 Aucune mesure de performance GPU n'est fournie : SwiftShader est un rasteriseur CPU. Le banc affiche le temps
 GPU par frame via les timestamp queries sur la machine de l'utilisateur.
@@ -100,6 +101,13 @@ Principe : caméra orthographique de la lumière → cartes positions récepteur
 sur la carte des faces arrière (TIR → poids 0), atteint le récepteur par point fixe, et dépose
 `T1·T2·absorption·teinte × aire_source/aire_arrivée` en additif. Dispersion : trois grilles (ior ± Δ, Khronos).
 Le panneau du lab règle azimut, élévation, intensité, caustiques on/off et dispersion.
+
+Soleil étendu et accumulation : `softness` (demi-angle en degrés, 0.25 = soleil) tire à chaque `update()` une direction d'incidence
+dans le cône (disque uniforme, suite R2 indexée par l'âge) ; seule la réfraction du splat la voit, la caméra de lumière (donc la lecture
+par `receiverNode()`) reste sur la direction nominale. Avec `accumulate`, deux cibles ping-pong calculent `E_acc = mix(E_frame, E_prev, h)`,
+`h = min(0.95, n/(n+1))` (moyenne exacte puis lissage) ; `caustics.map` désigne la carte accumulée courante, `converged` devient vrai à l'âge 32.
+L'âge repasse à 0 (`invalidate()`, `reset()`) si la direction ou la couleur de la lumière, `dispersion`, `softness`, la matrice monde ou les
+paramètres d'un verre (ior, teinte, atténuation) changent ; un décor récepteur modifié n'est pas détecté. `softness: 0` ou `accumulate: false` : comportement d'une seule direction.
 
 Limites : une lumière directionnelle ; deux interfaces (pas de verre-dans-verre) ; une couche de récepteurs
 (la plus proche de la lumière) ; atténuation/dispersion globales lues sur la première source ; zone couverte

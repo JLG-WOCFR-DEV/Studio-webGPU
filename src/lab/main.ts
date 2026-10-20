@@ -96,6 +96,8 @@ const state = {
   thumbs: false,
   caustics: true,
   causticsDispersion: true,
+  causticsSoftness: 0.25,
+  causticsAccumulate: true,
   gi: qs0.get('gi') !== 'off',
   shadows: qs0.get('shadows') !== 'off',
   sunAngle: 0.27,
@@ -201,6 +203,8 @@ function applyLight(): void {
 function updateCaustics(): void {
   caustics.enabled = state.caustics;
   caustics.options.dispersion = state.causticsDispersion;
+  caustics.options.softness = state.causticsSoftness;
+  caustics.options.accumulate = state.causticsAccumulate;
   caustics.update(scene, key, objects.flatMap((o) => [o.native, o.custom]));
 }
 
@@ -611,6 +615,8 @@ panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label:
 const caus = panel.section('Lumière et caustiques', 'carte depuis la lumière · sol et socle récepteurs');
 panel.toggle(caus, 'Caustiques', () => state.caustics, (v) => { state.caustics = v; });
 panel.toggle(caus, 'Dispersion des caustiques', () => state.causticsDispersion, (v) => { state.causticsDispersion = v; });
+panel.slider(caus, 'Soleil étendu (demi-angle)', 0, 2, 0.05, () => state.causticsSoftness, (v) => { state.causticsSoftness = v; }, (v) => `${v.toFixed(2)}°`);
+panel.toggle(caus, 'Accumulation des caustiques', () => state.causticsAccumulate, (v) => { state.causticsAccumulate = v; });
 panel.slider(caus, 'Azimut du soleil', -180, 180, 1, () => state.lightAz, (v) => { state.lightAz = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Élévation du soleil', 8, 89, 1, () => state.lightEl, (v) => { state.lightEl = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Intensité du soleil', 0, 6, 0.05, () => key.intensity, (v) => { key.intensity = v; });
@@ -762,8 +768,12 @@ const lab = {
   /** Fait converger la GI (n frames de tracé sans rendu). */
   async convergeGI(n: number) { state.gi = true; updateGI(); gi.reset(); gi.update(scene, key, n); gi.restartAverage(); gi.update(scene, key, n); await (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device.queue.onSubmittedWorkDone(); },
   setCaustics(on: boolean, dispersion = state.causticsDispersion) { state.caustics = on; state.causticsDispersion = dispersion; panel.refreshAll(); },
+  /** Tests : réglage des options douces (softness en degrés, accumulate). */
+  setCausticsOptions(o: { softness?: number; accumulate?: boolean }) { if (o.softness !== undefined) state.causticsSoftness = o.softness; if (o.accumulate !== undefined) state.causticsAccumulate = o.accumulate; panel.refreshAll(); },
+  /** Tests : n mises à jour des caustiques (n frames d'accumulation, sans rendu de scène). */
+  causticsUpdates(n: number) { for (let i = 0; i < n; i++) updateCaustics(); },
   setLight(az: number, el: number) { state.lightAz = az; state.lightEl = el; applyLight(); panel.refreshAll(); },
-  async readCausticMap() { updateCaustics(); return { w: caustics.map.width, h: caustics.map.height, data: await readTargetFloats(caustics.map) }; },
+  async readCausticMap(update = true) { if (update) updateCaustics(); return { w: caustics.map.width, h: caustics.map.height, data: await readTargetFloats(caustics.map) }; },
   async readGroupTarget(i: number, which: 'clean' | 'backside') {
     const g = objects[i]!.group; const rt = which === 'clean' ? g.clean : g.backsideTarget;
     return { w: rt.width, h: rt.height, data: await readTargetFloats(rt) };

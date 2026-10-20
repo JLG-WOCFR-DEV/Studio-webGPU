@@ -453,6 +453,26 @@
         },
         "deplacement": 1.026
       }
+    },
+    {
+      "id": "T22",
+      "name": "Caustiques douces : énergie conservée (±2 %), E max plus faible, carte stable après convergence (< 1 %), invalidation au déplacement du soleil",
+      "pass": true,
+      "detail": {
+        "energieDur": 1033468.4,
+        "energieDoux": 1044726.9,
+        "ecartEnergie": 0.0109,
+        "EmaxDur": 4888,
+        "EmaxDoux": 4292,
+        "variationInterFrame": [
+          0.0016,
+          0.00163,
+          0.00193
+        ],
+        "age": 48,
+        "converged": true,
+        "ageApresDeplacementSoleil": 1
+      }
     }
   ],
   "pageErrors": []
