@@ -2,7 +2,7 @@ import {
   MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Color,
   type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side,
 } from 'three/webgpu';
-import { texture, uniform } from 'three/tsl';
+import { texture, uniform, mrt, vec4, length, positionView } from 'three/tsl';
 import { GlassLightingModel } from './GlassLightingModel.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassParams, type GlassUniforms } from './uniforms.js';
@@ -19,7 +19,15 @@ export interface GlassMaterialOptions {
   /** Interne : épaisseur effective (backsideThickness pour la passe arrière). */
   thicknessNode?: Node<'float'>;
   side?: Side;
+  /**
+   * Interne : 'back' = matériau de la passe arrière. Il écrit la distance caméra → face arrière dans la
+   * sortie MRT `glassDepth` et ne lit jamais d'épaisseur mesurée. Défaut 'front'.
+   */
+  role?: 'front' | 'back';
 }
+
+/** Nom de la 2e sortie MRT de la passe arrière (= nom de `backsideTarget.textures[1]`). */
+export const GLASS_DEPTH_OUTPUT = 'glassDepth';
 
 let placeholder: DataTexture | null = null;
 function placeholderTexture(): DataTexture {
@@ -58,6 +66,12 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   readonly backdropSize = uniform(new Vector2(1, 1));
   readonly backdropMipCount = uniform(1);
   readonly backdropRefSize = uniform(new Vector2(1, 1));
+  /** Faces avant : distance caméra → face arrière (r > 0 = verre), écrite par la passe arrière. */
+  readonly backsideDepthNode: TextureNode;
+  readonly backsideDepthSize = uniform(new Vector2(1, 1));
+  /** 1 quand la passe arrière du groupe est active (sinon le mode measured retombe sur uniform). */
+  readonly backsideDepthEnabled = uniform(0);
+  readonly role: 'front' | 'back';
   private readonly thicknessInput: Node<'float'>;
   private _samples: GlassSamples;
 
@@ -67,6 +81,13 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     this.glass = options.shared ?? createGlassUniforms();
     this.thicknessInput = options.thicknessNode ?? this.glass.thickness;
     this.backdropTextureNode = texture(placeholderTexture());
+    this.backsideDepthNode = texture(placeholderTexture());
+    this.role = options.role ?? 'front';
+    if (this.role === 'back') {
+      // Distance le long du rayon de vue (pas −z) : la différence avec celle du fragment avant, sur le même
+      // pixel, est la longueur de la corde traversée. Fusionnée avec le MRT posé par le BackdropManager.
+      this.mrtNode = mrt({ [GLASS_DEPTH_OUTPUT]: vec4(length(positionView), 0.0, 0.0, 1.0) });
+    }
     this._samples = options.samples ?? 8;
     this.transmissionNode = this.glass.transmission;
     this.side = options.side ?? FrontSide;
@@ -87,6 +108,10 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     const u = this.glass;
     if (p.transmission !== undefined) { assertFinite('transmission', p.transmission, 0, 1); u.transmission.value = p.transmission; }
     if (p.thickness !== undefined) { assertFinite('thickness', p.thickness, 0); u.thickness.value = p.thickness; }
+    if (p.thicknessMode !== undefined) {
+      if (p.thicknessMode !== 'uniform' && p.thicknessMode !== 'measured') throw new RangeError(`GlassMaterial.thicknessMode = ${String(p.thicknessMode)} ∉ {uniform, measured}`);
+      u.thicknessMode.value = p.thicknessMode === 'measured' ? 1 : 0;
+    }
     if (p.dispersion !== undefined) { assertFinite('dispersion', p.dispersion, 0); u.dispersion.value = p.dispersion; }
     if (p.internalBlur !== undefined) { assertFinite('internalBlur', p.internalBlur, 0, 1); u.internalBlur.value = p.internalBlur; }
     if (p.attenuationColor !== undefined) {
@@ -134,6 +159,9 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         texSize: this.backdropSize,
         mipCount: this.backdropMipCount,
         refSize: this.backdropRefSize,
+        backDepth: this.role === 'front'
+          ? { texture: this.backsideDepthNode, size: this.backsideDepthSize, enabled: this.backsideDepthEnabled }
+          : null,
         samples,
       }),
     );

@@ -9,7 +9,7 @@
           "textureDimensions": 0,
           "bicubicWeights": 0,
           "glassLodSamples": 8,
-          "textures": 3
+          "textures": 4
         },
         "native": {
           "textureDimensions": 4,
@@ -318,8 +318,8 @@
       "name": "Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle",
       "pass": true,
       "detail": {
-        "texturesBefore": 25,
-        "texturesAfter": 25,
+        "texturesBefore": 31,
+        "texturesAfter": 31,
         "cleanSize": [
           405,
           390
@@ -502,6 +502,53 @@
           "gi-geometrie": 1,
           "gi": 12,
           "caustiques": 4
+        }
+      }
+    },
+    {
+      "id": "T21",
+      "name": "Épaisseur mesurée : boule plus sombre au centre qu’au bord (uniforme : écart faible) ; plaque 0,14 ± 15 % ; sans passe arrière ≡ uniforme",
+      "pass": true,
+      "detail": {
+        "uniform": {
+          "centre": [
+            1,
+            0.25415,
+            0.0802
+          ],
+          "bord": [
+            1,
+            0.25415,
+            0.0802
+          ],
+          "rapportCentreBord_vert": 1
+        },
+        "measured": {
+          "centre": [
+            1,
+            0.00976,
+            0.0002
+          ],
+          "bord": [
+            1,
+            0.03248,
+            0.00186
+          ],
+          "rapportCentreBord_vert": 0.3005
+        },
+        "plaque_mesuree": {
+          "epaisseur": 0.14013,
+          "min": 0.13879,
+          "max": 0.14124,
+          "fractionMesuree": 1
+        },
+        "plaque_uniforme": {
+          "epaisseur": 0.5,
+          "fractionMesuree": 0
+        },
+        "plaque_mesuree_sansArriere": {
+          "epaisseur": 0.5,
+          "fractionMesuree": 0
         }
       }
     }

@@ -9,8 +9,8 @@ natif / custom. Ce dépôt contient le code, la suite de validation et ses résu
 src/glass/                 module livrable (dépend uniquement de three/webgpu + three/tsl)
   GlassMaterial.ts         MeshPhysicalNodeMaterial dérivé ; transmissionNode toujours non nul
   GlassLightingModel.ts    PhysicalLightingModel(transmission=false) + backdrop custom dans start()
-  transmissionNodes.ts     rayon de volume, dispersion Khronos, LOD, jitter Vogel+IGN, Beer-Lambert, Fresnel DFG
-  BackdropManager.ts       groupes, cibles HalfFloat+mips, passes clean/arrière, restauration try/finally
+  transmissionNodes.ts     rayon de volume, épaisseur uniforme ou mesurée, dispersion Khronos, LOD, jitter Vogel+IGN, Beer-Lambert, Fresnel DFG
+  BackdropManager.ts       groupes, cibles HalfFloat+mips, passes clean/arrière (+ profondeur arrière en MRT), restauration try/finally
   uniforms.ts, layers.ts, index.ts
 src/caustics/              module caustiques, séparé (dépend de src/glass pour lire ior/teinte)
   CausticsManager.ts       cartes vues de la lumière, grille de rayons réfractée, splat additif, nœud récepteur
@@ -20,7 +20,7 @@ src/gi/                    illumination globale temps réel (DDGI), séparée
 src/bench/                 banc de mesure GPU (lots saturés)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
 tools/                     build (esbuild), harnais Chromium headless, tests, captures
-shots/test-results.json    dernier résultat de la suite (19/19)
+shots/test-results.json    dernier résultat de la suite (20/20)
 ```
 
 ## Commandes
@@ -29,7 +29,7 @@ shots/test-results.json    dernier résultat de la suite (19/19)
 npm ci                       # three 0.185.1 épinglé exactement (lockfile)
 npx tsc -p .                 # typecheck strict (0 erreur)
 node tools/build.mjs         # dist/local.html (tests) + dist/artifact.html (CDN jsDelivr)
-node tools/serve.mjs . 5173 & node tools/tests.mjs
+node tools/serve.mjs . 5173 & node tools/tests.mjs   # PORT=… pour un autre port
 ```
 
 ## Utilisation du module
@@ -38,7 +38,7 @@ node tools/serve.mjs . 5173 & node tools/tests.mjs
 import { GlassMaterial, BackdropManager, BACKDROP_ONLY_LAYER } from './glass';
 
 const manager = new BackdropManager(renderer);
-const mesh = new Mesh(geo, new GlassMaterial({ physical: { roughness: 0 }, glass: { thickness: 0.7, dispersion: 0.25 }, samples: 4 }));
+const mesh = new Mesh(geo, new GlassMaterial({ physical: { roughness: 0 }, glass: { thickness: 0.7, thicknessMode: 'measured', dispersion: 0.25 }, samples: 4 }));
 manager.addGroup(mesh, { backside: true, backsideThickness: 0.35 });   // une instance = un groupe
 
 renderer.setAnimationLoop(() => {
@@ -70,6 +70,7 @@ renderer.setAnimationLoop(() => {
 | T16 caustiques à ior = 1 : carte uniforme sous le verre | PASS, médiane \|E−1\| 0.0044, 1.2 % des pixels > 0.02 |
 | T17 caustiques : focalisation et déplacement quand le soleil tourne de 90° | PASS, E max 4888, déplacement 1.03 unité |
 | T22 caustiques douces (0,25°, accumulation 48 frames) : énergie ±2 % du mode dur, E max plus faible, variation inter-frame < 1 %, invalidation au déplacement du soleil | PASS, énergie +1.1 %, E max 4292 (dur 4888), variation 0.16–0.19 % |
+| T21 épaisseur mesurée : boule centre/bord (atténuation #ff8a50, D = 0,5, canal vert) ; plaque 0,14 ; repli sans passe arrière | PASS, T vert centre/bord 0,30 (mesurée) contre 1,00 (uniforme) ; plaque 0,1401 (min 0,1388, max 0,1412) ; sans passe arrière ≡ uniforme |
 
 Aucune mesure de performance GPU n'est fournie : SwiftShader est un rasteriseur CPU. Le banc affiche le temps
 GPU par frame via les timestamp queries sur la machine de l'utilisateur.
@@ -104,6 +105,14 @@ qu'un sampler en WGSL, choisi par le premier nœud rencontré ; le filtre émet 
 | Test | Résultat |
 |---|---|
 | T23 ordonnanceur : scène statique → 0 passe ; soleil tourné → ombres 1, caustiques ≥ 1, GI jusqu'à convergence ; verre déplacé → caustiques seules | PASS |
+## Épaisseur mesurée (`thicknessMode: 'measured'`)
+
+La passe arrière écrit en MRT, dans `backsideTarget.textures[1]`, la distance caméra → face arrière la plus proche
+(r ; 0 = décor). Les faces avant lisent ce texel au même pixel (`textureLoad`, sans mips ni filtrage) : épaisseur =
+max(d_arrière − d_fragment, 0), bornée à 4 × thickness × échelle, utilisée pour le rayon de volume ET Beer-Lambert.
+Repli sur l'épaisseur uniforme sans passe arrière (`backside: false`) ou là où la cible arrière n'a pas de verre.
+Vue de debug 5 = épaisseur effective (r) et indicateur « mesurée » (g). Comparaison (dragon, ambre ; gauche
+uniforme, droite mesurée) : `shots/thickness-compare.png` (`node tools/thickness-shot.mjs`).
 
 ## Caustiques (module séparé)
 
@@ -186,8 +195,11 @@ maintenant fait hors de la branche.
 
 ## Limites connues
 
-- Épaisseur estimée, pas d'intersection ; frontière visible là où le rayon avant sort de la silhouette arrière
-  (même classe d'artefact que la double passe native `DoubleSide`).
+- Épaisseur mesurée en option (`thicknessMode: 'measured'`, défaut `'uniform'`) : longueur de la corde le long du
+  rayon de VUE, appliquée au rayon réfracté (pas d'intersection), et première sortie seulement (face arrière la
+  plus proche : un dragon concave n'est mesuré que jusqu'à sa première paroi). En mode uniforme, l'épaisseur reste
+  estimée, avec une frontière visible là où le rayon avant sort de la silhouette arrière (même classe d'artefact
+  que la double passe native `DoubleSide`).
 - Technique écran : premier plan capturé, contenu hors image absent.
 - Un volume par groupe ; `BACKDROP_ONLY` global.
 - Les branches de debug (`debugView`) restent dans le shader du lab ; à retirer d'un build de production.
