@@ -765,7 +765,7 @@ const lab = {
   showDecor(floorOnly: boolean) { for (const c of decor.children) c.visible = !floorOnly || (c as Mesh).geometry?.type === 'PlaneGeometry' && c.rotation.x !== 0; },
   setGI(on: boolean, opts: { bounce?: boolean; specOcc?: boolean } = {}) { state.gi = on; if (opts.bounce !== undefined) state.giBounce = opts.bounce; if (opts.specOcc !== undefined) state.giSpecOcc = opts.specOcc; updateGI(); panel.refreshAll(); },
   /** Fait converger la GI (n frames de tracé sans rendu). */
-  async convergeGI(n: number) { state.gi = true; updateGI(); gi.reset(); gi.update(scene, key, n); gi.restartAverage(); gi.update(scene, key, n); await (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device.queue.onSubmittedWorkDone(); },
+  async convergeGI(n: number) { state.gi = true; if (!gi.bvh) gi.setGeometry(giMeshes()); updateGI(); gi.reset(); gi.update(scene, key, n); gi.restartAverage(); gi.update(scene, key, n); await (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device.queue.onSubmittedWorkDone(); },
   setCaustics(on: boolean, dispersion = state.causticsDispersion) { state.caustics = on; state.causticsDispersion = dispersion; panel.refreshAll(); },
   /** Tests : réglage des options douces (softness en degrés, accumulate). */
   setCausticsOptions(o: { softness?: number; accumulate?: boolean }) { if (o.softness !== undefined) state.causticsSoftness = o.softness; if (o.accumulate !== undefined) state.causticsAccumulate = o.accumulate; panel.refreshAll(); },
