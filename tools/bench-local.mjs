@@ -6,5 +6,5 @@ await p.addInitScript(() => { const o = GPUTexture.prototype.createView; GPUText
 const logs = []; p.on('console', (m) => logs.push(m.text().slice(0, 200))); p.on('pageerror', (e) => logs.push('ERR ' + e.message));
 await p.goto('http://localhost:5173/dist/bench-local.html');
 await p.waitForFunction(() => document.getElementById('status')?.textContent?.startsWith('Prêt'), null, { timeout: 120000 }).catch(() => {});
-const r = await p.evaluate(() => window.__bench?.run(['custom G1 + nœud opaque (sans GI)','custom G1 + GI DDGI','custom G1 + GI + caustiques RGB'], 1, undefined, 1, 1)).catch((e) => 'ERR ' + e.message);
+const r = await p.evaluate(() => window.__bench?.run(['custom G1 + GI + caustiques RGB, scène statique','custom G1 + nœud + ombres PCSS 1°'], 1, undefined, 1, 1)).catch((e) => 'ERR ' + e.message);
 console.log(JSON.stringify(r)); console.log(await p.evaluate(() => document.getElementById('status').textContent + ' | ' + document.getElementById('device').textContent)); await p.setViewportSize({width: 1000, height: 900}); await p.screenshot({ path: 'shots/bench-ui.png', fullPage: true }); console.log(logs.filter(l => !/experimental|404|TUNNEL/.test(l)).join('\n')); await b.close();

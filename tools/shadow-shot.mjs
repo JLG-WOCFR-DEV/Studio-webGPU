@@ -1,0 +1,10 @@
+import { open, snap } from './harness.mjs';
+const { browser, page, logs } = await open({ w: 800, h: 500, qs: '?nots&noloop&gi=off' });
+await page.evaluate(() => { const L = window.__lab; L.setMode('custom'); L.setCaustics(false); L.setScene('atelier'); L.setLight(-120, 22); L.setCamera([2.2, 2.6, 2.6], [0.3, 0.2, -0.4]); L.setShadows(true, 0.27); L.renderOnce(); L.renderOnce(); });
+await snap(page, 'shots/shadow-sun.png');
+await page.evaluate(() => { window.__lab.setShadows(true, 3); window.__lab.renderOnce(); });
+await snap(page, 'shots/shadow-soft3.png');
+await page.evaluate(() => { window.__lab.setShadows(false); window.__lab.renderOnce(); });
+await snap(page, 'shots/shadow-off.png');
+console.log(logs.filter((l) => /rror/i.test(l)).slice(0, 6).join('\n'));
+await browser.close();

@@ -16,6 +16,8 @@ import { GlassMaterial, BackdropManager, BACKDROP_ONLY_LAYER, type GlassGroup, t
 import { Panel, type Control } from './ui.js';
 import { DDGIVolume } from '../gi/DDGIVolume.js';
 import { loadDragon, DRAGON_CREDIT } from './dragon.js';
+import { FrameScheduler } from '../render/FrameScheduler.js';
+import { installPCSS } from '../render/pcssShadow.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 
 // ============================================================================ paramètres
@@ -95,6 +97,9 @@ const state = {
   caustics: true,
   causticsDispersion: true,
   gi: qs0.get('gi') !== 'off',
+  shadows: qs0.get('shadows') !== 'off',
+  sunAngle: 0.27,
+  forceAll: false,
   giBounce: true,
   giSpecOcc: true,
   lightAz: -37,
@@ -144,6 +149,17 @@ scene.environmentIntensity = 0.6;
 const key = new DirectionalLight(0xfff4e6, 3.4); // soleil légèrement chaud, dominant face à l'environnement
 key.position.set(-3, 6, 4);
 scene.add(key);
+// Ombres du soleil : shadow map natif, mis à jour par l'ordonnanceur (pas à chaque frame). Le verre ne projette
+// pas d'ombre : son ombre et sa lumière viennent de la carte de caustiques (E < 1 = ombre, E > 1 = caustique).
+renderer.shadowMap.enabled = true;
+key.castShadow = true;
+key.shadow.autoUpdate = false;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -3.2; key.shadow.camera.right = 3.2; key.shadow.camera.top = 3.2; key.shadow.camera.bottom = -3.2;
+key.shadow.camera.near = 1; key.shadow.camera.far = 20;
+key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
+// Ombres douces : pénombre dérivée de la taille angulaire du soleil (partagée avec les caustiques douces).
+const pcss = installPCSS(key, { halfAngleDeg: 0.27 });
 const ambient = new AmbientLight(0xffffff, 0.0); // toujours présent : garantit hasLights même en scène de test
 scene.add(ambient);
 
@@ -183,8 +199,6 @@ function applyLight(): void {
 }
 
 function updateCaustics(): void {
-  // Les vraies ombres claires des caustiques remplacent les ombres de contact factices.
-  objRoot.traverse((o) => { if (o.userData.contactShadow) o.visible = !state.caustics; });
   caustics.enabled = state.caustics;
   caustics.options.dispersion = state.causticsDispersion;
   caustics.update(scene, key, objects.flatMap((o) => [o.native, o.custom]));
@@ -229,6 +243,7 @@ scene.add(decor);
     return mix(vec3(0.34, 0.33, 0.31), vec3(0.17, 0.17, 0.18), c);
   })();
   const floorMesh = new Mesh(new PlaneGeometry(20, 20), floorMat);
+  floorMesh.receiveShadow = true;
   floorMesh.rotation.x = -Math.PI / 2;
   decor.add(floorMesh);
 }
@@ -334,7 +349,7 @@ function pedestal(r = 1.15, h = 0.18): void {
   const mat = new MeshStandardNodeMaterial({ color: 0x9a968e, roughness: 0.6, metalness: 0.0 }); // pierre claire : reçoit les caustiques
   mat.emissiveNode = caustics.receiverNode();
   gi.applyTo(mat);
-  const m = new Mesh(geo, mat); m.position.y = h / 2;
+  const m = new Mesh(geo, mat); m.position.y = h / 2; m.castShadow = true; m.receiveShadow = true;
   objRoot.add(m); disposables.push(geo, mat);
 }
 
@@ -388,7 +403,7 @@ function buildScene(name: SceneName): void {
         mat.emissiveNode = caustics.receiverNode();
         gi.applyTo(mat);
         disposables.push(mat);
-        const m = new Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry;
+        const m = new Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry; m.castShadow = true; m.receiveShadow = true;
         objRoot.add(m);
       };
       panelBox(0.08, 1.7, 2.6, 0xe0662a, 1.75, 0.85, -0.2, 0.25);
@@ -424,7 +439,7 @@ function buildScene(name: SceneName): void {
   }
   applyParams();
   applyModeVisibility();
-  gi.setGeometry(giMeshes());
+  scheduler.invalidate();
 }
 
 // ============================================================================ modes
@@ -468,9 +483,33 @@ function resize(): void {
 new ResizeObserver(resize).observe(viewport);
 resize();
 
+// ---------------------------------------------------------------------------- ordonnanceur
+// Passes conditionnelles : ombres (soleil ou opaques changés), caustiques (soleil, verre, paramètres, opaques),
+// GI (tant que non convergée ; le volume s'invalide lui-même sur changement de soleil/environnement).
+const scheduler = new FrameScheduler();
+const opaques = (): Object3D[] => giMeshes();
+const glassMeshes = (): Object3D[] => objects.flatMap((o) => [o.native, o.custom]);
+scheduler.trackLight('sun', () => key);
+scheduler.trackObjects('opaques', opaques);
+scheduler.trackObjects('glass', glassMeshes);
+scheduler.track('glassParams', () => {
+  const P = state.P, c = new Color(P.color), a = new Color(P.attenuationColor);
+  return [P.ior, P.thickness, P.dispersion, P.transmission, c.r, c.g, c.b, a.r, a.g, a.b, P.attenuationInfinite ? -1 : P.attenuationDistance,
+    state.caustics ? 1 : 0, state.causticsDispersion ? 1 : 0, ...objects.map((o) => { const t = new Color(o.tint ?? P.color); return t.r + 2 * t.g + 4 * t.b; })];
+});
+scheduler.track('env', () => [scene.environment ? 1 : 0, scene.environmentIntensity, state.gi ? 1 : 0, state.giBounce ? 1 : 0, state.giSpecOcc ? 1 : 0]);
+scheduler.add('ombres', { deps: ['sun', 'opaques'], enabled: () => state.shadows, run: () => { key.shadow.needsUpdate = true; } });
+scheduler.add('gi-geometrie', { deps: ['opaques'], enabled: () => state.gi, run: () => { gi.setGeometry(giMeshes()); gi.reset(); } });
+scheduler.add('gi', { deps: ['sun', 'env'], enabled: () => state.gi, converged: () => gi.converged, run: () => updateGI() });
+scheduler.add('caustiques', { deps: ['sun', 'glass', 'glassParams', 'opaques'], enabled: () => state.caustics, converged: () => (caustics as unknown as { converged?: boolean }).converged ?? true, run: () => updateCaustics() });
+let sunShadowOn = true;
+
 function renderFrame(): void {
-  updateGI();
-  updateCaustics();
+  scheduler.forceAll = state.forceAll;
+  if (sunShadowOn !== state.shadows) { sunShadowOn = state.shadows; key.castShadow = state.shadows; for (const o of scene.children) o.traverse((c) => { const m = (c as Mesh).material as { needsUpdate?: boolean } | undefined; if (m) m.needsUpdate = true; }); }
+  gi.enabledU.value = state.gi ? 1 : 0;
+  objRoot.traverse((o) => { if (o.userData.contactShadow) o.visible = !state.caustics; });
+  scheduler.run();
   if (state.mode === 'split') {
     const x = Math.round(state.split * size.w);
     renderer.setScissorTest(true);
@@ -514,7 +553,7 @@ function loop(): void {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) gpuMs = gpuMs === null ? v : gpuMs * 0.9 + v * 0.1;
     }).catch(() => { /* instrumentation indisponible */ }).finally(() => { tsPending = false; });
   }
-  if (frameCount % 15 === 0) gpuReadout.refresh();
+  if (frameCount % 15 === 0) { gpuReadout.refresh(); schedReadout.refresh(); }
 }
 
 // ============================================================================ panneau
@@ -575,6 +614,12 @@ panel.toggle(caus, 'Dispersion des caustiques', () => state.causticsDispersion, 
 panel.slider(caus, 'Azimut du soleil', -180, 180, 1, () => state.lightAz, (v) => { state.lightAz = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Élévation du soleil', 8, 89, 1, () => state.lightEl, (v) => { state.lightEl = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Intensité du soleil', 0, 6, 0.05, () => key.intensity, (v) => { key.intensity = v; });
+
+const sched = panel.section('Ordonnanceur', 'passes exécutées seulement si une entrée a changé ou tant qu’une accumulation converge');
+panel.toggle(sched, 'Ombres du soleil', () => state.shadows, (v) => { state.shadows = v; });
+panel.slider(sched, 'Demi-angle du soleil (ombres douces)', 0, 4, 0.01, () => state.sunAngle, (v) => { state.sunAngle = v; pcss.halfAngle.value = v; }, (v) => `${v.toFixed(2)}°`);
+panel.toggle(sched, 'Tout recalculer à chaque frame', () => state.forceAll, (v) => { state.forceAll = v; });
+const schedReadout = panel.readout(sched, 'Cette frame', () => scheduler.status.filter((p) => p.name !== 'gi-geometrie').map((p) => `${p.name} ${p.ran ? '●' : '○'}${p.converged === false ? '…' : ''}`).join('  '));
 
 const gis = panel.section('Illumination globale', 'DDGI : sondes tracées en compute · rebonds multiples');
 panel.toggle(gis, 'GI (sinon IBL seul)', () => state.gi, (v) => { state.gi = v; if (v) gi.reset(); });
@@ -694,6 +739,7 @@ const lab = {
   async renderLinear(mode: 'native' | 'custom'): Promise<{ w: number; h: number; data: Float32Array }> {
     const s = renderer.getDrawingBufferSize(new Vector2());
     if (linearRT.width !== s.x || linearRT.height !== s.y) linearRT.setSize(s.x, s.y);
+    key.shadow.needsUpdate = true;
     updateCaustics();
     if (mode === 'native') showNative(); else { showCustom(); manager.capture(scene, camera); }
     renderer.setRenderTarget(linearRT);
@@ -702,7 +748,9 @@ const lab = {
     applyModeVisibility();
     return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
   },
-  caustics, gi,
+  caustics, gi, scheduler,
+  setShadows(on: boolean, halfAngleDeg?: number) { state.shadows = on; if (halfAngleDeg !== undefined) { state.sunAngle = halfAngleDeg; pcss.halfAngle.value = halfAngleDeg; } panel.refreshAll(); },
+  setForceAll(on: boolean) { state.forceAll = on; },
   /** Géométrie GI explicite (tests) : 'scene' = défaut, 'none' = BVH vide, 'floor' = sol seul. */
   giGeometry(kind: 'scene' | 'none' | 'floor' | 'decor') {
     const floorMesh = decor.children.find((c) => (c as Mesh).geometry?.type === 'PlaneGeometry' && c.rotation.x !== 0) as Mesh;

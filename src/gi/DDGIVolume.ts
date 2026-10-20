@@ -44,9 +44,11 @@ export interface DDGIOptions {
   hysteresis: number;
   /** Pas maximum du parcours sans pile (garde-fou). */
   maxSteps: number;
+  /** Frames d'accumulation après invalidation avant de déclarer le volume convergé (ordonnanceur). */
+  convergeFrames: number;
 }
 
-const DEFAULTS: DDGIOptions = { min: new Vector3(-4, 0.15, -3.2), max: new Vector3(4, 3.6, 3.8), spacing: 0.5, rays: 96, hysteresis: 0.97, maxSteps: 1024 };
+const DEFAULTS: DDGIOptions = { min: new Vector3(-4, 0.15, -3.2), max: new Vector3(4, 3.6, 3.8), spacing: 0.5, rays: 96, hysteresis: 0.97, maxSteps: 1024, convergeFrames: 96 };
 const IRR = 8, VIS = 16; // texels intérieurs par tuile (+ 1 de bord de chaque côté)
 const FLAG_UNLIT = 1, FLAG_DOUBLE = 2;
 
@@ -173,7 +175,9 @@ export class DDGIVolume {
   }
 
   /** Remet l'historique à zéro (la frame suivante n'hérite de rien). */
-  reset(): void { this.frame = 0; }
+  reset(): void { this.frame = 0; this.age = 0; this.sinceInvalidation = 0; }
+  /** Vrai quand l'accumulation a tourné assez de frames depuis la dernière invalidation. */
+  get converged(): boolean { return this.passes.length > 0 && this.sinceInvalidation >= this.options.convergeFrames; }
   /** Recommence la moyenne temporelle en gardant l'atlas courant comme source des rebonds (convergence sans biais). */
   restartAverage(): void { this.age = 0; }
 
@@ -453,6 +457,7 @@ export class DDGIVolume {
    */
   private lightSig: number[] = [];
   private age = 0;
+  private sinceInvalidation = 0;
 
   update(scene: Scene, sun: DirectionalLight | null, iterations = 1): void {
     if (!this.enabled || !this.bvh) return;
@@ -471,13 +476,13 @@ export class DDGIVolume {
     // frames (33 à h = 0,97). [heuristique, cf. DDGI §5 « adaptive hysteresis »]
     const d = this.sunDirU.value, c = this.sunColorU.value;
     const sig = [d.x, d.y, d.z, c.r, c.g, c.b, this.envIntensityU.value];
-    if (this.lightSig.length && sig.some((v, k) => Math.abs(v - this.lightSig[k]!) > 1e-4 * (1 + Math.abs(v)))) this.age = Math.min(this.age, 3);
+    if (this.lightSig.length && sig.some((v, k) => Math.abs(v - this.lightSig[k]!) > 1e-4 * (1 + Math.abs(v)))) { this.age = Math.min(this.age, 3); this.sinceInvalidation = 0; }
     this.lightSig = sig;
     for (let it = 0; it < iterations; it++) {
       randomRotation(this.rotU.value);
-      if (this.frame === 0) this.age = 0;
+      if (this.frame === 0) { this.age = 0; this.sinceInvalidation = 0; }
       this.hystU.value = Math.min(this.options.hysteresis, this.age / (this.age + 1));
-      this.age++;
+      this.age++; this.sinceInvalidation++;
       const p = this.passes[this.cur]!;
       this.renderer.compute(p.trace);
       this.renderer.compute(p.irr);

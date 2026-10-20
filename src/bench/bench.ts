@@ -9,10 +9,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GlassMaterial, BackdropManager, type GlassSamples } from '../glass/index.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { DDGIVolume } from '../gi/DDGIVolume.js';
+import { FrameScheduler } from '../render/FrameScheduler.js';
+import { installPCSS } from '../render/pcssShadow.js';
 import { TorusKnotGeometry } from 'three/webgpu';
 import { Vector3 } from 'three/webgpu';
 
-interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean }
+interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean }
 
 let W = 2560, H = 1440;
 // v2 : pas de timestamp queries (elles ignorent copies de framebuffer et mips, et l'attente par frame laisse
@@ -32,6 +34,10 @@ const camera = new PerspectiveCamera(30, W / H, 0.1, 100);
 camera.position.set(0, 1.4, 6.2); camera.lookAt(0, 1.0, 0);
 scene.environment = new PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 const key = new DirectionalLight(0xffffff, 2.2); key.position.set(-3, 6, 4); scene.add(key);
+renderer.shadowMap.enabled = true;
+key.shadow.autoUpdate = false; key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -3.2; key.shadow.camera.right = 3.2; key.shadow.camera.top = 3.2; key.shadow.camera.bottom = -3.2; key.shadow.camera.near = 1; key.shadow.camera.far = 20;
+installPCSS(key, { halfAngleDeg: 1 });
 const wallMat = new MeshBasicNodeMaterial();
 wallMat.colorNode = Fn(() => { const p = uv().mul(vec2(20, 10)); return mix(vec3(0.62, 0.6, 0.56), vec3(0.11, 0.115, 0.13), mod(floor(p.x).add(floor(p.y)), 2)); })();
 const wall = new Mesh(new PlaneGeometry(20, 10), wallMat); wall.position.set(0, 4.2, -3.4); scene.add(wall);
@@ -46,7 +52,8 @@ const gi = new DDGIVolume(renderer);
 gi.applyTo(floorMat);
 const knotMat = new MeshStandardNodeMaterial({ color: 0xc8643c, roughness: 0.7 });
 gi.applyTo(knotMat);
-const knot = new Mesh(new TorusKnotGeometry(0.45, 0.16, 320, 48), knotMat); knot.position.set(2.3, 0.75, -0.6); knot.visible = false; scene.add(knot);
+const knot = new Mesh(new TorusKnotGeometry(0.45, 0.16, 320, 48), knotMat); knot.position.set(2.3, 0.75, -0.6); knot.visible = false; knot.castShadow = true; knot.receiveShadow = true; scene.add(knot);
+fl.receiveShadow = true;
 gi.setGeometry([fl, wall, knot]);
 
 const geo = new SphereGeometry(1, 128, 96);
@@ -60,6 +67,8 @@ function setup(c: Cfg): void {
   for (const m of meshes) caustics.removeSource(m);
   caustics.enabled = c.caustics > 0; caustics.options.dispersion = c.caustics === 3;
   gi.enabled = c.gi; gi.enabledU.value = c.gi ? 1 : 0; knot.visible = c.gi || !!c.knot; if (c.gi) gi.reset();
+  key.castShadow = !!c.shadows; for (const m of [floorMat, knotMat]) m.needsUpdate = true;
+  scheduler.invalidate();
   for (const m of meshes) { scene.remove(m); (m.material as MeshPhysicalNodeMaterial).dispose(); }
   meshes = [];
   if (c.mode === 'none') return;
@@ -80,9 +89,16 @@ function setup(c: Cfg): void {
   }
 }
 
+// Ordonnanceur : en mode « statique », GI et caustiques ne tournent que jusqu'à convergence (rien ne bouge).
+const scheduler = new FrameScheduler();
+let cur: Cfg | null = null;
+scheduler.add('ombres', { enabled: () => !!cur?.shadows, run: () => { key.shadow.needsUpdate = true; } });
+scheduler.add('gi', { enabled: () => !!cur?.gi, converged: () => gi.converged, run: () => gi.update(scene, key) });
+scheduler.add('caustiques', { enabled: () => !!cur?.caustics, converged: () => (caustics as unknown as { converged?: boolean }).converged ?? true, run: () => caustics.update(scene, key) });
 function frame(c: Cfg): void {
-  if (c.gi) gi.update(scene, key);
-  if (c.caustics) caustics.update(scene, key);
+  cur = c;
+  scheduler.forceAll = !c.static;
+  scheduler.run();
   if (c.mode === 'custom') manager.capture(scene, camera);
   renderer.render(scene, camera);
 }
@@ -124,7 +140,7 @@ function summarize(acc: Acc) {
     name: c.name, frameMs: +frameMs.toFixed(3), minMs: +Math.min(...acc.per).toFixed(3), cpuMs: +cpuMs.toFixed(3),
     // Si la soumission CPU prend presque tout le temps du lot, le GPU n'est pas le facteur limitant.
     bound: cpuMs > 0.85 * frameMs ? 'CPU' : 'GPU', batches: acc.per.length,
-    coverage: +acc.coverage.toFixed(3), renders: c.mode === 'custom' ? (c.share ? 1 : c.G) + (c.backside ? c.G : 0) + 1 + (c.caustics ? 2 + 5 * c.G : 0) : 1,
+    coverage: +acc.coverage.toFixed(3), renders: c.mode === 'custom' ? (c.share ? 1 : c.G) + (c.backside ? c.G : 0) + 1 + (c.caustics && !c.static ? 2 + 5 * c.G : 0) + (c.shadows ? 1 : 0) : 1,
   };
 }
 
@@ -151,6 +167,8 @@ const CFGS: Cfg[] = [
   { ...base, name: 'custom G1 + nœud opaque (sans GI)', knot: true },
   { ...base, name: 'custom G1 + GI DDGI', gi: true },
   { ...base, name: 'custom G1 + GI + caustiques RGB', gi: true, caustics: 3 },
+  { ...base, name: 'custom G1 + GI + caustiques RGB, scène statique', gi: true, caustics: 3, static: true },
+  { ...base, name: 'custom G1 + nœud + ombres PCSS 1°', knot: true, shadows: true },
 ];
 
 type Row = ReturnType<typeof summarize>;

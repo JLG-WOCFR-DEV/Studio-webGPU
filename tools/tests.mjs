@@ -396,6 +396,27 @@ const causMean = `async (L) => { const m = await L.readCausticMap(); let s = 0; 
 }
 await ev(() => window.__lab.setCaustics(false));
 
+// T23 — ordonnanceur : en scène statique, ombres/caustiques/GI tournent une fois (ou jusqu'à convergence), puis plus ;
+// un changement de soleil relance ombres + caustiques + GI ; un déplacement du verre relance les caustiques seules.
+{
+  const r = await ev(async () => {
+    const L = window.__lab; L.setMode('custom'); L.setScene('boule'); L.setCaustics(true, false); L.setGI(true); L.setShadows(true);
+    L.gi.options.convergeFrames = 6;
+    const runs = () => Object.fromEntries(L.scheduler.status.map((p) => [p.name, p.runs]));
+    const diff = (a, b) => Object.fromEntries(Object.keys(b).map((k) => [k, b[k] - a[k]]));
+    for (let i = 0; i < 12; i++) L.renderOnce();
+    const s0 = runs(); for (let i = 0; i < 10; i++) L.renderOnce(); const statique = diff(s0, runs());
+    const s1 = runs(); L.setLight(40, 45); for (let i = 0; i < 10; i++) L.renderOnce(); const soleil = diff(s1, runs());
+    const s2 = runs(); const g = L.scene.getObjectByName('glass'); g.position.x += 0.2; for (let i = 0; i < 4; i++) L.renderOnce(); g.position.x -= 0.2; for (let i = 0; i < 4; i++) L.renderOnce(); const verre = diff(s2, runs());
+    L.setLight(-37, 50); L.gi.options.convergeFrames = 96;
+    return { statique, soleil, verre, total: runs() };
+  });
+  const z = (d, ks) => ks.every((k) => d[k] === 0);
+  const ok = z(r.statique, ['ombres', 'caustiques', 'gi']) && r.soleil.ombres === 1 && r.soleil.caustiques >= 1 && r.soleil.gi >= 6
+    && r.verre.caustiques >= 2 && r.verre.ombres === 0 && r.verre.gi === 0;
+  rec('T23', 'Ordonnanceur : rien ne tourne en scène statique ; soleil → ombres + caustiques + GI ; verre déplacé → caustiques seules', ok, r);
+}
+
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);
