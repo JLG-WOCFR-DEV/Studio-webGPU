@@ -587,6 +587,59 @@ await ev(() => window.__lab.setCaustics(false));
     uvOk && r.pireEcart < 0.05 && r.aretesFrontiere === 0 && r.aretesNonVariete === 0, r);
 }
 
+// ------------------------------------------------------------------ T48 studio : rétroéclairage à travers le fond de la bouteille
+// Scène « bouteille » dans le décor studio (C11) : construite sans erreur (1 objet, 2 RectAreaLight, env PMREM, GI
+// coupée). Rétroéclairage 0 puis 2 : la luminance linéaire moyenne du fond de la bouteille, vue à travers le verre
+// (bande basse de la silhouette, à l'intérieur du contour), est multipliée par ≥ 1,5. Le disque est à socleTop,
+// sous le fond : la mesure dit si la lumière le traverse.
+{
+  const errBefore = logs.filter((l) => /pageerror|\[error\]/.test(l)).length;
+  const r = await ev(async () => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false });
+    L.energyScene(false);
+    // Préréglage « clair » (les tests précédents ont modifié les paramètres du verre) puis scène : celle-ci impose
+    // l'épaisseur mesurée. Même réglage que la scène par défaut.
+    L.applyPreset('clair');
+    L.setScene('bouteille');
+    const built = { objets: L.objects.length, groupeVisible: L.stage.group.visible, env: L.scene.environment === L.stage.environment, rectLights: L.stage.rectLights.length, giInactive: L.gi.enabled === false };
+    const cam = L.camera; cam.updateMatrixWorld();
+    const sy = L.stage.socleTop;
+    // Projection écran (matrices de la caméra, colonne-majeur) : (x, y) monde → pixels du rendu.
+    const project = (x, y, z, w, h) => {
+      const e = cam.matrixWorldInverse.elements, p = cam.projectionMatrix.elements;
+      const vx = e[0] * x + e[4] * y + e[8] * z + e[12], vy = e[1] * x + e[5] * y + e[9] * z + e[13];
+      const vz = e[2] * x + e[6] * y + e[10] * z + e[14], vw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      const cx = p[0] * vx + p[4] * vy + p[8] * vz + p[12] * vw, cy = p[1] * vx + p[5] * vy + p[9] * vz + p[13] * vw;
+      const cw = p[3] * vx + p[7] * vy + p[11] * vz + p[15] * vw;
+      return [(cx / cw * 0.5 + 0.5) * w, (1 - (cy / cw * 0.5 + 0.5)) * h];
+    };
+    const meanY = (img, idx) => { let s = 0; for (const i of idx) s += 0.2126 * img.data[i] + 0.7152 * img.data[i + 1] + 0.0722 * img.data[i + 2]; return s / idx.length; };
+    // Fond de la bouteille : hauteurs de socleTop + 0,04 à socleTop + 0,16 m, demi-largeur 0,07 m (intérieur du verre).
+    const roiOf = (img) => {
+      const { w, h } = img;
+      const a = project(-0.07, sy + 0.16, 0, w, h), b = project(0.07, sy + 0.04, 0, w, h);
+      const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0]))), x1 = Math.min(w - 1, Math.ceil(Math.max(a[0], b[0])));
+      const y0 = Math.max(0, Math.floor(Math.min(a[1], b[1]))), y1 = Math.min(h - 1, Math.ceil(Math.max(a[1], b[1])));
+      const idx = [];
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) idx.push((y * w + x) * 4);
+      return { idx, box: [x0, y0, x1, y1] };
+    };
+    L.setStudio({ backlight: 0 });
+    const img0 = await L.renderLinear('custom');
+    const { idx, box } = roiOf(img0);
+    const Y0 = meanY(img0, idx);
+    L.setStudio({ backlight: 2 });
+    const img2 = await L.renderLinear('custom');
+    const Y2 = meanY(img2, idx);
+    L.setStudio({ backlight: 1 });
+    return { built, pixels: idx.length, zoneFond: box, Y0: +Y0.toFixed(5), Y2: +Y2.toFixed(5), ratio: +(Y2 / Math.max(Y0, 1e-9)).toFixed(3) };
+  });
+  const errNew = logs.filter((l) => /pageerror|\[error\]/.test(l)).length - errBefore;
+  const ok = r.built.objets === 1 && r.built.groupeVisible && r.built.env && r.built.rectLights === 2 && r.built.giInactive && r.ratio >= 1.5 && errNew === 0;
+  rec('T48', 'Studio : construit sans erreur (1 bouteille, 2 RectAreaLight, env PMREM, GI coupée) ; rétroéclairage 0 → 2 : luminance du fond de la bouteille (à travers le verre) × ≥ 1,5 ; 0 erreur de pipeline', ok, { ...r, erreursPipeline: errNew });
+}
+
 // ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
 // WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
 // nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » uniquement.

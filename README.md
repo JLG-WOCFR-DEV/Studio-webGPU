@@ -18,6 +18,7 @@ src/gi/                    illumination globale temps réel (DDGI), séparée
   DDGIVolume.ts            sondes tracées en compute, atlas irradiance/visibilité, branchement sur les matériaux
   bvh.ts                   BVH triangles (SAH par bacs) parcouru sans pile (liens « miss »)
 src/studio/bottle.ts       bouteille (volume plein, UV) et capsule crantée, procédurales (C9)
+src/studio/                décor « studio » : cyclorama, socle, environnement PMREM, RectAreaLight, rétroéclairage (createStage)
 src/bench/                 banc de mesure GPU (lots saturés)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
 tools/                     build (esbuild), harnais Chromium headless, tests, captures
@@ -133,8 +134,35 @@ UV du verre : `uv.x` = angle / 2π (couture en u = 0/1), `uv.y` = abscisse curvi
 
 La scène `bouteille` place ce verre en `GlassMaterial` (préréglage « Verre clair », épaisseur mesurée : le volume est
 plein) et la capsule en `MeshPhysicalNodeMaterial` rouge `#b3121b` (metalness 0,6, roughness 0,28, clearcoat 1 /
-0,05), sur le socle du lab réduit à un rayon de 0,42 m. Capture : `shots/bouteille-nue.png`
-(`node tools/serve.mjs . 5174`, puis `PW_GPU=1 node tools/bouteille-shot.mjs`).
+0,05), posée sur le dessus du socle du décor studio (C11, base à `socleTop`, GI coupée). Capture :
+`shots/bouteille-nue.png` (`node tools/serve.mjs . 5175`, puis `PW_GPU=1 PORT=5175 node tools/bouteille-shot.mjs`).
+## Décor studio (C11, scène « bouteille »)
+
+`src/studio/stage.ts` : `createStage(renderer, { backlightRadius, objectHeight, background })` renvoie le groupe du
+décor : cyclorama rose (`#b67971`, rugosité 0,9) en quart de cylindre de rayon 1,5 m qui commence 0,35 m derrière le
+socle ; socle noir laqué (rayon 1,5 m, dessus à `socleTop` = 0,04 m, `#0c0c0e`, rugosité 0,15, clearcoat 1) ; disque
+de rétroéclairage (`#ffd7a0`, rayon 0,10 m, rayon d'appui du fond) ; SpotLight sans ombre juste sous le socle ; deux
+RectAreaLight (boîtes gauche et droite) ; environnement PMREM (`PMREMGenerator.fromScene`) avec cyclorama simplifié
+(radiance × 0,5) et trois boîtes émissives de 6, 4 et 2. `backlight.setIntensity(v)` : 1 = référence, 0 = éteint.
+
+La scène `bouteille` pose la bouteille (C9) sur le socle. Dans cette scène : le décor du lab est masqué, l'environnement
+et le soleil du lab sont remplacés (DirectionalLight d'intensité 1, azimut −101°, élévation 28°, alignée sur la boîte
+gauche, qui sert aussi aux caustiques) et la GI DDGI est coupée. Tout est restauré à la sortie.
+
+Géométrie : la boîte gauche est centrée en (−2 ; 1,1 ; −0,4), hauteur 2 m, intensités du ticket (6/4/2). Son reflet sur le
+socle tombe devant la bouteille, à gauche, depuis la caméra de la scène. Le clair du reflet est clipé à l'écran.
+
+RectAreaLight en WebGPU (r186) : `import { RectAreaLightNode } from 'three/webgpu'` et
+`import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js'`, puis
+`RectAreaLightNode.setLTC(RectAreaLightTexturesLib.init())` une fois avant la compilation (sans cela, le shader
+de la lumière rectangulaire lit une `_ltcLib` nulle).
+
+`giMeshes` utilise `traverseVisible` : le décor caché entrerait sinon dans le BVH des autres scènes (mesuré sur
+« boule » : 388 triangles au lieu de 1064 avec `traverse`).
+
+| Test | Résultat |
+|---|---|
+| T48 : bouteille construite (1 objet, 2 RectAreaLight, env PMREM, GI coupée) ; fond de la bouteille à travers le verre, rétroéclairage 0 → 2 | PASS, 0,0475 → 0,0905 (×1,90) ; 0 erreur de pipeline |
 
 ## Ordonnanceur de frame et ombres (v2.4)
 

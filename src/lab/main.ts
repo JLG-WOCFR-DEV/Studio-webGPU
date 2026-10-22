@@ -22,6 +22,7 @@ import { WetGlass } from '../surface/WetGlass.js';
 import { Raycaster, Vector2 as V2 } from 'three/webgpu';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { createBottle, type Bottle } from '../studio/bottle.js';
+import { createStage } from '../studio/stage.js';
 
 // ============================================================================ paramètres
 type Mode = 'native' | 'split' | 'custom';
@@ -89,7 +90,7 @@ const SCENES: readonly { value: SceneName; label: string }[] = [
   { value: 'boule', label: 'Boule' }, { value: 'cube', label: 'Cube' }, { value: 'noeud', label: 'Nœud' },
   { value: 'plaque', label: 'Plaque' }, { value: 'deux', label: 'Deux volumes' }, { value: 'revelateur', label: 'Révélateur' },
   { value: 'atelier', label: 'Atelier (GI)' }, { value: 'dragon', label: 'Dragon' }, { value: 'vitre', label: 'Vitre (buée)' },
-  { value: 'bouteille', label: 'Bouteille' },
+  { value: 'bouteille', label: 'Bouteille (studio)' },
 ];
 
 const qs0 = new URLSearchParams(location.search);
@@ -114,6 +115,8 @@ const state = {
   giSpecOcc: true,
   lightAz: -37,
   lightEl: 50,
+  /** Décor « studio » : intensité de l'environnement (boîtes), rétroéclairage (× référence), couleur du cyclorama. */
+  studio: { env: 1, backlight: 1, background: '#b67971' },
   debugView: 0,
   P: structuredClone(PRESETS.clair),
 };
@@ -186,7 +189,8 @@ const gi = new DDGIVolume(renderer, {
 function giMeshes(): Mesh[] {
   const glass = new Set<Object3D>(objects.flatMap((o) => [o.native, o.custom]));
   const out: Mesh[] = [];
-  scene.traverse((o) => {
+  // traverseVisible : le décor « studio » (caché hors de sa scène) ne doit pas entrer dans le BVH des autres scènes.
+  scene.traverseVisible((o) => {
     const m = o as Mesh;
     if (!m.isMesh || glass.has(m) || m.userData.contactShadow || m.userData.noGI || !m.layers.isEnabled(0)) return;
     out.push(m);
@@ -194,18 +198,44 @@ function giMeshes(): Mesh[] {
   return out;
 }
 
+/** GI active : préférence du panneau, sauf dans le décor studio (scène « bouteille ») où elle est coupée. */
+function giActive(): boolean { return state.gi && !studioShown; }
+
 function updateGI(): void {
-  gi.enabled = state.gi;
-  gi.enabledU.value = state.gi ? 1 : 0;
+  gi.enabled = giActive();
+  gi.enabledU.value = giActive() ? 1 : 0;
   gi.bounceU.value = state.giBounce ? 1 : 0;
   gi.specOccU.value = state.giSpecOcc ? 1 : 0;
-  if (state.gi) gi.update(scene, key);
+  if (giActive()) gi.update(scene, key);
 }
 
 /** Lumière principale en coordonnées sphériques (azimut, élévation en degrés). */
 function applyLight(): void {
   const el = state.lightEl * Math.PI / 180, az = state.lightAz * Math.PI / 180;
   key.position.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(8);
+}
+
+/**
+ * Scène « studio » : le soleil du lab est remplacé par une DirectionalLight faible alignée sur la boîte de gauche
+ * (elle sert aussi de source aux caustiques). Restaure le soleil du lab à la sortie.
+ */
+// Direction de la boîte gauche (centre (−2 ; 1,1 ; −0,4)) depuis le centre de la bouteille : az = atan2(x, z), el = atan(y / d).
+const STUDIO_KEY = { az: -101, el: 28, intensity: 1.0 };
+let sunBeforeStudio: { az: number; el: number; intensity: number } | null = null;
+/** Vrai quand le décor « studio » est affiché (décor du lab masqué, environnement studio). */
+let studioShown = false;
+/** Environnement de la scène courante : celui du studio dans le décor studio, sinon celui du lab. */
+function labEnvironment(): Texture { return studioShown ? stage.environment : studioEnv; }
+function setStudioLighting(on: boolean): void {
+  if (on && !sunBeforeStudio) {
+    sunBeforeStudio = { az: state.lightAz, el: state.lightEl, intensity: key.intensity };
+    state.lightAz = STUDIO_KEY.az; state.lightEl = STUDIO_KEY.el; applyLight();
+    key.intensity = STUDIO_KEY.intensity;
+  } else if (!on && sunBeforeStudio) {
+    state.lightAz = sunBeforeStudio.az; state.lightEl = sunBeforeStudio.el; applyLight();
+    key.intensity = sunBeforeStudio.intensity;
+    sunBeforeStudio = null;
+  }
 }
 
 function updateCaustics(): void {
@@ -216,9 +246,20 @@ function updateCaustics(): void {
   caustics.update(scene, key, objects.flatMap((o) => [o.native, o.custom]));
 }
 
+// ============================================================================ studio (scène « bouteille », caché ailleurs)
+const stage = createStage(renderer, { backlightRadius: 0.10, objectHeight: 1.0, background: state.studio.background });
+stage.group.visible = false;
+stage.backlight.setIntensity(state.studio.backlight);
+stage.materials.socle.emissiveNode = caustics.receiverNode();
+stage.materials.cyclorama.emissiveNode = caustics.receiverNode();
+gi.applyTo(stage.materials.socle);
+gi.applyTo(stage.materials.cyclorama);
+
 // ============================================================================ décor (asymétrique)
 const decor = new Group();
 scene.add(decor);
+// Après le décor : certains tests cherchent « le premier groupe à plusieurs enfants » parmi les enfants de la scène.
+scene.add(stage.group);
 {
   // Mur : damier + grille fine + repères colorés distincts (gauche rouge, droite bleu, haut jaune, bas vert)
   const wallMat = new MeshBasicNodeMaterial();
@@ -405,6 +446,17 @@ function buildScene(name: SceneName): void {
   clearScene();
   bottle = null;
   if (thicknessBeforeBottle) { state.P.thicknessMode = thicknessBeforeBottle.value; thicknessBeforeBottle = null; }
+  // Décor et environnement ne changent qu'à l'entrée/sortie de la scène « bouteille » (studio) : sinon l'état posé
+  // par les outils de debug (p. ex. debugScene) serait écrasé à chaque changement de scène.
+  const inStudio = name === 'bouteille';
+  if (inStudio !== studioShown) {
+    studioShown = inStudio;
+    decor.visible = !inStudio;
+    stage.group.visible = inStudio;
+    scene.environment = inStudio ? stage.environment : studioEnv;
+    scene.environmentIntensity = inStudio ? state.studio.env : 0.6;
+  }
+  setStudioLighting(inStudio);
   const keep = (g: BufferGeometry) => { disposables.push(g); return g; };
   switch (name) {
     case 'boule': {
@@ -470,20 +522,21 @@ function buildScene(name: SceneName): void {
       break;
     }
     case 'bouteille': {
-      // Bouteille (C9) sur le socle du lab, réduit à sa taille. Le volume est plein : épaisseur mesurée.
-      pedestal(0.42);
+      // Bouteille (C9) posée sur le socle du studio (base à socleTop, hauteur 1 m). Volume plein : épaisseur mesurée.
       thicknessBeforeBottle = { value: state.P.thicknessMode };
       state.P.thicknessMode = 'measured';
       const b = createBottle({ scale: 4 });
       bottle = b;
-      addGlass(keep(b.glass), (o) => o.position.set(0, 0.18, 0));
+      addGlass(keep(b.glass), (o) => o.position.set(0, stage.socleTop, 0));
       const capMat = new MeshPhysicalNodeMaterial({ color: 0xb3121b, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
       capMat.name = 'capsule';
       disposables.push(capMat);
       const cap = new Mesh(keep(b.cap), capMat);
-      cap.position.set(0, 0.18, 0); cap.castShadow = true; cap.receiveShadow = true;
+      cap.position.set(0, stage.socleTop, 0); cap.castShadow = true; cap.receiveShadow = true;
       objRoot.add(cap);
-      camera.position.set(1.0, 1.0, 2.35); controls.target.set(0, 0.62, 0); controls.update();
+      // Cadrage : bouteille entière, socle au premier plan. Position choisie pour que le reflet de la boîte de gauche
+      // tombe sur le socle (géométrie du miroir : image de la boîte par rapport au plan y = socleTop).
+      camera.position.set(1.5, 1.1, 2.1); controls.target.set(0, 0.5, 0); controls.update();
       break;
     }
     case 'revelateur': {
@@ -564,17 +617,17 @@ scheduler.track('glassParams', () => {
   return [P.ior, P.thickness, P.dispersion, P.transmission, c.r, c.g, c.b, a.r, a.g, a.b, P.attenuationInfinite ? -1 : P.attenuationDistance,
     state.caustics ? 1 : 0, state.causticsDispersion ? 1 : 0, state.causticsSoftness, state.causticsAccumulate ? 1 : 0, ...objects.map((o) => { const t = new Color(o.tint ?? P.color); return t.r + 2 * t.g + 4 * t.b; })];
 });
-scheduler.track('env', () => [scene.environment ? 1 : 0, scene.environmentIntensity, state.gi ? 1 : 0, state.giBounce ? 1 : 0, state.giSpecOcc ? 1 : 0]);
+scheduler.track('env', () => [scene.environment ? 1 : 0, scene.environmentIntensity, giActive() ? 1 : 0, state.giBounce ? 1 : 0, state.giSpecOcc ? 1 : 0]);
 scheduler.add('ombres', { deps: ['sun', 'opaques'], enabled: () => state.shadows, run: () => { key.shadow.needsUpdate = true; } });
-scheduler.add('gi-geometrie', { deps: ['opaques'], enabled: () => state.gi, run: () => { gi.setGeometry(giMeshes()); gi.reset(); } });
-scheduler.add('gi', { deps: ['sun', 'env'], enabled: () => state.gi, converged: () => gi.converged, run: () => updateGI() });
+scheduler.add('gi-geometrie', { deps: ['opaques'], enabled: () => giActive(), run: () => { gi.setGeometry(giMeshes()); gi.reset(); } });
+scheduler.add('gi', { deps: ['sun', 'env'], enabled: () => giActive(), converged: () => gi.converged, run: () => updateGI() });
 scheduler.add('caustiques', { deps: ['sun', 'glass', 'glassParams', 'opaques'], enabled: () => state.caustics, converged: () => (caustics as unknown as { converged?: boolean }).converged ?? true, run: () => updateCaustics() });
 let sunShadowOn = true;
 
 function renderFrame(): void {
   scheduler.forceAll = state.forceAll;
   if (sunShadowOn !== state.shadows) { sunShadowOn = state.shadows; key.castShadow = state.shadows; for (const o of scene.children) o.traverse((c) => { const m = (c as Mesh).material as { needsUpdate?: boolean } | undefined; if (m) m.needsUpdate = true; }); }
-  gi.enabledU.value = state.gi ? 1 : 0;
+  gi.enabledU.value = giActive() ? 1 : 0;
   objRoot.traverse((o) => { if (o.userData.contactShadow) o.visible = !state.caustics; });
   scheduler.run();
   updateWet();
@@ -686,6 +739,19 @@ panel.slider(caus, 'Azimut du soleil', -180, 180, 1, () => state.lightAz, (v) =>
 panel.slider(caus, 'Élévation du soleil', 8, 89, 1, () => state.lightEl, (v) => { state.lightEl = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Intensité du soleil', 0, 6, 0.05, () => key.intensity, (v) => { key.intensity = v; });
 
+const studioSec = panel.section('Studio', 'scène « studio » : cyclorama, boîtes à lumière, socle, rétroéclairage');
+panel.slider(studioSec, 'Environnement (boîtes)', 0, 3, 0.01, () => state.studio.env, (v) => {
+  state.studio.env = v; if (state.scene === 'bouteille') scene.environmentIntensity = v;
+}, (v) => `×${v.toFixed(2)}`);
+panel.slider(studioSec, 'Rétroéclairage', 0, 2, 0.01, () => state.studio.backlight, (v) => {
+  state.studio.backlight = v; stage.backlight.setIntensity(v);
+}, (v) => `×${v.toFixed(2)}`);
+panel.color(studioSec, 'Couleur du fond', () => state.studio.background, (v) => {
+  state.studio.background = v; stage.setBackground(v);
+  if (state.scene === 'bouteille') scene.environment = stage.environment;
+  scheduler.invalidate();
+});
+
 const wets = panel.section('Surface : buée et eau', 'carte en espace UV · verres avec UV (plaque, vitre, boule, cube)');
 const wetSet = (k: keyof typeof state.wet) => (v: number | boolean) => { (state.wet as Record<string, number | boolean>)[k] = v; applyWet(); };
 panel.toggle(wets, 'Surface mouillée', () => state.wet.on, (v) => wetSet('on')(v));
@@ -725,7 +791,7 @@ function updateVisibilityOfSections(): void {
 }
 const attDistControl: Control = attDist;
 const origRefresh = panel.refreshAll.bind(panel);
-panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); };
+panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; };
 
 // ---------------------------------------------------------------- séparateur du mode Comparer
 const divider = document.getElementById('divider') as HTMLElement;
@@ -815,12 +881,21 @@ const lab = {
   applyPreset(p: PresetName) { state.preset = p; state.P = structuredClone(PRESETS[p]); applyParams(); panel.refreshAll(); },
   set(patch: Partial<Params>) { Object.assign(state.P, patch); applyParams(); panel.refreshAll(); },
   setDebugView(v: number) { state.debugView = v; applyParams(); },
+  /** Scène « studio » : intensité de l'environnement, rétroéclairage (× référence 1), couleur du cyclorama. */
+  setStudio(o: { env?: number; backlight?: number; background?: string }) {
+    if (o.env !== undefined) { state.studio.env = o.env; if (state.scene === 'bouteille') scene.environmentIntensity = o.env; }
+    if (o.backlight !== undefined) { state.studio.backlight = o.backlight; stage.backlight.setIntensity(o.backlight); }
+    if (o.background !== undefined) { state.studio.background = o.background; stage.setBackground(o.background); if (state.scene === 'bouteille') scene.environment = stage.environment; }
+    scheduler.invalidate();
+    panel.refreshAll();
+  },
+  stage,
   setCamera(pos: [number, number, number], target: [number, number, number]) {
     camera.position.set(...pos); controls.target.set(...target); camera.lookAt(new Vector3(...target)); controls.update();
   },
   /** Fond + environnement blancs (radiance linéaire 1), décor et lumière directe masqués. */
   energyScene(on: boolean) {
-    decor.visible = !on; key.visible = !on;
+    decor.visible = !on && !studioShown; key.visible = !on;
     for (const c of objRoot.children) if (!objects.some((o) => o.native === c || o.custom === c)) c.visible = !on;
     if (on) {
       const white = new Scene(); white.background = new Color(1, 1, 1);
@@ -828,12 +903,12 @@ const lab = {
       white.add(sph);
       scene.environment = pmrem.fromScene(white, 0).texture;
       scene.environmentIntensity = 1; scene.background = new Color(1, 1, 1);
-    } else { scene.environment = studioEnv; scene.environmentIntensity = 0.6; scene.background = new Color(0x1d1f24); }
+    } else { scene.environment = labEnvironment(); scene.environmentIntensity = studioShown ? state.studio.env : 0.6; scene.background = new Color(0x1d1f24); }
   },
   /** Sans environnement ni lumière directe : la sortie = backdrop (vues de debug lisibles). */
   debugScene(on: boolean) {
     key.visible = !on;
-    scene.environment = on ? null : studioEnv;
+    scene.environment = on ? null : labEnvironment();
   },
   /** Rend la vue courante (mode natif ou custom) dans une cible HalfFloat, AVANT tone mapping. */
   async renderLinear(mode: 'native' | 'custom'): Promise<{ w: number; h: number; data: Float32Array }> {
