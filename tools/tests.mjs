@@ -1,6 +1,7 @@
 // Suite de validation du plan v2.1 §11, exécutée dans Chromium headless (WebGPU SwiftShader).
 // Toutes les mesures numériques sont faites en LINÉAIRE (cible HalfFloat, avant tone mapping).
 import { open } from './harness.mjs';
+import { lintWGSL } from './wgsl-lint.mjs';
 import fs from 'node:fs';
 
 const { browser, page, logs } = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
@@ -534,6 +535,64 @@ await ev(() => window.__lab.setCaustics(false));
   rec('T38', 'Surface mouillée : attachée et sèche ≈ verre nu (< 2e-3) ; détachée ≡ verre nu au bit près', r.attacheSec_maxAbs < 2e-3 && r.detache_maxAbs === 0, r);
   rec('T39', 'Buée dense : écart-type du fond derrière la vitre divisé par ≥ 2 ; luminance moyenne entre 0,7× et 1,5×', r.ecartType.buee < 0.5 * r.ecartType.sec && r.moyenne.buee > 0.7 * r.moyenne.sec && r.moyenne.buee < 1.5 * r.moyenne.sec, r);
   rec('T40', 'Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)', r.goutte.v < r.goutte.v0 - 0.05 && r.bueeSurTrajet < 0.15 && r.bueeTemoin > 0.6, r);
+}
+
+// ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
+// WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
+// nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » uniquement.
+{
+  const SCENES = ['boule', 'noeud', 'atelier', 'vitre', 'dragon'];
+  const parScene = {};
+  const signalements = [];
+  // Page dédiée : getShaderAsync du verre natif (ViewportTexture) plante après les rendus des tests précédents.
+  const p42 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  for (const sc of SCENES) {
+    const got = await p42.page.evaluate(async (sc) => {
+      const L = window.__lab, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      L.setMode('custom'); L.setScene(sc);
+      for (let i = 0; i < 300 && L.objects.length === 0; i++) await sleep(200);   // dragon : chargé à la demande
+      if (L.objects.length === 0) return { error: 'aucun objet de verre (chargement du dragon ?)', items: [] };
+      L.setCaustics(true); L.setGI(true); L.setWet({ on: sc === 'vitre' });
+      L.renderOnce();
+      // Déduplication : un même programme WGSL n'est transféré et analysé qu'une fois par scène.
+      const uniq = new Map(), erreurs = [];
+      const add = (name, stage, code) => { if (code && !uniq.has(code)) uniq.set(code, { name, stage }); };
+      // Une erreur de compilation est rapportée par mesh (le test échoue) sans interrompre la suite.
+      const shaderOf = async (name, cam, obj) => {
+        try { return await L.renderer.debug.getShaderAsync(L.scene, cam, obj); }
+        catch (e) { erreurs.push({ shader: name, erreur: String(e && e.message || e) }); return null; }
+      };
+      let meshes = 0;
+      for (const mode of ['custom', 'native']) {
+        L.setMode(mode);
+        L.renderOnce();   // une frame dans ce mode : contexte de rendu prêt (copie du framebuffer du natif)
+        const list = [];
+        L.scene.traverseVisible((o) => { if (o.isMesh && !o.isQuadMesh) list.push(o); });
+        meshes += list.length;
+        for (const [k, m] of list.entries()) {
+          const name = `${mode}#${k} ${m.geometry.type}/${m.material.type}`;
+          const s = await shaderOf(name, L.camera, m);
+          if (s) { add(name, 'vertex', s.vertexShader); add(name, 'fragment', s.fragmentShader); }
+        }
+      }
+      L.setMode('custom');
+      for (const d of L.debugMeshes()) {
+        const s = await shaderOf(d.name, d.camera, d.mesh);
+        if (s) { add(d.name, 'vertex', s.vertexShader); add(d.name, 'fragment', s.fragmentShader); }
+      }
+      for (const c of L.computeShaders()) add(c.name, 'compute', c.code);
+      return { meshes, passes: L.debugMeshes().length, erreurs, items: [...uniq].map(([code, meta]) => ({ code, ...meta })) };
+    }, sc);
+    if (got.error) { parScene[sc] = { erreur: got.error }; signalements.push({ scene: sc, erreur: got.error }); continue; }
+    let n = 0;
+    for (const e of got.erreurs) { signalements.push({ scene: sc, erreur: `compilation impossible : ${e.shader} : ${e.erreur}` }); }
+    for (const s of got.items) for (const iss of lintWGSL(s.code)) { n++; signalements.push({ scene: sc, shader: s.name, stage: s.stage, ...iss }); }
+    const calcul = got.items.filter((s) => s.stage === 'compute').length;
+    parScene[sc] = { meshesVisibles: got.meshes, passesPleinEcran: got.passes, shadersAnalyses: got.items.length, dont_calcul: calcul, signalements: n, erreursCompilation: got.erreurs.length };
+  }
+  await p42.browser.close();
+  rec('T42', 'Lint WGSL (piège TSL : variable assignée dans un bloc puis lue après) : 0 signalement sur les 5 scènes', signalements.length === 0,
+    { parScene, signalements });
 }
 
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));

@@ -98,6 +98,7 @@ renderer.setAnimationLoop(() => {
 | T17 caustiques : focalisation et déplacement quand le soleil tourne de 90° | PASS, E max 4888, déplacement 1.03 unité |
 | T22 caustiques douces (0,25°, accumulation 48 frames) : énergie ±2 % du mode dur, E max plus faible, variation inter-frame < 1 %, invalidation au déplacement du soleil | PASS, énergie +1.1 %, E max 4292 (dur 4888), variation 0.16–0.19 % |
 | T21 épaisseur mesurée : boule centre/bord (atténuation #ff8a50, D = 0,5, canal vert) ; plaque 0,14 ; repli sans passe arrière | PASS, T vert centre/bord 0,30 (mesurée) contre 1,00 (uniforme) ; plaque 0,1401 (min 0,1388, max 0,1412) ; sans passe arrière ≡ uniforme |
+| T42 lint WGSL du piège TSL (`tools/wgsl-lint.mjs` ; self-test : `node tools/wgsl-lint.mjs --self-test`) : 0 signalement sur boule, noeud, atelier, vitre, dragon | PASS, self-test 7/7 ; 24 programmes par scène (4 de calcul), 26 sur vitre ; retrait du `.toVar()` de `pm` → FAIL désigne `nodeVar13` sur `surface0.passe0` |
 
 Aucune mesure de performance GPU n'est fournie : SwiftShader est un rasteriseur CPU. Le banc affiche le temps
 GPU par frame via les timestamp queries sur la machine de l'utilisateur.

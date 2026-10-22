@@ -515,6 +515,13 @@ export class CausticsManager {
     }
   }
 
+  /** Lecture seule (lint WGSL, tests) : passes plein écran (QuadMesh) d'accumulation. */
+  get debugQuads(): readonly QuadMesh[] { return this.blendQuads.map((b) => b.quad); }
+  /** Lecture seule (lint WGSL, tests) : maillages du splat, un par canal. */
+  get debugSplatMeshes(): readonly Mesh[] { return this.splatMeshes; }
+  /** Lecture seule (lint WGSL, tests) : nœuds de calcul des tracés (rayPass). */
+  get debugComputes(): readonly ComputeNode[] { return this.rayPasses; }
+
   /** Âge de l'accumulation (nombre d'updates depuis la dernière invalidation). */
   get age(): number { return this._age; }
   /** Vrai quand la carte n'évolue plus : âge > 32 en mode accumulé, dès la première frame sinon (un ordonnanceur externe peut alors cesser d'appeler update()). */
