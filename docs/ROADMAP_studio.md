@@ -84,7 +84,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 
 | Ticket | Titre | Jalon | Effort Codex | État |
 |---|---|---|---|---|
-| C0 | Harnais portable | M0 | S | à lancer |
+| C0 | Harnais portable | M0 | S | fait par Claude (branche `codex/C0-harnais`) ; GPU 25/26, T15 à corriger (caustiques, filtrage bilinéaire) |
 | C1 | Montée r186 | M0 | S | après C0 |
 | C8 | Détecteur du piège TSL (WGSL) | M0 | S | après C0 |
 | C9 | Bouteille et capsule procédurales | M1 | M | après C1 |
