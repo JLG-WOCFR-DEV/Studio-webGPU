@@ -85,8 +85,8 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | Ticket | Titre | Jalon | Effort Codex | État |
 |---|---|---|---|---|
 | C0 | Harnais portable | M0 | S | fait par Claude (branche `codex/C0-harnais`, avec la correction du splat des caustiques) ; 26/26 GPU et SwiftShader |
-| C1 | Montée r186 | M0 | S | après C0 |
-| C8 | Détecteur du piège TSL (WGSL) | M0 | S | après C0 |
+| C1 | Montée r186 | M0 | S | fusionné (Codex gpt-5.6-sol) ; 26/26, `test:gi:19` 1/1 ; audit r186 à faire (ci-dessous) |
+| C8 | Détecteur du piège TSL (WGSL) | M0 | S | fusionné (Codex gpt-5.6-sol) ; T42, 27/27 sous r186 ; détecte le bug réintroduit de `WetGlass` |
 | C9 | Bouteille et capsule procédurales | M1 | M | après C1 |
 | C10 | Milieu composite liquide/mousse/air | M1 | L | après C9 |
 | C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | après C1 (parallèle à C9) |
@@ -101,3 +101,10 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
 du temps Codex est libre (C4 tone mapping est absorbé par C16).
+
+### Audit r186 (relevé par C1, à faire par Claude avant M1)
+- IBL du sol libre (environnement seul) : environ −10 % à scène identique (T19 nominal : 0,243 → 0,218) ; ratios GI/IBL décalés en conséquence.
+- T20 (basse qualité) : variation inter-frame 1,8 % → 2,6 %, seuil 3 %.
+- Natif −0,5 % (T3b), sans biais custom − natif ; T6 : écart de transmission −3,5 %.
+- Commentaires citant r185 à revérifier : `GlassLightingModel.ts:5` (lignes 484–564 de PhysicalLightingModel), `transmissionNodes.ts:11,48,194`, `BackdropManager.ts:29,59,67`, `main.ts:770` et README (lignes alignées de readRenderTargetPixelsAsync).
+- C8 : T42 lit le WGSL de calcul par une API interne (`renderer._nodes.getForCompute`) ; la GI (DDGIVolume) et les captures du BackdropManager ne sont pas couvertes. Sur la page de la suite, `getShaderAsync` du verre natif plante (copyFramebufferToTexture, `format` indéfini) : T42 ouvre sa propre page ; cause non diagnostiquée.
