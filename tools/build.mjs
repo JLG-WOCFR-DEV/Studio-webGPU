@@ -2,7 +2,7 @@
 import { build } from 'esbuild';
 import fs from 'node:fs';
 
-const THREE = '0.185.1';
+const THREE = '0.186.1';
 await build({
   entryPoints: ['src/lab/main.ts'],
   bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/lab.js',

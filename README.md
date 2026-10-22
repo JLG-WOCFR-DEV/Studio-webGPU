@@ -1,4 +1,4 @@
-# glass-lab — banc de verre WebGPU (three 0.185.1, TSL)
+# glass-lab — banc de verre WebGPU (three 0.186.1, TSL)
 
 Implémentation du plan v2.1 : un module verre TypeScript strict, sans React, et un banc de comparaison
 natif / custom. Ce dépôt contient le code, la suite de validation et ses résultats.
@@ -26,7 +26,7 @@ shots/test-results.json    dernier résultat de la suite (20/20)
 ## Commandes
 
 ```bash
-npm ci                       # three 0.185.1 épinglé exactement (lockfile)
+npm ci                       # three 0.186.1 épinglé exactement (lockfile)
 npx playwright install chromium   # Chromium de test (une fois par machine)
 npm run typecheck            # tsc -p . : typecheck strict (0 erreur)
 npm run build                # dist/local.html (tests) + dist/artifact.html (CDN jsDelivr)
