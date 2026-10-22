@@ -433,6 +433,9 @@ export class WetGlass {
   /** Niveau de buée global estimé (CPU). */
   get fog(): number { return this.fogLevel; }
 
+  /** Lecture seule (lint WGSL, tests) : passes plein écran de mise à jour de l'état et de la hauteur. */
+  get debugQuads(): readonly QuadMesh[] { return [...this.updateQuads, this.heightQuad]; }
+
   /** Cible d'état courante (lecture de test). */
   get stateTarget(): RenderTarget { return this.state[this.cur]!; }
 

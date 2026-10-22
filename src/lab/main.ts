@@ -3,7 +3,7 @@ import {
   MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SphereGeometry, BoxGeometry,
   TorusKnotGeometry, PlaneGeometry, CylinderGeometry, IcosahedronGeometry, DirectionalLight, AmbientLight,
   DoubleSide, FrontSide, BackSide, RenderTarget, HalfFloatType, DataUtils, Vector3, ACESFilmicToneMapping,
-  TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D,
+  TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D, type Camera,
 } from 'three/webgpu';
 import {
   Fn, uv, vec2, vec3, vec4, float, floor, fract, mod, mix, step, smoothstep, length, max, normalize, uniform,
@@ -857,6 +857,19 @@ const lab = {
     const s = await renderer.debug.getShaderAsync(scene, camera, mesh);
     applyModeVisibility();
     return s;
+  },
+  /** Passes plein écran (QuadMesh) et maillages du splat des caustiques, passes de la surface mouillée : chacun avec sa caméra de rendu (lint WGSL). */
+  debugMeshes(): { name: string; mesh: Mesh; camera: Camera }[] {
+    const out: { name: string; mesh: Mesh; camera: Camera }[] = [];
+    caustics.debugQuads.forEach((q, i) => out.push({ name: `caustiques.accumulation${i}`, mesh: q, camera: q.camera }));
+    caustics.debugSplatMeshes.forEach((m, i) => out.push({ name: `caustiques.splat${i}`, mesh: m, camera }));
+    objects.forEach((o, i) => o.wet?.debugQuads.forEach((q, k) => out.push({ name: `surface${i}.passe${k}`, mesh: q, camera: q.camera })));
+    return out;
+  },
+  /** WGSL des nœuds de calcul des caustiques : lu dans le cache de nœuds du renderer (API interne, non publique). */
+  computeShaders(): { name: string; code: string }[] {
+    const nodes = (renderer as unknown as { _nodes: { getForCompute(n: unknown): { computeShader: string } } })._nodes;
+    return caustics.debugComputes.map((c, i) => ({ name: `caustiques.trace${i}`, code: nodes.getForCompute(c).computeShader }));
   },
   reverseGroups() {
     for (const o of objects) manager.removeGroup(o.group);
