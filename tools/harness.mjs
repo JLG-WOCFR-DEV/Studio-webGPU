@@ -1,4 +1,5 @@
-// Harnais de test : Chromium headless + WebGPU SwiftShader.
+// Harnais de test : Chromium headless + WebGPU (SwiftShader par défaut, vrai GPU avec PW_GPU=1).
+// Variables : PW_CHROMIUM (binaire Chromium), PW_GPU=1 (adaptateur matériel), PW_HEADFUL=1 (fenêtre visible).
 // Deux contournements de L'ENVIRONMENT DE TEST (pas du code livré) :
 //  1. La présentation d'un canvas WebGPU perd le device immédiatement dans ce Chromium headless
 //     ("A valid external Instance reference no longer exists") alors que le rendu hors écran marche.
@@ -9,6 +10,22 @@
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+
+const LEGACY_CHROMIUM = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+
+/** Options de chromium.launch communes à tous les scripts (binaire, adaptateur WebGPU, headless). */
+export function launchOptions() {
+  const executablePath = process.env.PW_CHROMIUM || (fs.existsSync(LEGACY_CHROMIUM) ? LEGACY_CHROMIUM : undefined);
+  const args = ['--enable-unsafe-webgpu'];
+  // Sans --enable-gpu, le headless shell de Playwright sous Windows n'expose aucun adaptateur WebGPU.
+  // Le Chromium de Playwright pour Windows n'embarque pas dxil.dll : requestDevice échoue tant que Dawn
+  // veut le compilateur DXC ; on le repasse sur FXC (un Chrome installé via PW_CHROMIUM garde DXC).
+  if (process.env.PW_GPU === '1') {
+    args.push('--enable-gpu');
+    if (process.platform === 'win32' && !process.env.PW_CHROMIUM) args.push('--disable-dawn-features=use_dxc');
+  } else args.push('--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader');
+  return { executablePath, args, headless: process.env.PW_HEADFUL !== '1' };
+}
 
 export function initScript() {
   const origView = GPUTexture.prototype.createView;
@@ -72,10 +89,7 @@ export function writePNG(path, w, h, rgba) {
 }
 
 export async function open({ w = 960, h = 540, qs = '?nots&noloop' } = {}) {
-  const browser = await chromium.launch({
-    executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'],
-  });
+  const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   await page.addInitScript(initScript);
   const logs = [];

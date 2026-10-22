@@ -1,5 +1,5 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
-const root = path.resolve(process.argv[2] || '.'); const port = +(process.argv[3] || 5173);
+const root = path.resolve(process.argv[2] || '.'); const port = +(process.argv[3] || process.env.PORT || 5173);
 const types = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.json':'application/json', '.png':'image/png', '.hdr':'application/octet-stream' };
 http.createServer((req, res) => {
   let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html';

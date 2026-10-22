@@ -4,7 +4,12 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "typecheck": "tsc -p .",
+    "build": "node tools/build.mjs",
+    "serve": "node tools/serve.mjs .",
+    "test": "node tools/run-tests.mjs tools/tests.mjs",
+    "test:gi": "node tools/run-tests.mjs tools/tests-gi.mjs all",
+    "test:gi:19": "node tools/run-tests.mjs tools/tests-gi.mjs 19"
   },
   "keywords": [],
   "author": "",

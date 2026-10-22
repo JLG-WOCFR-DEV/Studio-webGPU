@@ -27,10 +27,38 @@ shots/test-results.json    dernier résultat de la suite (20/20)
 
 ```bash
 npm ci                       # three 0.185.1 épinglé exactement (lockfile)
-npx tsc -p .                 # typecheck strict (0 erreur)
-node tools/build.mjs         # dist/local.html (tests) + dist/artifact.html (CDN jsDelivr)
-node tools/serve.mjs . 5173 & node tools/tests.mjs   # PORT=… pour un autre port
+npx playwright install chromium   # Chromium de test (une fois par machine)
+npm run typecheck            # tsc -p . : typecheck strict (0 erreur)
+npm run build                # dist/local.html (tests) + dist/artifact.html (CDN jsDelivr)
+npm run serve                # serveur statique sur PORT (défaut 5173)
+npm test                     # build, serveur, suite tools/tests.mjs, arrêt du serveur ; code ≠ 0 si un test échoue
+npm run test:gi              # idem pour tools/tests-gi.mjs, T18–T20 en basse qualité (T19 n'y est pas significatif)
+npm run test:gi:19           # T19 seul, en qualité nominale (sondes 0,5 m, 96 rayons)
 ```
+
+`npm test` et `npm run test:gi` passent par `tools/run-tests.mjs` (Node pur, portable sous Windows).
+Tous les scripts qui lancent Chromium prennent leurs options dans `launchOptions()` (`tools/harness.mjs`) :
+
+| Variable | Effet |
+|---|---|
+| `PW_GPU=1` | adaptateur WebGPU matériel (`--enable-gpu`) au lieu de SwiftShader. **Obligatoire sous Windows** : le Chromium de Playwright n'y expose pas d'adaptateur SwiftShader |
+| `PW_CHROMIUM` | chemin d'un binaire Chromium/Chrome ; sinon `/opt/pw-browsers/chromium-1194/…` s'il existe, sinon le Chromium de Playwright |
+| `PW_HEADFUL=1` | fenêtre visible au lieu du mode headless |
+| `PORT` | port du serveur local (défaut 5173) |
+
+Sous PowerShell : `$env:PW_GPU='1'; npm test`. Sous bash : `PW_GPU=1 npm test`.
+
+Le Chromium de Playwright pour Windows n'embarque pas `dxil.dll` : avec `PW_GPU=1` et sans `PW_CHROMIUM`, le
+harnais désactive DXC (`--disable-dawn-features=use_dxc`, Dawn compile alors avec FXC). Un Chrome installé
+(`PW_CHROMIUM="C:/Program Files/Google/Chrome/Application/chrome.exe"`) garde DXC.
+
+Premier passage sur GPU (Windows 11, RTX 40 Ada, Chromium 140 FXC et Chrome 155 DXC, mêmes résultats) :
+`npm test` 25/26 en 11 à 16 s (contre ~10 min sous SwiftShader). **T15 échoue** : énergie conservée du splat
+0,899 (seuil 0,95), E max du foyer 1 778 contre 4 888. Cause : sur un GPU qui a `float32-filterable`, les
+cartes de géométrie des caustiques sont lues en bilinéaire ; SwiftShader n'a pas cette fonctionnalité et lit au
+plus proche, donc la suite n'avait jamais exercé ce chemin. En forçant le plus proche sur GPU : 0,963 et
+E max 4 732, comme sous SwiftShader. `test:gi:19` passe (4 passages sur 5 ; sol libre à 1,044–1,051 pour une
+tolérance de ±5 %, à la limite).
 
 ## Utilisation du module
 

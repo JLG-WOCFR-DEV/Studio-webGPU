@@ -1,5 +1,6 @@
 import { chromium } from 'playwright';
-const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome', args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'] });
+import { launchOptions } from './harness.mjs';
+const b = await chromium.launch(launchOptions());
 const p = await b.newPage();
 await p.addInitScript(() => { const o = GPUTexture.prototype.createView; GPUTexture.prototype.createView = function (d) { if (d && typeof d.swizzle === 'string') { d = { ...d }; delete d.swizzle; } return o.call(this, d); };
   const og = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, o2) { if (t !== 'webgpu') return og.call(this, t, o2); const c = this; return { canvas: c, _c: null, _t: null, configure(x) { this._c = x; }, unconfigure() {}, getConfiguration() { return this._c; }, getCurrentTexture() { if (!this._t || this._t.width !== c.width || this._t.height !== c.height) this._t = this._c.device.createTexture({ size: [c.width, c.height], format: this._c.format, usage: 0x10 | 0x01 | 0x04 | 0x02 }); return this._t; } }; }; });

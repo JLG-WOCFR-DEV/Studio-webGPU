@@ -1,5 +1,7 @@
 import { chromium } from 'playwright';
-const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome', args: process.argv.slice(3) });
+import { launchOptions } from './harness.mjs';
+const opts = launchOptions(); if (process.argv.length > 3) opts.args = process.argv.slice(3);
+const b = await chromium.launch(opts);
 const p = await b.newPage(); const t0 = Date.now();
 await p.addInitScript(() => { const o = GPUTexture.prototype.createView; GPUTexture.prototype.createView = function (d) { if (d && typeof d.swizzle === 'string') { d = { ...d }; delete d.swizzle; } return o.call(this, d); }; });
 p.on('console', (m) => console.log(((Date.now()-t0)/1000).toFixed(1), m.text().slice(0, 160)));

@@ -539,5 +539,6 @@ await ev(() => window.__lab.setCaustics(false));
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);
+if (results.some((r) => !r.pass)) process.exitCode = 1;
 if (pageErrors.length) console.log('Erreurs page :\n' + pageErrors.join('\n'));
 await browser.close();

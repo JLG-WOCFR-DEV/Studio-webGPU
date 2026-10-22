@@ -85,5 +85,6 @@ if (which === 'all' || which === '20') {
   rec('T20', 'GI temporelle : variation frame à frame < 3 % (sondes convergées) ; après rotation du soleil, 60 frames ≡ reconvergence à froid (< max(5 %, 1,5 × bruit froid/froid))', r.variationFrameMax < 0.03 && r.ecartApres60FramesVsFroid < Math.max(0.05, 1.5 * r.bruitFroidVsFroid), r);
 }
 console.log(`${results.filter((x) => x.pass).length}/${results.length} PASS`);
+if (results.some((x) => !x.pass)) process.exitCode = 1;
 console.log(logs.filter((l) => /pageerror|\[error\]/.test(l)).slice(0, 10).join('\n'));
 await browser.close();

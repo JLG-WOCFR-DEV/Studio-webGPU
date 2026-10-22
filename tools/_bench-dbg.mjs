@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
-import { initScript, writePNG } from './harness.mjs';
-const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome', args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'] });
+import { launchOptions, initScript, writePNG } from './harness.mjs';
+const browser = await chromium.launch(launchOptions());
 const page = await browser.newPage({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1 });
 await page.addInitScript(initScript);
 const logs = []; page.on('console', (m) => logs.push(m.text().slice(0, 300))); page.on('pageerror', (e) => logs.push('ERR ' + e.message));

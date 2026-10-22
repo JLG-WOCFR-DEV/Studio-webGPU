@@ -1,14 +1,12 @@
 // Ouvre le lab dans Chromium headless (WebGPU SwiftShader), journalise la console, fait des captures.
 import { chromium } from 'playwright';
+import { launchOptions } from './harness.mjs';
 import fs from 'node:fs';
 
 const OUT = process.argv[2] || 'shots';
 fs.mkdirSync(OUT, { recursive: true });
 export async function open({ w = 1280, h = 760, qs = '' } = {}) {
-  const browser = await chromium.launch({
-    executablePath: '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader'],
-  });
+  const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   // Chromium 141 de l'environnement de test connaît une ancienne forme (dictionnaire) de
   // GPUTextureViewDescriptor.swizzle ; three r185 passe la chaîne 'rgba'. Patch de TEST uniquement.
