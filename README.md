@@ -17,6 +17,7 @@ src/caustics/              module caustiques, séparé (dépend de src/glass pou
 src/gi/                    illumination globale temps réel (DDGI), séparée
   DDGIVolume.ts            sondes tracées en compute, atlas irradiance/visibilité, branchement sur les matériaux
   bvh.ts                   BVH triangles (SAH par bacs) parcouru sans pile (liens « miss »)
+src/studio/bottle.ts       bouteille (volume plein, UV) et capsule crantée, procédurales (C9)
 src/bench/                 banc de mesure GPU (lots saturés)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
 tools/                     build (esbuild), harnais Chromium headless, tests, captures
@@ -98,7 +99,8 @@ renderer.setAnimationLoop(() => {
 | T17 caustiques : focalisation et déplacement quand le soleil tourne de 90° | PASS, E max 4888, déplacement 1.03 unité |
 | T22 caustiques douces (0,25°, accumulation 48 frames) : énergie ±2 % du mode dur, E max plus faible, variation inter-frame < 1 %, invalidation au déplacement du soleil | PASS, énergie +1.1 %, E max 4292 (dur 4888), variation 0.16–0.19 % |
 | T21 épaisseur mesurée : boule centre/bord (atténuation #ff8a50, D = 0,5, canal vert) ; plaque 0,14 ; repli sans passe arrière | PASS, T vert centre/bord 0,30 (mesurée) contre 1,00 (uniforme) ; plaque 0,1401 (min 0,1388, max 0,1412) ; sans passe arrière ≡ uniforme |
-| T42 lint WGSL du piège TSL (`tools/wgsl-lint.mjs` ; self-test : `node tools/wgsl-lint.mjs --self-test`) : 0 signalement sur boule, noeud, atelier, vitre, dragon | PASS, self-test 7/7 ; 24 programmes par scène (4 de calcul), 26 sur vitre ; retrait du `.toVar()` de `pm` → FAIL désigne `nodeVar13` sur `surface0.passe0` |
+| T42 lint WGSL du piège TSL (`tools/wgsl-lint.mjs` ; self-test : `node tools/wgsl-lint.mjs --self-test`) : 0 signalement sur boule, noeud, atelier, vitre, dragon, bouteille | PASS, self-test 7/7 ; 24 programmes par scène (4 de calcul), 26 sur vitre et bouteille ; retrait du `.toVar()` de `pm` → FAIL désigne `nodeVar13` sur `surface0.passe0` |
+| T43 géométrie de la bouteille (`src/studio/bottle.ts`) : UV dans [0,1] ; abscisse curviligne, 20 paires : Δv · metersPerV / corde < 5 % ; volume fermé | PASS, UV dans [0,1] ; pire écart 0,70 % ; 0 arête frontière, 0 arête non variété ; 256 points × 128 segments, 32 514 sommets après fusion par position (couture et axe), 256 triangles dégénérés sur l'axe |
 
 Aucune mesure de performance GPU n'est fournie : SwiftShader est un rasteriseur CPU. Le banc affiche le temps
 GPU par frame via les timestamp queries sur la machine de l'utilisateur.
@@ -114,6 +116,25 @@ Morgan McGuire). Usage recherche et non commercial, crédit obligatoire (affich�
 d'usage commercial ni d'intégration dans un produit vendu sans autorisation de Stanford. Stanford demande aussi
 de ne pas l'animer, le déformer ni lui appliquer d'opérations booléennes. Pour un produit : remplacer par un
 modèle CC0 ou CC-BY.
+
+## Bouteille et capsule (C9, scène « bouteille »)
+
+`src/studio/bottle.ts` : `createBottle({ scale })` renvoie le verre (volume plein fermé sur l'axe au fond et au
+sommet), la capsule, le profil en mètres et `metersPerV`. Le profil est dessiné en fractions de la hauteur totale
+H (capsule comprise), puis mis à l'échelle : H = 0,25 m × scale (défaut 4, soit 1 m dans le lab). Silhouette
+originale : fond concave (centre à 0,026 H, anneau d'appui à y = 0), rayon du corps 0,12 H avec deux renflements
+doux à y = 0,22 et 0,40 H, épaule de y = 0,60 à 0,86 H, goulot droit de rayon 0,036 H, bague à 0,906–0,918 H, lèvre
+à 0,946 H. Capsule de 0,925 à 1,0 H : couronne bombée, jupe évasée (0,0425 → 0,0445 H), 21 crans à 4 % de rayon.
+Tous les raccords du profil sont tangents (un angle vif fausserait l'abscisse curviligne des points rééchantillonnés).
+
+UV du verre : `uv.x` = angle / 2π (couture en u = 0/1), `uv.y` = abscisse curviligne normalisée, du bas vers le haut
+(256 points à longueur d'arc constante, donc `uv.y = j/(n-1)`). `metersPerV` = 1,113 m. Le liquide (C10) sera un milieu
+à l'intérieur de ce volume ; `liquid.fillHeight` = 0,66 m (dans l'épaule).
+
+La scène `bouteille` place ce verre en `GlassMaterial` (préréglage « Verre clair », épaisseur mesurée : le volume est
+plein) et la capsule en `MeshPhysicalNodeMaterial` rouge `#b3121b` (metalness 0,6, roughness 0,28, clearcoat 1 /
+0,05), sur le socle du lab réduit à un rayon de 0,42 m. Capture : `shots/bouteille-nue.png`
+(`node tools/serve.mjs . 5174`, puis `PW_GPU=1 node tools/bouteille-shot.mjs`).
 
 ## Ordonnanceur de frame et ombres (v2.4)
 

@@ -537,11 +537,61 @@ await ev(() => window.__lab.setCaustics(false));
   rec('T40', 'Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)', r.goutte.v < r.goutte.v0 - 0.05 && r.bueeSurTrajet < 0.15 && r.bueeTemoin > 0.6, r);
 }
 
+// ------------------------------------------------------------------ T43 géométrie de la bouteille (C9, src/studio/bottle.ts)
+// UV du verre dans [0,1] ; abscisse curviligne : Δv × metersPerV / distance 3D < 5 % sur 20 paires voisines d'un même
+// méridien ; volume fermé : sommets fusionnés par position (couture u = 0/1 et axe compris), aucune arête frontière.
+{
+  const r = await ev(() => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setScene('bouteille');
+    const b = L.bottle;
+    const g = L.objects[0].custom.geometry;
+    const pos = g.attributes.position, uv = g.attributes.uv, index = g.index.array;
+    const nP = b.profile.length;                 // points de profil (256)
+    const nSeg = pos.count / nP - 1;             // segments autour de l'axe (128)
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (let k = 0; k < uv.count; k++) { const u = uv.getX(k), v = uv.getY(k); u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }
+    const meridien = 37;
+    const ratios = [];
+    for (let k = 0; k < 20; k++) {
+      const j = 2 + Math.floor((k * (nP - 6)) / 19);   // j de 2 à nP-4 : pas sur l'axe
+      const a = meridien * nP + j, c = a + 1;
+      const dv = uv.getY(c) - uv.getY(a);
+      const d3 = Math.hypot(pos.getX(c) - pos.getX(a), pos.getY(c) - pos.getY(a), pos.getZ(c) - pos.getZ(a));
+      ratios.push(dv * b.metersPerV / d3);
+    }
+    const pireEcart = Math.max(...ratios.map((x) => Math.abs(x - 1)));
+    // fermeture : sommets fusionnés par position, triangles dégénérés (axe) ignorés, arêtes comptées par triangle
+    const q = (v) => Math.round(v * 1e6);
+    const id = new Map(), vid = new Int32Array(pos.count);
+    for (let k = 0; k < pos.count; k++) {
+      const key = `${q(pos.getX(k))},${q(pos.getY(k))},${q(pos.getZ(k))}`;
+      if (!id.has(key)) id.set(key, id.size);
+      vid[k] = id.get(key);
+    }
+    const edges = new Map();
+    let degeneres = 0;
+    for (let t = 0; t < index.length; t += 3) {
+      const a = vid[index[t]], bb = vid[index[t + 1]], c = vid[index[t + 2]];
+      if (a === bb || bb === c || a === c) { degeneres++; continue; }
+      for (const [p, s] of [[a, bb], [bb, c], [c, a]]) { const key = p < s ? `${p}_${s}` : `${s}_${p}`; edges.set(key, (edges.get(key) ?? 0) + 1); }
+    }
+    let frontiere = 0, nonVariete = 0;
+    for (const n of edges.values()) { if (n === 1) frontiere++; else if (n > 2) nonVariete++; }
+    return { uv: { u0, u1, v0, v1 }, profil: nP, segments: nSeg, metersPerV: b.metersPerV, rapports: ratios.map((x) => +x.toFixed(4)),
+      pireEcart: +pireEcart.toFixed(5), sommets: id.size, degeneres, aretesFrontiere: frontiere, aretesNonVariete: nonVariete,
+      hauteur_m: b.height, rayon_m: b.radius, remplissage_m: b.liquid.fillHeight };
+  });
+  const uvOk = r.uv.u0 >= 0 && r.uv.u1 <= 1 && r.uv.v0 >= 0 && r.uv.v1 <= 1;
+  rec('T43', 'Bouteille : UV dans [0,1] ; abscisse curviligne (20 paires) à moins de 5 % ; volume fermé (0 arête frontière)',
+    uvOk && r.pireEcart < 0.05 && r.aretesFrontiere === 0 && r.aretesNonVariete === 0, r);
+}
+
 // ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
 // WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
 // nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » uniquement.
 {
-  const SCENES = ['boule', 'noeud', 'atelier', 'vitre', 'dragon'];
+  const SCENES = ['boule', 'noeud', 'atelier', 'vitre', 'dragon', 'bouteille'];
   const parScene = {};
   const signalements = [];
   // Page dédiée : getShaderAsync du verre natif (ViewportTexture) plante après les rendus des tests précédents.
@@ -591,7 +641,7 @@ await ev(() => window.__lab.setCaustics(false));
     parScene[sc] = { meshesVisibles: got.meshes, passesPleinEcran: got.passes, shadersAnalyses: got.items.length, dont_calcul: calcul, signalements: n, erreursCompilation: got.erreurs.length };
   }
   await p42.browser.close();
-  rec('T42', 'Lint WGSL (piège TSL : variable assignée dans un bloc puis lue après) : 0 signalement sur les 5 scènes', signalements.length === 0,
+  rec('T42', 'Lint WGSL (piège TSL : variable assignée dans un bloc puis lue après) : 0 signalement sur les 6 scènes', signalements.length === 0,
     { parScene, signalements });
 }
 

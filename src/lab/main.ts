@@ -21,10 +21,11 @@ import { installPCSS } from '../render/pcssShadow.js';
 import { WetGlass } from '../surface/WetGlass.js';
 import { Raycaster, Vector2 as V2 } from 'three/webgpu';
 import { CausticsManager } from '../caustics/CausticsManager.js';
+import { createBottle, type Bottle } from '../studio/bottle.js';
 
 // ============================================================================ paramètres
 type Mode = 'native' | 'split' | 'custom';
-type SceneName = 'boule' | 'cube' | 'noeud' | 'plaque' | 'deux' | 'revelateur' | 'atelier' | 'dragon' | 'vitre';
+type SceneName = 'boule' | 'cube' | 'noeud' | 'plaque' | 'deux' | 'revelateur' | 'atelier' | 'dragon' | 'vitre' | 'bouteille';
 type PresetName = 'clair' | 'demo' | 'depoli' | 'gel' | 'ambre';
 
 interface Params {
@@ -88,6 +89,7 @@ const SCENES: readonly { value: SceneName; label: string }[] = [
   { value: 'boule', label: 'Boule' }, { value: 'cube', label: 'Cube' }, { value: 'noeud', label: 'Nœud' },
   { value: 'plaque', label: 'Plaque' }, { value: 'deux', label: 'Deux volumes' }, { value: 'revelateur', label: 'Révélateur' },
   { value: 'atelier', label: 'Atelier (GI)' }, { value: 'dragon', label: 'Dragon' }, { value: 'vitre', label: 'Vitre (buée)' },
+  { value: 'bouteille', label: 'Bouteille' },
 ];
 
 const qs0 = new URLSearchParams(location.search);
@@ -393,9 +395,16 @@ function updateWet(): void {
   for (const o of objects) if (o.wet && !o.wet.idle) o.wet.update(dt);
 }
 
+/** Bouteille de la scène « bouteille » (géométrie et paramètres, pour les tests). */
+let bottle: Bottle | null = null;
+/** Épaisseur choisie avant la scène « bouteille » (forcée en mesurée là-bas, restaurée en en sortant). */
+let thicknessBeforeBottle: { value: Params['thicknessMode'] } | null = null;
+
 function buildScene(name: SceneName): void {
   if (footEl) footEl.textContent = name === 'dragon' ? DRAGON_CREDIT : footDefault;
   clearScene();
+  bottle = null;
+  if (thicknessBeforeBottle) { state.P.thicknessMode = thicknessBeforeBottle.value; thicknessBeforeBottle = null; }
   const keep = (g: BufferGeometry) => { disposables.push(g); return g; };
   switch (name) {
     case 'boule': {
@@ -458,6 +467,23 @@ function buildScene(name: SceneName): void {
         loadDragon(DRAGON_URL).then((g) => { dragonGeo = g; if (state.scene === 'dragon') buildScene('dragon'); })
           .catch((e: Error) => { dragonError = e.message; status.hidden = false; status.textContent = `Dragon indisponible : ${e.message}`; });
       }
+      break;
+    }
+    case 'bouteille': {
+      // Bouteille (C9) sur le socle du lab, réduit à sa taille. Le volume est plein : épaisseur mesurée.
+      pedestal(0.42);
+      thicknessBeforeBottle = { value: state.P.thicknessMode };
+      state.P.thicknessMode = 'measured';
+      const b = createBottle({ scale: 4 });
+      bottle = b;
+      addGlass(keep(b.glass), (o) => o.position.set(0, 0.18, 0));
+      const capMat = new MeshPhysicalNodeMaterial({ color: 0xb3121b, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
+      capMat.name = 'capsule';
+      disposables.push(capMat);
+      const cap = new Mesh(keep(b.cap), capMat);
+      cap.position.set(0, 0.18, 0); cap.castShadow = true; cap.receiveShadow = true;
+      objRoot.add(cap);
+      camera.position.set(1.0, 1.0, 2.35); controls.target.set(0, 0.62, 0); controls.update();
       break;
     }
     case 'revelateur': {
@@ -610,7 +636,7 @@ const gpuReadout = panel.readout(head, 'GPU / frame', () => gpuMs === null ? 'n/
 panel.toggle(head, 'Rotation auto', () => state.autoRotate, (v) => { state.autoRotate = v; });
 
 const scn = panel.section('Scène');
-panel.segmented(scn, '', SCENES, () => state.scene, (v) => { state.scene = v; buildScene(v); });
+panel.segmented(scn, '', SCENES, () => state.scene, (v) => { state.scene = v; buildScene(v); panel.refreshAll(); });
 const presets = panel.section('Préréglage', 'clair = juge de réalisme · démo = parité référence');
 panel.segmented(presets, '', [{ value: 'clair', label: 'Verre clair' }, { value: 'demo', label: 'Démo' }, { value: 'depoli', label: 'Dépoli' }, { value: 'gel', label: 'Gel' }, { value: 'ambre', label: 'Ambre' }] as const,
   () => state.preset, (v) => { state.preset = v; state.P = structuredClone(PRESETS[v]); applyParams(); });
@@ -823,6 +849,8 @@ const lab = {
     return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
   },
   caustics, gi, scheduler,
+  /** Bouteille de la scène « bouteille » (null ailleurs) : profil, métrique UV, dimensions. */
+  get bottle(): Bottle | null { return bottle; },
   /** Surface mouillée : options (fusionnées) et application ; auto = mise à jour par la boucle. */
   setWet(o: Partial<typeof state.wet>) { Object.assign(state.wet, o); applyWet(); panel.refreshAll(); },
   wet(i = 0) { return objects[i]?.wet ?? null; },
