@@ -1,12 +1,13 @@
 import {
   OrthographicCamera, RenderTarget, HalfFloatType, FloatType, RGBAFormat, NearestFilter, LinearFilter, Scene, Mesh,
-  PlaneGeometry, MeshBasicNodeMaterial, QuadMesh, NoBlending, AdditiveBlending, BackSide, FrontSide, DoubleSide, Color, Vector3, Matrix4, TSL,
-  type WebGPURenderer, type DirectionalLight, type Object3D, type Material, type Node, type Texture,
+  InstancedBufferGeometry, BufferAttribute, StorageBufferAttribute, MeshBasicNodeMaterial, QuadMesh, NoBlending, AdditiveBlending,
+  BackSide, FrontSide, DoubleSide, Color, Vector3, Matrix4, TSL,
+  type WebGPURenderer, type DirectionalLight, type Object3D, type Material, type Node, type Texture, type ComputeNode,
 } from 'three/webgpu';
 import {
-  Fn, If, vec2, vec3, vec4, float, uv, uniform, texture, positionWorld, normalWorld, refract, normalize, dot,
-  length, max, min, clamp, abs, exp, log, pow, select, dFdx, dFdy, varyingProperty, cameraProjectionMatrix,
-  cameraViewMatrix, PI, renderGroup, mix,
+  Fn, If, vec2, vec3, vec4, float, uniform, texture, positionWorld, normalWorld, refract, normalize, dot,
+  length, max, min, clamp, abs, exp, log, pow, sqrt, select, varyingProperty, storage, instanceIndex, vertexIndex,
+  uint, PI, renderGroup, mix,
 } from 'three/tsl';
 import { GlassMaterial } from '../glass/GlassMaterial.js';
 
@@ -42,6 +43,16 @@ const CONVERGED_AGE = 32;
 const H_MAX = 0.95;
 /** Séquence R2 (Roberts) : faible discrépance 2D. */
 const R2_A = 0.7548776662466927, R2_B = 0.5698402909980532;
+/**
+ * Splat : un triangle déformé dont le plus grand côté fait moins de FOOT_EDGE pixels de la carte E dépose toute son
+ * énergie dans le pixel qui contient son barycentre (petit triangle autour du centre de ce pixel : couverture
+ * exactement 1, même quand des milliers de ces triangles s'empilent au foyer) ; un triangle plus long mais de
+ * hauteur < MIN_HEIGHT px est épaissi à cette hauteur (base = plus grand côté). Au foyer, les triangles deviennent
+ * bien plus petits que le pas sous-pixel du rasteriseur (1/256 px sur GPU) : dégénérés, ils n'étaient pas dessinés
+ * et leur énergie disparaissait (−10 % du splat sur une boule, E max divisé par 2,5). L'énergie d'un triangle reste
+ * aire_départ × poids : seule sa forme change. [heuristique : seuils]
+ */
+const FOOT_EDGE = 2, MIN_HEIGHT = 1;
 
 /**
  * Cartes de positions/normales en Float32 (lecture au plus proche) : en demi-flottant, l'erreur sur une
@@ -72,9 +83,10 @@ interface SourcePass { front: MeshBasicNodeMaterial; frontParams: MeshBasicNodeM
  *   1. récepteurs : position monde de la première surface opaque (verres masqués)
  *   2. verres, faces avant : position ; normale + ior ; teinte
  *   3. verres, faces arrière : position ; normale (orientée vers l'intérieur)
- *   4. grille de rayons : réfraction entrée → sortie (épaisseur estimée comme la passe arrière du verre),
- *      recherche du récepteur (3 itérations sur la carte de positions), splat additif des triangles déformés.
- *      Intensité = aire de départ / aire d'arrivée (dérivées écran) × transmission (Fresnel ×2, Beer-Lambert, teinte).
+ *   4. grille de rayons (compute, un rayon par sommet) : réfraction entrée → sortie (épaisseur estimée comme la
+ *      passe arrière du verre), recherche du récepteur (3 itérations sur la carte de positions) ;
+ *   5. splat additif des triangles déformés (chaque triangle lit ses trois rayons).
+ *      Intensité = aire de départ / aire d'arrivée × transmission (Fresnel ×2, Beer-Lambert, teinte).
  * Résultat E(x) : 1 = lumière directe inchangée, < 1 ombre claire du verre, > 1 focalisation.
  * Les récepteurs ajoutent (E − 1) × diffus direct via receiverNode().
  */
@@ -91,22 +103,28 @@ export class CausticsManager {
   get map(): RenderTarget { return this.cur; }
   enabled = true;
   /** Lab : 1 = poids de transmission forcé à 1 (test de conservation du splat). */
-  readonly debugUnitWeight = uniform(0);
+  readonly debugUnitWeight = uniform(0).setGroup(renderGroup);
   /** Lab : 1 = carte d'origine des rayons (rouge = perdu sans récepteur, bleu = réflexion totale interne, vert = arrivé). */
-  readonly debugOrigin = uniform(0);
+  readonly debugOrigin = uniform(0).setGroup(renderGroup);
 
+  // Uniforms lus par le compute des rayons : groupe de rendu (rafraîchis à chaque appel, voir pièges du projet).
   private readonly lightDir = uniform(new Vector3(0, -1, 0)).setGroup(renderGroup);
+  private readonly lightView = uniform(new Matrix4()).setGroup(renderGroup);
   /** Direction d'incidence des rayons dans le splat (perturbée dans le cône) ; lightDir reste l'axe de la caméra de lumière. */
   private readonly lightInc = uniform(new Vector3(0, -1, 0)).setGroup(renderGroup);
   private readonly lightColor = uniform(new Color(1, 1, 1)).setGroup(renderGroup);
   private readonly lightVP = uniform(new Matrix4()).setGroup(renderGroup);
   private readonly extentU = uniform(1).setGroup(renderGroup);
   private readonly enabledU = uniform(1).setGroup(renderGroup);
-  private readonly dispersionU = uniform(0);
-  private readonly attColor = uniform(new Color(1, 1, 1));
-  private readonly attDist = uniform(1);
-  private readonly attOn = uniform(0);
-  private readonly maxRatioU = uniform(40);
+  private readonly dispersionU = uniform(0).setGroup(renderGroup);
+  private readonly attColor = uniform(new Color(1, 1, 1)).setGroup(renderGroup);
+  private readonly attDist = uniform(1).setGroup(renderGroup);
+  private readonly attOn = uniform(0).setGroup(renderGroup);
+  private readonly maxRatioU = uniform(40).setGroup(renderGroup);
+  /** Rayons de la grille, partagés par les tracés successifs : (xy arrivée, xy départ) dans le repère de la lumière ; poids rgb. */
+  private readonly rayPos: StorageBufferAttribute;
+  private readonly rayW: StorageBufferAttribute;
+  private readonly rayPasses: ComputeNode[] = [];
 
   private readonly receiverMat: MeshBasicNodeMaterial;
   private readonly accA: RenderTarget;
@@ -151,6 +169,9 @@ export class CausticsManager {
     }
     this.receiverMat = passMaterial(vec4(positionWorld, 1.0));
     this.maxRatioU.value = this.options.maxRatio;
+    const n = this.options.gridSize;
+    this.rayPos = new StorageBufferAttribute(new Float32Array(n * n * 4), 4);
+    this.rayW = new StorageBufferAttribute(new Float32Array(n * n * 4), 4);
     this.buildSplat();
   }
 
@@ -207,10 +228,14 @@ export class CausticsManager {
 
   private buildSplat(): void {
     const n = this.options.gridSize;
-    const geo = new PlaneGeometry(1, 1, n - 1, n - 1);
+    // Une instance par case de la grille : 6 sommets (deux triangles), positions calculées dans le vertexNode.
+    const geo = new InstancedBufferGeometry();
+    geo.setAttribute('position', new BufferAttribute(new Float32Array(18), 3));
+    geo.instanceCount = (n - 1) * (n - 1);
     const chans: [number, number, number, number][] = [[1, 0, 0, -1], [0, 1, 0, 0], [0, 0, 1, 1], [1, 1, 1, 0]];
     for (const [r, g, b, k] of chans) {
-      const m = new Mesh(geo, this.splatMaterial(new Vector3(r, g, b), k));
+      this.rayPasses.push(this.rayPass(k));
+      const m = new Mesh(geo, this.splatMaterial(new Vector3(r, g, b)));
       m.frustumCulled = false;
       this.splatMeshes.push(m);
       this.splatScene.add(m);
@@ -218,10 +243,11 @@ export class CausticsManager {
   }
 
   /**
-   * Matériau d'un tracé de grille. k = −1/0/+1 : indice rouge/moyen/bleu (convention Khronos) ; chan = canal écrit.
-   * Étage vertex : rayon complet (entrée, sortie, récepteur, transmission) → varyings ; étage fragment : rapport d'aires.
+   * Compute d'un tracé de grille, un rayon par sommet : entrée, sortie, récepteur, transmission → rayPos / rayW.
+   * k = −1/0/+1 : indice rouge/moyen/bleu (convention Khronos).
    */
-  private splatMaterial(chan: Vector3, k: number): MeshBasicNodeMaterial {
+  private rayPass(k: number): ComputeNode {
+    const n = this.options.gridSize;
     const L = this.lightDir;                                       // axe de la caméra de lumière (profondeur, cartes)
     const Li = this.lightInc;                                      // direction d'incidence des rayons (cône)
     const tex = (t: Texture, p: Node<'vec2'>): Node<'vec4'> => texture(t, p).level(float(0));
@@ -232,25 +258,19 @@ export class CausticsManager {
     // Schlick, annulé quand F0 = 0 (ior = 1 : aucune interface, donc aucune réflexion même rasante).
     const schlick = (cosT: Node<'float'>, f0: Node<'float'>): Node<'float'> =>
       select(f0.greaterThan(1e-7), f0.add(f0.oneMinus().mul(pow(clamp(cosT.oneMinus(), 0.0, 1.0), 5.0))), float(0.0));
-    const vOld = varyingProperty('vec2', 'cOld');
-    const vNew = varyingProperty('vec2', 'cNew');
-    const vW = varyingProperty('vec3', 'cW');
-
-    // DoubleSide : au-delà du foyer, l'image s'inverse et les triangles se retournent ; en FrontSide ils seraient
-    // éliminés et leur énergie perdue (mesuré : ~40 % de la lumière traversant une boule).
-    const m = new MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, side: DoubleSide });
-    m.blending = AdditiveBlending;
+    const pos = storage(this.rayPos, 'vec4', n * n);
+    const wts = storage(this.rayW, 'vec4', n * n);
 
     // Lecture filtrée normalisée par la couverture (w) : au bord d'une silhouette, le fond (0) ne tire pas la valeur vers 0.
     const geo = (t: Texture, p: Node<'vec2'>): Node<'vec3'> => { const v = tex(t, p); return v.xyz.div(max(v.w, 1e-4)); };
-    m.vertexNode = Fn(() => {
-      const g = uv();
+    return Fn(() => {
+      const id = instanceIndex;
+      const g = vec2(float(id.mod(n)), float(id.div(n))).div(n - 1).toVar();
       const gt = vec2(g.x, g.y.oneMinus());                       // uv texture (lignes vers le bas)
-      const oldXY = g.sub(0.5).mul(this.extentU.mul(2.0));
+      const oldXY = g.sub(0.5).mul(this.extentU.mul(2.0)).toVar();
       const F = tex(this.frontPos.texture, gt);
       const R0 = tex(this.receivers.texture, gt);
       // Par défaut, rayon direct : position EXACTE (aucune lecture de texture), donc rapport d'aires = 1 exactement.
-      const clip = vec4(g.mul(2.0).sub(1.0), 0.5, 1.0).toVar();
       const newXY = vec2(oldXY).toVar();
       const w = select(R0.w.greaterThan(0.5), vec3(1.0), vec3(0.0)).toVar();
       const diag = vec3(0.0, 0.0, 0.0).toVar();
@@ -284,9 +304,7 @@ export class CausticsManager {
         for (let i = 0; i < 3; i++) {
           Q.assign(exitP.add(d2.mul(max(dot(geo(this.receivers.texture, toTex(Q)).sub(exitP), L), 0.0).div(denom))));
         }
-        const P4 = vec4(Q, 1.0);
-        clip.assign(cameraProjectionMatrix.mul(cameraViewMatrix.mul(P4)));
-        newXY.assign(cameraViewMatrix.mul(P4).xy);
+        newXY.assign(this.lightView.mul(vec4(Q, 1.0)).xy);
         // Transmission : Fresnel (Schlick) aux deux interfaces, Beer-Lambert sur le trajet intérieur, teinte.
         const f0 = pow(ior.sub(1.0).div(ior.add(1.0)), 2.0);
         const T1 = schlick(dot(Li.negate(), nF), f0).oneMinus();
@@ -300,19 +318,81 @@ export class CausticsManager {
       });
       const wOut = select(this.debugUnitWeight.greaterThan(0.5), select(w.x.add(w.y).add(w.z).greaterThan(0.0), vec3(1.0), vec3(0.0)), w);
       const dbg = this.debugOrigin.greaterThan(0.5);
-      vW.assign(select(dbg, diag, wOut));
-      vOld.assign(oldXY);
-      vNew.assign(select(dbg, oldXY, newXY));
-      return select(dbg, vec4(g.mul(2.0).sub(1.0), 0.5, 1.0), clip);
+      pos.element(id).assign(vec4(select(dbg, oldXY, newXY), oldXY));
+      wts.element(id).assign(vec4(select(dbg, diag, wOut), 0.0));
+    })().compute(n * n, [64]);
+  }
+
+  /**
+   * Matériau d'un tracé de grille (chan = canal écrit) : chaque sommet lit les trois rayons de son triangle, d'où un
+   * rapport d'aires exact par triangle (aire de départ / aire d'arrivée) et l'élargissement des triangles trop petits.
+   */
+  private splatMaterial(chan: Vector3): MeshBasicNodeMaterial {
+    const n = this.options.gridSize;
+    const pos = storage(this.rayPos, 'vec4', n * n).toReadOnly();
+    const wts = storage(this.rayW, 'vec4', n * n).toReadOnly();
+    const vW = varyingProperty('vec3', 'cW');
+    const vRatio = varyingProperty('float', 'cRatio');
+    const cross2 = (a: Node<'vec2'>, b: Node<'vec2'>): Node<'float'> => a.x.mul(b.y).sub(a.y.mul(b.x));
+
+    // DoubleSide : au-delà du foyer, l'image s'inverse et les triangles se retournent ; en FrontSide ils seraient
+    // éliminés et leur énergie perdue (mesuré : ~40 % de la lumière traversant une boule).
+    const m = new MeshBasicNodeMaterial({ transparent: true, depthTest: false, depthWrite: false, side: DoubleSide });
+    m.blending = AdditiveBlending;
+
+    m.vertexNode = Fn(() => {
+      // Case (qx, qy) de l'instance ; triangle 0 = (c00, c10, c01), triangle 1 = (c10, c11, c01).
+      const q = instanceIndex;
+      const c00 = q.div(n - 1).mul(n).add(q.mod(n - 1)).toVar();
+      const first = vertexIndex.lessThan(3).toVar();
+      const j = vertexIndex.mod(3).toVar();
+      const A = pos.element(select(first, c00, c00.add(1))).toVar();
+      const B = pos.element(select(first, c00.add(1), c00.add(n + 1))).toVar();
+      const C = pos.element(c00.add(n)).toVar();
+      const p0 = A.xy, p1 = B.xy, p2 = C.xy;
+      const aOld = abs(cross2(B.zw.sub(A.zw), C.zw.sub(A.zw))).mul(0.5);
+      const aNew = abs(cross2(p1.sub(p0), p2.sub(p0))).mul(0.5).toVar();
+      const P = select(j.equal(0), p0, select(j.equal(1), p1, p2)).toVar();
+      const out = vec2(P).toVar();
+      const aDraw = float(aNew).toVar();
+
+      // Triangles trop petits ou trop fins en pixels de la carte E (voir FOOT_EDGE).
+      const px = this.extentU.mul(2.0 / this.options.mapSize);
+      const e0 = p1.sub(p0), e1 = p2.sub(p1), e2 = p0.sub(p2);
+      const l0 = dot(e0, e0), l1 = dot(e1, e1), l2 = dot(e2, e2);
+      const long0 = l0.greaterThanEqual(l1).and(l0.greaterThanEqual(l2)).toVar();
+      const long1 = long0.not().and(l1.greaterThanEqual(l2)).toVar();
+      const lMax = sqrt(max(l0, max(l1, l2))).toVar();
+      If(lMax.lessThan(px.mul(FOOT_EDGE)), () => {
+        // Centre du pixel qui contient le barycentre (pixels de la carte : −extent + (i + ½)·px), entouré d'un
+        // équilatéral de rayon 0,3 px (sommets à 90°, 210°, 330°) : un seul centre de pixel couvert, aire comptée = px².
+        const ext = vec2(this.extentU, this.extentU);
+        const center = p0.add(p1).add(p2).div(3.0).add(ext).div(px).floor().add(0.5).mul(px).sub(ext);
+        const dir = select(j.equal(0), vec2(0.0, 1.0), select(j.equal(1), vec2(-0.8660254, -0.5), vec2(0.8660254, -0.5)));
+        out.assign(center.add(dir.mul(px.mul(0.3))));
+        aDraw.assign(px.mul(px));
+      }).ElseIf(aNew.mul(2.0).div(lMax).lessThan(px.mul(MIN_HEIGHT)), () => {
+        // Base = plus grand côté (origine Ea, direction u), sommet opposé T reporté à MIN_HEIGHT px de la base.
+        const Ea = select(long0, p0, select(long1, p1, p2));
+        const u = select(long0, e0, select(long1, e1, e2)).div(lMax).toVar();
+        const third = select(long0, uint(2), select(long1, uint(0), uint(1)));
+        const T = select(long0, p2, select(long1, p0, p1));
+        const H = px.mul(MIN_HEIGHT);
+        const apex = Ea.add(u.mul(dot(T.sub(Ea), u))).add(vec2(u.y.negate(), u.x).mul(H));
+        out.assign(select(j.equal(third), apex, P));
+        aDraw.assign(lMax.mul(H).mul(0.5));
+      });
+
+      const WA = wts.element(select(first, c00, c00.add(1))).xyz;
+      const WB = wts.element(select(first, c00.add(1), c00.add(n + 1))).xyz;
+      const WC = wts.element(c00.add(n)).xyz;
+      vW.assign(select(j.equal(0), WA, select(j.equal(1), WB, WC)));
+      vRatio.assign(min(aOld.div(max(aDraw, 1e-20)), this.maxRatioU));
+      // Repère de la lumière → NDC (caméra orthographique de demi-largeur extent) ; profondeur fixe, sans test.
+      return vec4(out.div(this.extentU), 0.5, 1.0);
     })();
 
-    m.colorNode = Fn(() => {
-      const ox = dFdx(vOld), oy = dFdy(vOld), nx = dFdx(vNew), ny = dFdy(vNew);
-      const aOld = abs(ox.x.mul(oy.y).sub(ox.y.mul(oy.x)));
-      const aNew = abs(nx.x.mul(ny.y).sub(nx.y.mul(ny.x)));
-      const ratio = min(aOld.div(max(aNew, 1e-12)), this.maxRatioU);
-      return vW.mul(ratio).mul(vec3(chan.x, chan.y, chan.z));
-    })();
+    m.colorNode = vW.mul(vRatio).mul(vec3(chan.x, chan.y, chan.z));
     return m;
   }
 
@@ -338,6 +418,7 @@ export class CausticsManager {
     // La caméra de lumière reste sur la direction NOMINALE (receiverNode() lit la carte avec lightVP) ; seule la
     // direction d'incidence des rayons du splat est tirée dans le cône.
     (this.lightVP.value as Matrix4).multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    (this.lightView.value as Matrix4).copy(cam.matrixWorldInverse);
     this.extentU.value = o.extent;
     this.dispersionU.value = 0;
 
@@ -404,12 +485,17 @@ export class CausticsManager {
       run(this.frontTint, (p) => p.tint);
       run(this.backPos, (p) => p.back);
       run(this.backNrm, (p) => p.backNormal);
-      // 4. Splat additif de la grille déformée.
+      // 4–5. Rayons puis splat additif, tracé par tracé (les buffers de rayons sont partagés).
       const disp = o.dispersion && (this.dispersionU.value as number) > 0;
-      this.splatMeshes.forEach((s, i) => { s.visible = disp ? i < 3 : i === 3; });
       cam.layers.set(0);
       const prev = this.cur;
-      r.setRenderTarget(acc ? this.frameE : this.accA); r.render(this.splatScene, cam);
+      r.setRenderTarget(acc ? this.frameE : this.accA);
+      for (const i of disp ? [0, 1, 2] : [3]) {
+        r.compute(this.rayPasses[i]!);
+        this.splatMeshes.forEach((s, j) => { s.visible = j === i; });
+        r.render(this.splatScene, cam);
+        r.autoClear = false;                                       // le premier tracé efface la cible, les suivants s'ajoutent
+      }
       if (acc) {
         // E_acc = mix(E_frame, E_prev, h), h = min(hMax, n/(n+1)) : moyenne exacte puis lissage exponentiel.
         this.hU.value = Math.min(H_MAX, this._age / (this._age + 1));
@@ -445,5 +531,6 @@ export class CausticsManager {
     this.receiverMat.dispose();
     for (const s of this.splatMeshes) (s.material as Material).dispose();
     this.splatMeshes[0]?.geometry.dispose();
+    for (const c of this.rayPasses) c.dispose();
   }
 }

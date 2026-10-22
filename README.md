@@ -41,7 +41,7 @@ Tous les scripts qui lancent Chromium prennent leurs options dans `launchOptions
 
 | Variable | Effet |
 |---|---|
-| `PW_GPU=1` | adaptateur WebGPU matériel (`--enable-gpu`) au lieu de SwiftShader. **Obligatoire sous Windows** : le Chromium de Playwright n'y expose pas d'adaptateur SwiftShader |
+| `PW_GPU=1` | adaptateur WebGPU matériel (`--enable-gpu`) au lieu de SwiftShader. Sous Windows, le Chromium de Playwright n'a pas d'adaptateur SwiftShader : sans `PW_GPU=1`, il faut `PW_CHROMIUM` vers un Chrome installé |
 | `PW_CHROMIUM` | chemin d'un binaire Chromium/Chrome ; sinon `/opt/pw-browsers/chromium-1194/…` s'il existe, sinon le Chromium de Playwright |
 | `PW_HEADFUL=1` | fenêtre visible au lieu du mode headless |
 | `PORT` | port du serveur local (défaut 5173) |
@@ -52,13 +52,12 @@ Le Chromium de Playwright pour Windows n'embarque pas `dxil.dll` : avec `PW_GPU=
 harnais désactive DXC (`--disable-dawn-features=use_dxc`, Dawn compile alors avec FXC). Un Chrome installé
 (`PW_CHROMIUM="C:/Program Files/Google/Chrome/Application/chrome.exe"`) garde DXC.
 
-Premier passage sur GPU (Windows 11, RTX 40 Ada, Chromium 140 FXC et Chrome 155 DXC, mêmes résultats) :
-`npm test` 25/26 en 11 à 16 s (contre ~10 min sous SwiftShader). **T15 échoue** : énergie conservée du splat
-0,899 (seuil 0,95), E max du foyer 1 778 contre 4 888. Cause : sur un GPU qui a `float32-filterable`, les
-cartes de géométrie des caustiques sont lues en bilinéaire ; SwiftShader n'a pas cette fonctionnalité et lit au
-plus proche, donc la suite n'avait jamais exercé ce chemin. En forçant le plus proche sur GPU : 0,963 et
-E max 4 732, comme sous SwiftShader. `test:gi:19` passe (4 passages sur 5 ; sol libre à 1,044–1,051 pour une
-tolérance de ±5 %, à la limite).
+Sous Windows, SwiftShader passe par Chrome avec la seule option `--use-webgpu-adapter=swiftshader` (les options
+Vulkan/ANGLE de Linux y font disparaître l'adaptateur) : `PW_CHROMIUM="C:/Program Files/Google/Chrome/Application/chrome.exe" npm test`.
+
+Windows 11, RTX 40 Ada : `npm test` 26/26 en 11 à 16 s sur GPU (Chromium 140 FXC ou Chrome 155 DXC), 26/26 en
+184 s sous SwiftShader (Chrome 155). `test:gi:19` passe (4 passages sur 5 ; sol libre à 1,044–1,051 pour une
+tolérance de ±5 %, à la limite). Le premier passage sur GPU avait fait échouer T15 : voir « Caustiques », splat.
 
 ## Utilisation du module
 
@@ -186,6 +185,19 @@ Principe : caméra orthographique de la lumière → cartes positions récepteur
 sur la carte des faces arrière (TIR → poids 0), atteint le récepteur par point fixe, et dépose
 `T1·T2·absorption·teinte × aire_source/aire_arrivée` en additif. Dispersion : trois grilles (ior ± Δ, Khronos).
 Le panneau du lab règle azimut, élévation, intensité, caustiques on/off et dispersion.
+
+Splat : les rayons sont calculés en compute, un par sommet de grille (buffers partagés par les tracés
+R, G, B, successifs) ; le splat dessine une instance par case et chaque sommet lit les trois rayons de son
+triangle, d'où un rapport d'aires exact par triangle (plus de dérivées écran). Un triangle dont le plus grand côté
+fait moins de 2 px de la carte dépose son énergie dans le pixel de son barycentre ; un triangle plus fin que 1 px
+est épaissi à 1 px. Sans cela, au foyer, les triangles deviennent plus petits que le pas sous-pixel du
+rasteriseur et disparaissent avec leur énergie. Le défaut n'apparaissait qu'avec des cartes de géométrie lues en
+bilinéaire (GPU ou SwiftShader récents, `float32-filterable`) : lues au plus proche (SwiftShader de Chromium 141),
+des paquets de sommets voisins lisent la même normale et se translatent sans rétrécir. Mesures (boule claire,
+GPU) : énergie conservée du splat 0,899 → 0,9515, pour un maximum de 0,9525 (4,75 % des rayons, rasants au bord
+de la boule, sortent de la zone `extent` ; le test T15 exige 0,95, marge faible) ; écart au bilan exact par
+triangle 0,1 % (arrondi demi-flottant de la carte E). Coût en recalcul à chaque frame : environ +0,2 ms en RGB
+(mesure headless bruitée) ; nul en scène statique avec l'ordonnanceur.
 
 Soleil étendu et accumulation : `softness` (demi-angle en degrés, 0.25 = soleil) tire à chaque `update()` une direction d'incidence
 dans le cône (disque uniforme, suite R2 indexée par l'âge) ; seule la réfraction du splat la voit, la caméra de lumière (donc la lecture

@@ -23,6 +23,10 @@ export function launchOptions() {
   if (process.env.PW_GPU === '1') {
     args.push('--enable-gpu');
     if (process.platform === 'win32' && !process.env.PW_CHROMIUM) args.push('--disable-dawn-features=use_dxc');
+  } else if (process.platform === 'win32') {
+    // Sous Windows, les options Vulkan/ANGLE font disparaître l'adaptateur SwiftShader de Chrome ; le Chromium de
+    // Playwright n'en a aucun : SwiftShader exige PW_CHROMIUM (Chrome installé).
+    args.push('--use-webgpu-adapter=swiftshader');
   } else args.push('--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader');
   return { executablePath, args, headless: process.env.PW_HEADFUL !== '1' };
 }
