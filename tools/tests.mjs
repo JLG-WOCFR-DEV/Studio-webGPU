@@ -500,6 +500,42 @@ await ev(() => window.__lab.setCaustics(false));
   rec('T24', 'Textures de remplacement distinctes (backdrop ≠ profondeur arrière) ; le backdrop lu est bien la cible du groupe', r.distinct && r.backdropIsTarget, r);
 }
 
+// T38–T40 — surface mouillée (buée, gouttes) sur la scène « vitre »
+{
+  const r = await ev(async () => {
+    const L = window.__lab, T = window.__t;
+    L.setMode('custom'); L.setCaustics(false); L.setGI(false); L.setWet({ on: false, auto: false });
+    L.setScene('vitre'); L.setWet({ on: false }); L.setCamera([1.2, 1.0, 2.6], [0, 0.8, 0.3]);
+    const ref = await L.renderLinear('custom');
+    // T38 : couche attachée mais sèche ≈ sans couche ; détachée ≡ sans couche au bit près
+    L.setWet({ on: true, fog: 0, nucleation: 0, rain: 0 }); L.wet(0).clear(); L.wetStep(2);
+    const dry = await L.renderLinear('custom');
+    L.setWet({ on: false });
+    const back = await L.renderLinear('custom');
+    // T39 : buée dense → contraste du fond fortement réduit, luminance moyenne plausible
+    const box = (img) => { const { w, h, data } = img; const v = []; for (let y = Math.floor(h * 0.3); y < h * 0.7; y++) for (let x = Math.floor(w * 0.3); x < w * 0.7; x++) { const o = 4 * (y * w + x); v.push(0.2126 * data[o] + 0.7152 * data[o + 1] + 0.0722 * data[o + 2]); } const m = v.reduce((a, b) => a + b, 0) / v.length; const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length); return { m, sd }; };
+    L.setWet({ on: true, fog: 0.9, nucleation: 0, rain: 0 }); L.wet(0).clear(); L.wetStep(80, 1 / 20);
+    const fogImg = await L.renderLinear('custom');
+    const b0 = box(ref), b1 = box(fogImg);
+    // T40 : une grosse goutte coule dans le sens de la gravité et essuie la buée sur son passage
+    const w = L.wet(0); w.addDrop(0.5, 0.85, 0.009 * w.params.scale / 2.5);
+    const y0 = w.drops[w.drops.length - 1].y;
+    L.wetStep(45, 1 / 30);
+    const d = w.drops.reduce((a, b) => (b.r > a.r ? b : a), w.drops[0]);
+    const st = await L.readWet(0, 'state');
+    const f = (u, v) => st.data[4 * (Math.floor(v * (st.h - 1)) * st.w + Math.floor(u * (st.w - 1)))];
+    // trajet : colonne u ≈ celle de la goutte, entre départ et position actuelle ; témoin : loin à gauche
+    let onTrail = 1; for (let k = 1; k < 8; k++) { const v = y0 + (d.y - y0) * k / 8; for (let du = -0.006; du <= 0.006; du += 0.002) onTrail = Math.min(onTrail, f(d.x + du, v)); }
+    L.setWet({ on: false });
+    return { attacheSec_maxAbs: T.maxAbsArr(ref, dry), detache_maxAbs: T.maxAbsArr(ref, back),
+      ecartType: { sec: +b0.sd.toFixed(4), buee: +b1.sd.toFixed(4) }, moyenne: { sec: +b0.m.toFixed(4), buee: +b1.m.toFixed(4) },
+      goutte: { v0: +y0.toFixed(3), v: +d.y.toFixed(3), r_mm: +(d.r * 1000).toFixed(2) }, bueeSurTrajet: +onTrail.toFixed(3), bueeTemoin: +f(0.1, 0.5).toFixed(3) };
+  });
+  rec('T38', 'Surface mouillée : attachée et sèche ≈ verre nu (< 2e-3) ; détachée ≡ verre nu au bit près', r.attacheSec_maxAbs < 2e-3 && r.detache_maxAbs === 0, r);
+  rec('T39', 'Buée dense : écart-type du fond derrière la vitre divisé par ≥ 2 ; luminance moyenne entre 0,7× et 1,5×', r.ecartType.buee < 0.5 * r.ecartType.sec && r.moyenne.buee > 0.7 * r.moyenne.sec && r.moyenne.buee < 1.5 * r.moyenne.sec, r);
+  rec('T40', 'Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)', r.goutte.v < r.goutte.v0 - 0.05 && r.bueeSurTrajet < 0.15 && r.bueeTemoin > 0.6, r);
+}
+
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);

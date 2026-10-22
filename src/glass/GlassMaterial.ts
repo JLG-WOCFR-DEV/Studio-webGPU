@@ -2,7 +2,8 @@ import {
   MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Color,
   type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side,
 } from 'three/webgpu';
-import { texture, uniform, mrt, vec4, length, positionView } from 'three/tsl';
+import { texture, uniform, mrt, vec4, length, positionView, max, materialRoughness } from 'three/tsl';
+import { buildSurfaceNodes, type GlassSurfaceInputs, type SurfaceNodes } from './surface.js';
 import { GlassLightingModel } from './GlassLightingModel.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassParams, type GlassUniforms } from './uniforms.js';
@@ -76,6 +77,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   readonly role: 'front' | 'back';
   private readonly thicknessInput: Node<'float'>;
   private _samples: GlassSamples;
+  private surfaceIn: GlassSurfaceInputs | null = null;
+  private surfaceNodes: SurfaceNodes | null = null;
 
   constructor(options: GlassMaterialOptions = {}) {
     super(options.physical);
@@ -137,6 +140,33 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     return this;
   }
 
+  /**
+   * Couche de surface (eau, buée) ou null. Recompile le matériau (à faire hors de la boucle de rendu).
+   * La buée réduit la transmission (le reste devient un diffus éclairé : voile blanc), augmente la
+   * rugosité des reflets et du fond réfracté ; l'eau perturbe la normale (reflets, Fresnel, réfraction)
+   * et ajoute l'effet loupe des gouttes. Sans couche, le graphe est exactement celui de v2.4.
+   */
+  setSurface(s: GlassSurfaceInputs | null): this {
+    if (s === this.surfaceIn) return this;
+    this.surfaceIn = s;
+    if (s && this.role === 'front') {
+      const sn = buildSurfaceNodes(s);
+      this.surfaceNodes = sn;
+      this.normalNode = sn.normalView;
+      this.roughnessNode = max(materialRoughness, sn.fog.mul(s.fogRoughness));
+      this.transmissionNode = this.glass.transmission.mul(sn.fog.mul(s.fogOpacity).oneMinus());
+    } else {
+      this.surfaceNodes = null;
+      this.normalNode = null;
+      this.roughnessNode = null;
+      this.transmissionNode = this.glass.transmission;
+    }
+    this.needsUpdate = true;
+    return this;
+  }
+
+  get surface(): GlassSurfaceInputs | null { return this.surfaceIn; }
+
   /** IOR validé (propriété physique : sert au F0 ET à la réfraction). */
   setIOR(value: number): this { assertFinite('ior', value, 1, 2.333); this.ior = value; return this; }
 
@@ -166,6 +196,9 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         refSize: this.backdropRefSize,
         backDepth: this.role === 'front'
           ? { texture: this.backsideDepthNode, size: this.backsideDepthSize, enabled: this.backsideDepthEnabled }
+          : null,
+        surface: this.surfaceNodes && this.surfaceIn
+          ? { fog: this.surfaceNodes.fog, lens: this.surfaceNodes.lens, fogRoughness: this.surfaceIn.fogRoughness }
           : null,
         samples,
       }),

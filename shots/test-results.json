@@ -560,6 +560,78 @@
         "distinct": true,
         "backdropIsTarget": true
       }
+    },
+    {
+      "id": "T38",
+      "name": "Surface mouillée : attachée et sèche ≈ verre nu (< 2e-3) ; détachée ≡ verre nu au bit près",
+      "pass": true,
+      "detail": {
+        "attacheSec_maxAbs": 0.000244140625,
+        "detache_maxAbs": 0,
+        "ecartType": {
+          "sec": 0.2105,
+          "buee": 0.0854
+        },
+        "moyenne": {
+          "sec": 0.3625,
+          "buee": 0.5208
+        },
+        "goutte": {
+          "v0": 0.85,
+          "v": 0.579,
+          "r_mm": 16.35
+        },
+        "bueeSurTrajet": 0.03,
+        "bueeTemoin": 0.842
+      }
+    },
+    {
+      "id": "T39",
+      "name": "Buée dense : écart-type du fond derrière la vitre divisé par ≥ 2 ; luminance moyenne entre 0,7× et 1,5×",
+      "pass": true,
+      "detail": {
+        "attacheSec_maxAbs": 0.000244140625,
+        "detache_maxAbs": 0,
+        "ecartType": {
+          "sec": 0.2105,
+          "buee": 0.0854
+        },
+        "moyenne": {
+          "sec": 0.3625,
+          "buee": 0.5208
+        },
+        "goutte": {
+          "v0": 0.85,
+          "v": 0.579,
+          "r_mm": 16.35
+        },
+        "bueeSurTrajet": 0.03,
+        "bueeTemoin": 0.842
+      }
+    },
+    {
+      "id": "T40",
+      "name": "Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)",
+      "pass": true,
+      "detail": {
+        "attacheSec_maxAbs": 0.000244140625,
+        "detache_maxAbs": 0,
+        "ecartType": {
+          "sec": 0.2105,
+          "buee": 0.0854
+        },
+        "moyenne": {
+          "sec": 0.3625,
+          "buee": 0.5208
+        },
+        "goutte": {
+          "v0": 0.85,
+          "v": 0.579,
+          "r_mm": 16.35
+        },
+        "bueeSurTrajet": 0.03,
+        "bueeTemoin": 0.842
+      }
     }
   ],
   "pageErrors": []

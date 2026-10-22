@@ -245,6 +245,34 @@ les deux sur des points fixes (pied du socle, pied du panneau), coût, comportem
 et surfaces émissives comme sources (le VXGI les injecte, pas notre DDGI). Livrable : tableau de décision,
 pas un remplacement par défaut. Banc : ticket **C6 (Codex)** une fois les API posées.
 
+## Phase 7 — Réalisme : environnement, surface, éclat (Claude + Codex C7)
+
+Ordre par gain visuel / effort :
+
+| # | Contenu | Exécutant | État |
+|---|---|---|---|
+| 7.1 | **Surface mouillée** : buée, gouttes de condensation qui coulent, pluie, essuyage | Claude | **prototype livré** (v2.6, scène « Vitre ») |
+| 7.2 | HDRI de studio (CC0) + 2–3 `RectAreaLight` : reflets francs sur le verre | Codex C7 (chargement) + Claude (réglage) | à faire |
+| 7.3 | Reflets internes du cristal : à la face de sortie, réflexion (totale ou Fresnel) lue dans l'env / VXGI | Claude | à faire (après phase 4) |
+| 7.4 | Imperfections : carte de rugosité (traces, poussière), ondulation faible du verre ancien | Claude + C7 (textures) | à faire |
+| 7.5 | Optique : bloom (foyers de caustiques, reflets), profondeur de champ, AgX/Neutral | Claude | après phase 3 |
+| 7.6 | Surface sur formes courbes : écoulement le long de la gravité projetée (carte d'écoulement UV), dragon avec UV | Claude + C7 (UV du dragon) | à faire |
+
+### 7.1 Surface mouillée — ce qui est en place
+
+- `src/surface/WetGlass.ts` : cartes en espace UV (état ping-pong RGBA16F : buée, microgouttes, gouttelettes
+  de pluie ; hauteur d'eau en mm), passes plein écran ; ≤ 64 gouttes mobiles simulées sur CPU (glisser /
+  s'arrêter, errance latérale, fusion, perte de volume dans la traînée), pluie (impacts), nucléation dans la
+  buée, essuyage au pointeur. Gravité projetée dans l'espace UV à partir du jacobien de la face principale.
+- `src/glass/surface.ts` + `GlassMaterial.setSurface()` : normale perturbée par les pentes réelles de l'eau
+  (repère cotangent depuis les dérivées écran, pas d'attribut tangent), effet loupe (décalage du point de
+  sortie), buée = rugosité du fond réfracté + des reflets, transmission réduite (voile diffus éclairé).
+  Sans couche, le graphe du verre est exactement celui de v2.4 (T38).
+- Limites : faces planes ou peu courbes (gravité calculée sur la face principale) ; échelle artistique
+  ×2,5 (la plaque fait 2 m) ; la buée ne modifie pas les caustiques ; TRAA (phase 3) devra recevoir la
+  vitesse des gouttes ; les gouttes vivent dans l'UV : sur les objets dont les faces partagent l'UV (boîte
+  arrondie) la même carte s'applique à chaque face.
+
 ## Risques principaux
 
 | Risque | Phase | Probabilité | Parade |
@@ -267,6 +295,7 @@ pas un remplacement par défaut. Banc : ticket **C6 (Codex)** une fois les API p
 | C4 tone mapping | Codex | UI + uniform, testable |
 | C5 cuisson des `colorNode` | Codex | utilitaire isolé, critère pixel |
 | C6 banc VXGI/DDGI | Codex | une fois les API figées |
+| C7 UV du dragon, HDRI, textures d'imperfections | Codex | chargement d'assets, critères simples |
 | Audit r186, récepteurs (1 − F) | Claude | modèle d'éclairage |
 | Pipeline, jitter, vitesse | Claude | interactions fines avec les captures |
 | VXGI dans le graphe du verre | Claude | graphe TSL du verre |

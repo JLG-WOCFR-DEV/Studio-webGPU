@@ -18,11 +18,13 @@ import { DDGIVolume } from '../gi/DDGIVolume.js';
 import { loadDragon, DRAGON_CREDIT } from './dragon.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
 import { installPCSS } from '../render/pcssShadow.js';
+import { WetGlass } from '../surface/WetGlass.js';
+import { Raycaster, Vector2 as V2 } from 'three/webgpu';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 
 // ============================================================================ paramètres
 type Mode = 'native' | 'split' | 'custom';
-type SceneName = 'boule' | 'cube' | 'noeud' | 'plaque' | 'deux' | 'revelateur' | 'atelier' | 'dragon';
+type SceneName = 'boule' | 'cube' | 'noeud' | 'plaque' | 'deux' | 'revelateur' | 'atelier' | 'dragon' | 'vitre';
 type PresetName = 'clair' | 'demo' | 'depoli' | 'gel' | 'ambre';
 
 interface Params {
@@ -85,7 +87,7 @@ const PRESETS: Record<PresetName, Params> = {
 const SCENES: readonly { value: SceneName; label: string }[] = [
   { value: 'boule', label: 'Boule' }, { value: 'cube', label: 'Cube' }, { value: 'noeud', label: 'Nœud' },
   { value: 'plaque', label: 'Plaque' }, { value: 'deux', label: 'Deux volumes' }, { value: 'revelateur', label: 'Révélateur' },
-  { value: 'atelier', label: 'Atelier (GI)' }, { value: 'dragon', label: 'Dragon' },
+  { value: 'atelier', label: 'Atelier (GI)' }, { value: 'dragon', label: 'Dragon' }, { value: 'vitre', label: 'Vitre (buée)' },
 ];
 
 const qs0 = new URLSearchParams(location.search);
@@ -102,6 +104,8 @@ const state = {
   causticsAccumulate: true,
   gi: qs0.get('gi') !== 'off',
   shadows: qs0.get('shadows') !== 'off',
+  // Surface mouillée (buée, gouttes) : objets avec UV seulement.
+  wet: { on: qs0.get('wet') === '1', fog: 0.75, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, wipeMode: false, auto: true },
   sunAngle: 0.27,
   forceAll: false,
   giBounce: true,
@@ -281,7 +285,7 @@ function makeNativeMaterial(): MeshPhysicalNodeMaterial {
   return m;
 }
 
-interface GlassObj { native: Mesh; custom: Mesh; group: GlassGroup; tint: string | null }
+interface GlassObj { native: Mesh; custom: Mesh; group: GlassGroup; tint: string | null; wet: WetGlass | null }
 const objRoot = new Group();
 scene.add(objRoot);
 let objects: GlassObj[] = [];
@@ -332,7 +336,7 @@ function addGlass(geo: BufferGeometry, place: (o: Object3D) => void, tint: strin
   objRoot.add(native, custom);
   const group = manager.addGroup(custom, { captureSamples: state.P.captureMSAA ? 4 : 1 });
   caustics.addSource(custom);
-  const o: GlassObj = { native, custom, group, tint };
+  const o: GlassObj = { native, custom, group, tint, wet: null };
   objects.push(o);
   return o;
 }
@@ -343,6 +347,7 @@ function clearScene(): void {
     caustics.removeSource(o.custom);
     (o.native.material as MeshPhysicalNodeMaterial).dispose();
     (o.custom.material as GlassMaterial).dispose();
+    o.wet?.dispose();
   }
   objects = [];
   for (const d of disposables) d.dispose();
@@ -367,6 +372,27 @@ let dragonError: string | null = null;
 const footEl = document.querySelector('.panel-foot') as HTMLElement | null;
 const footDefault = footEl?.textContent ?? '';
 
+/** Crée/attache (ou détache) la surface mouillée des verres qui ont des UV. Recompile le verre si l'état change. */
+function applyWet(): void {
+  const W = state.wet;
+  for (const o of objects) {
+    const mat = o.custom.material as GlassMaterial;
+    if (W.on && o.custom.geometry.attributes.uv) {
+      o.wet ??= new WetGlass(renderer, o.custom, { size: query.has('noloop') ? 512 : 1024, seed: 1234 + objects.indexOf(o) });
+      Object.assign(o.wet.params, { fogTarget: W.fog, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain, nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale });
+      mat.setSurface(o.wet.inputs);
+    } else mat.setSurface(null);
+  }
+}
+
+let wetClock = performance.now();
+function updateWet(): void {
+  const now = performance.now(), dt = Math.min((now - wetClock) / 1000, 1 / 20);
+  wetClock = now;
+  if (!state.wet.on || !state.wet.auto) return;
+  for (const o of objects) if (o.wet && !o.wet.idle) o.wet.update(dt);
+}
+
 function buildScene(name: SceneName): void {
   if (footEl) footEl.textContent = name === 'dragon' ? DRAGON_CREDIT : footDefault;
   clearScene();
@@ -390,6 +416,13 @@ function buildScene(name: SceneName): void {
     case 'plaque': {
       objRoot.add(contactShadow(1.4, 0, 0.2));
       addGlass(keep(new RoundedBoxGeometry(2.2, 1.5, 0.14, 4, 0.04)), (o) => { o.position.set(0, 0.76, 0.2); o.rotation.set(0, -0.35, 0); });
+      break;
+    }
+    case 'vitre': {
+      // Vitre face à la caméra : buée, gouttes de condensation qui coulent, essuyage à la souris.
+      objRoot.add(contactShadow(1.3, 0, 0.3));
+      addGlass(keep(new RoundedBoxGeometry(2.0, 1.5, 0.06, 4, 0.02)), (o) => { o.position.set(0, 0.76, 0.3); o.rotation.set(0, 0.52, 0); });
+      camera.position.set(1.2, 1.0, 2.6); controls.target.set(0, 0.8, 0.3); controls.update();
       break;
     }
     case 'deux': {
@@ -445,6 +478,8 @@ function buildScene(name: SceneName): void {
   }
   applyParams();
   applyModeVisibility();
+  if (name === 'vitre' && !state.wet.on) state.wet.on = true;
+  applyWet();
   scheduler.invalidate();
 }
 
@@ -516,6 +551,7 @@ function renderFrame(): void {
   gi.enabledU.value = state.gi ? 1 : 0;
   objRoot.traverse((o) => { if (o.userData.contactShadow) o.visible = !state.caustics; });
   scheduler.run();
+  updateWet();
   if (state.mode === 'split') {
     const x = Math.round(state.split * size.w);
     renderer.setScissorTest(true);
@@ -624,6 +660,18 @@ panel.slider(caus, 'Azimut du soleil', -180, 180, 1, () => state.lightAz, (v) =>
 panel.slider(caus, 'Élévation du soleil', 8, 89, 1, () => state.lightEl, (v) => { state.lightEl = v; applyLight(); }, (v) => `${v.toFixed(0)}°`);
 panel.slider(caus, 'Intensité du soleil', 0, 6, 0.05, () => key.intensity, (v) => { key.intensity = v; });
 
+const wets = panel.section('Surface : buée et eau', 'carte en espace UV · verres avec UV (plaque, vitre, boule, cube)');
+const wetSet = (k: keyof typeof state.wet) => (v: number | boolean) => { (state.wet as Record<string, number | boolean>)[k] = v; applyWet(); };
+panel.toggle(wets, 'Surface mouillée', () => state.wet.on, (v) => wetSet('on')(v));
+panel.slider(wets, 'Buée (cible)', 0, 1, 0.01, () => state.wet.fog, (v) => wetSet('fog')(v));
+panel.slider(wets, 'Condensation', 0.05, 3, 0.05, () => state.wet.condensation, (v) => wetSet('condensation')(v), (v) => `${v.toFixed(2)} /s`);
+panel.slider(wets, 'Gouttes de condensation', 0, 10, 0.1, () => state.wet.nucleation, (v) => wetSet('nucleation')(v), (v) => `${v.toFixed(1)} /s·m²`);
+panel.slider(wets, 'Pluie', 0, 300, 1, () => state.wet.rain, (v) => wetSet('rain')(v), (v) => `${v.toFixed(0)} /s·m²`);
+panel.slider(wets, 'Effet loupe des gouttes', 0, 1, 0.01, () => state.wet.lens, (v) => wetSet('lens')(v), (v) => `${v.toFixed(2)} m`);
+panel.slider(wets, 'Échelle des gouttes', 1, 5, 0.1, () => state.wet.scale, (v) => wetSet('scale')(v), (v) => `×${v.toFixed(1)}`);
+panel.toggle(wets, 'Essuyer à la souris (orbite suspendue)', () => state.wet.wipeMode, (v) => { state.wet.wipeMode = v; controls.enabled = !v; });
+panel.toggle(wets, 'Sécher le verre (remise à zéro)', () => false, () => { for (const o of objects) o.wet?.clear(); panel.refreshAll(); });
+
 const sched = panel.section('Ordonnanceur', 'passes exécutées seulement si une entrée a changé ou tant qu’une accumulation converge');
 panel.toggle(sched, 'Ombres du soleil', () => state.shadows, (v) => { state.shadows = v; });
 panel.slider(sched, 'Demi-angle du soleil (ombres et caustiques douces)', 0, 4, 0.01, () => state.sunAngle, (v) => { state.sunAngle = v; state.causticsSoftness = v; pcss.halfAngle.value = v; }, (v) => `${v.toFixed(2)}°`);
@@ -672,7 +720,24 @@ divider.addEventListener('pointermove', (e) => {
   state.split = Math.min(0.95, Math.max(0.05, (e.clientX - r.left) / r.width));
   updateSplitUI();
 });
-divider.addEventListener('pointerup', () => { dragging = false; controls.enabled = true; });
+divider.addEventListener('pointerup', () => { dragging = false; controls.enabled = !state.wet.wipeMode; });
+
+// Essuyage de la buée à la souris (mode dédié : l'orbite est suspendue pendant ce mode).
+const wipeRay = new Raycaster(), wipeNdc = new V2();
+let wiping = false;
+function wipeAt(e: PointerEvent): void {
+  const rc = renderer.domElement.getBoundingClientRect();
+  wipeNdc.set(((e.clientX - rc.left) / rc.width) * 2 - 1, -((e.clientY - rc.top) / rc.height) * 2 + 1);
+  wipeRay.setFromCamera(wipeNdc, camera);
+  const targets = objects.filter((o) => o.wet).map((o) => o.custom);
+  const hit = wipeRay.intersectObjects(targets, false)[0];
+  if (!hit?.uv) return;
+  const o = objects.find((x) => x.custom === hit.object);
+  o?.wet?.wipe(hit.uv.x, hit.uv.y, 0.025 * state.wet.scale, 1);
+}
+renderer.domElement.addEventListener('pointerdown', (e) => { if (!state.wet.wipeMode) return; wiping = true; renderer.domElement.setPointerCapture(e.pointerId); wipeAt(e); });
+renderer.domElement.addEventListener('pointermove', (e) => { if (wiping) wipeAt(e); });
+renderer.domElement.addEventListener('pointerup', () => { wiping = false; });
 divider.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') state.split = Math.max(0.05, state.split - 0.02);
   if (e.key === 'ArrowRight') state.split = Math.min(0.95, state.split + 0.02);
@@ -758,6 +823,11 @@ const lab = {
     return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
   },
   caustics, gi, scheduler,
+  /** Surface mouillée : options (fusionnées) et application ; auto = mise à jour par la boucle. */
+  setWet(o: Partial<typeof state.wet>) { Object.assign(state.wet, o); applyWet(); panel.refreshAll(); },
+  wet(i = 0) { return objects[i]?.wet ?? null; },
+  wetStep(n: number, dt = 1 / 30, i = 0) { const w = objects[i]?.wet; if (w) for (let k = 0; k < n; k++) w.update(dt); },
+  async readWet(i = 0, which: 'state' | 'height' = 'state') { const w = objects[i]!.wet!; const rt = which === 'state' ? w.stateTarget : w.height; return { w: rt.width, h: rt.height, data: await readTargetFloats(rt) }; },
   setShadows(on: boolean, halfAngleDeg?: number) { state.shadows = on; if (halfAngleDeg !== undefined) { state.sunAngle = halfAngleDeg; state.causticsSoftness = halfAngleDeg; pcss.halfAngle.value = halfAngleDeg; } panel.refreshAll(); },
   setForceAll(on: boolean) { state.forceAll = on; },
   /** Géométrie GI explicite (tests) : 'scene' = défaut, 'none' = BVH vide, 'floor' = sol seul. */

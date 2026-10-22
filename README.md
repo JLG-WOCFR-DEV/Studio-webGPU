@@ -115,6 +115,34 @@ Repli sur l'épaisseur uniforme sans passe arrière (`backside: false`) ou là o
 Vue de debug 5 = épaisseur effective (r) et indicateur « mesurée » (g). Comparaison (dragon, ambre ; gauche
 uniforme, droite mesurée) : `shots/thickness-compare.png` (`node tools/thickness-shot.mjs`).
 
+## Surface mouillée : buée et gouttes (v2.6, scène « Vitre »)
+
+`src/surface/WetGlass.ts` simule, dans l'espace UV d'un verre, la buée (relaxation vers une cible :
+condensation / évaporation), la coalescence en microgouttes, des gouttes qui naissent dans la buée, grossissent
+et coulent par à-coups en zigzag en essuyant leur trajet, la pluie, et l'essuyage au pointeur. Le verre lit ces
+cartes via `GlassMaterial.setSurface(wet.inputs)` : normale perturbée par la pente réelle de l'eau (reflets,
+Fresnel, réfraction), effet loupe des gouttes, buée = flou du fond + reflets mats + léger voile diffus.
+
+```ts
+const wet = new WetGlass(renderer, glassMesh);               // le mesh doit avoir des UV
+wet.params.fogTarget = 0.8; wet.params.nucleation = 3;       // buée et gouttes de condensation
+(glassMesh.material as GlassMaterial).setSurface(wet.inputs);
+// par frame : wet.update(dt) ; essuyage : wet.wipe(u, v, rayon_m)
+```
+
+Coût : deux passes plein écran en 1024² par frame tant que la surface évolue (arrêt automatique : `wet.idle`),
+plus 5 lectures de texture par pixel de verre. Limites : voir le plan (phase 7).
+
+| Test | Résultat |
+|---|---|
+| T38 couche sèche ≈ verre nu ; couche détachée ≡ verre nu au bit près | PASS, écart 2.4e-04 ; détachée 0 |
+| T39 buée dense : contraste du fond divisé par ≥ 2, luminance plausible | PASS, écart-type 0.2105 → 0.0854, moyenne 0.3625 → 0.5208 (voile éclairé par le soleil) |
+| T40 goutte : coule dans le sens de la gravité et essuie la buée | PASS, v 0.85 → 0.579, buée sur le trajet 0.03 contre 0.842 |
+
+**Piège TSL rencontré (troisième fois)** : une sous-expression partagée est émise là où elle est utilisée la
+première fois. Utilisée d'abord dans une boucle qui ne tourne pas (0 impact), elle valait 0 partout ailleurs.
+Règle du projet : `.toVar()` sur toute valeur lue dans plusieurs branches ou boucles.
+
 ## Caustiques (module séparé)
 
 ```ts

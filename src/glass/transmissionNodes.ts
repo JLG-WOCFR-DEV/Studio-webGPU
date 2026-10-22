@@ -36,6 +36,8 @@ export interface BackdropInputs {
     /** 1 = cible arrière rendue pour ce groupe. */
     enabled: UniformNode<'float', number>;
   } | null;
+  /** Couche de surface (eau, buée) : null = graphe v2.4 inchangé. */
+  surface?: { fog: Node<'float'>; lens: Node<'vec3'>; fogRoughness: Node<'float'> } | null;
 }
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -48,6 +50,7 @@ const TAU = 6.283185307179586;
  */
 export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
   const { u, thicknessNode, backdrop, texSize, mipCount, refSize, samples, backDepth } = inp;
+  const surface = inp.surface ?? null;
 
   return Fn(() => {
     const v = cameraPosition.sub(positionWorld).normalize().toVar('glassV');
@@ -93,7 +96,8 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       // PROTECTION NUMÉRIQUE (vecteur dégénéré / NaN de distorsion) — pas une réflexion totale interne :
       // dans le domaine v1 (air → ior ≥ 1, vecteurs unitaires) le discriminant de refract est ≥ 0.
       const safe = select(dot(r, r).lessThan(1e-8), n.negate(), r);
-      return normalize(safe).mul(thickVec);
+      const off = normalize(safe).mul(thickVec);
+      return surface ? off.add(surface.lens) : off;
     };
 
     const projectUV = (offset: Node<'vec3'>): Node<'vec2'> => {
@@ -130,7 +134,9 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     // Pour garder cette largeur ÉCRAN quelle que soit l'échelle s = texW/W de la cible lue :
     //   lod = r'·log2(W) + log2(texW / W)          (≡ natif à s = 1)
     // Rugosité brute du paramètre (le natif utilise la rugosité clampée ≥ 0.0525).
-    const rIor = materialRoughness.mul(clamp(ior.mul(2.0).sub(2.0), 0.0, 1.0));
+    const rIor0 = materialRoughness.mul(clamp(ior.mul(2.0).sub(2.0), 0.0, 1.0));
+    // Buée : diffusion par des gouttelettes sous-résolues ≡ rugosité forte du fond réfracté.
+    const rIor = surface ? max(rIor0, surface.fog.mul(surface.fogRoughness)) : rIor0;
     const lodRough = rIor.mul(log2(refSize.x)).add(log2(texSize.x.div(refSize.x)));
     const lod = clamp(max(lodGeom, lodRough), 0.0, mipCount.sub(1.0)).toVar('glassLod');
 
@@ -201,6 +207,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     If(u.debugView.equal(3), () => { out.assign(vec4(T, 1.0)); });
     If(u.debugView.equal(4), () => { out.assign(vec4(acc, 1.0)); });
     If(u.debugView.equal(5), () => { out.assign(vec4(thickS, measuredUsed, 0.0, 1.0)); });
+    if (surface) If(u.debugView.equal(6), () => { out.assign(vec4(surface.fog, length(surface.lens).mul(20.0), 0.0, 1.0)); });
 
     return out;
   })();
