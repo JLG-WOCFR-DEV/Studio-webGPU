@@ -26,7 +26,7 @@ export interface BackdropManagerOptions {
    */
   shareClean: boolean;
   /**
-   * Nombre maximal de niveaux de mip des cibles de capture (0 = chaîne complète). three r185 génère
+   * Nombre maximal de niveaux de mip des cibles de capture (0 = chaîne complète). three r185/r186 génère
    * chaque niveau dans une passe de rendu : les petits niveaux coûtent surtout en passes. 8 niveaux
    * = jusqu'à 1/128 de la résolution de capture, suffisant pour la rugosité usuelle. [réglage mesuré]
    */
@@ -56,7 +56,8 @@ function makeTarget(samples: number, count = 1): RenderTarget {
  * dans une 2e attache (MRT). Choix MRT plutôt que l'alpha de la cible couleur : cet alpha est lu par les
  * faces avant (accA → alpha du backdrop → diffuseColor.a) et il est moyenné par la chaîne de mips, alors
  * que la profondeur doit être lue au texel exact, sans mips ni filtrage. Le décor écrit r = 0 (« pas de
- * verre ») ; three r185 efface les attaches MRT secondaires à (0, 0, 0, 1), donc r > 0 ⇔ face arrière.
+ * verre ») ; three r185/r186 efface les attaches MRT secondaires à (0, 0, 0, 1) (r186 : sauf couleur fixée par
+ * mrt.setClearColor), donc r > 0 ⇔ face arrière.
  * MRTNode associe chaque sortie à la texture de MÊME NOM : textures[0] s'appelle donc 'output'.
  */
 const BACKSIDE_MRT = mrt({ output, [GLASS_DEPTH_OUTPUT]: vec4(0.0) });
@@ -64,7 +65,7 @@ const BACKSIDE_MRT = mrt({ output, [GLASS_DEPTH_OUTPUT]: vec4(0.0) });
 const fullMipCount = (w: number, h: number) => Math.floor(Math.log2(Math.max(w, h))) + 1;
 
 /**
- * Redimensionne une cible et plafonne sa chaîne de mips. r185 (Textures.getMipLevels) prend
+ * Redimensionne une cible et plafonne sa chaîne de mips. r185/r186 (Textures.getMipLevels) prend
  * `texture.mipmaps.length` comme nombre de niveaux quand ce tableau n'est pas vide ; pour une cible de
  * rendu, ces entrées ne servent qu'à la comptabilité mémoire (Info). Retourne le nombre de niveaux.
  */

@@ -9,7 +9,7 @@ export async function open({ w = 1280, h = 760, qs = '' } = {}) {
   const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   // Chromium 141 de l'environnement de test connaît une ancienne forme (dictionnaire) de
-  // GPUTextureViewDescriptor.swizzle ; three r185 passe la chaîne 'rgba'. Patch de TEST uniquement.
+  // GPUTextureViewDescriptor.swizzle ; three r185/r186 passe la chaîne 'rgba'. Patch de TEST uniquement.
   await page.addInitScript(() => {
     if (typeof GPUTexture === 'undefined') return;
     const orig = GPUTexture.prototype.createView;

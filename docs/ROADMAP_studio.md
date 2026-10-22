@@ -102,9 +102,11 @@ S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
 du temps Codex est libre (C4 tone mapping est absorbé par C16).
 
-### Audit r186 (relevé par C1, à faire par Claude avant M1)
-- IBL du sol libre (environnement seul) : environ −10 % à scène identique (T19 nominal : 0,243 → 0,218) ; ratios GI/IBL décalés en conséquence.
-- T20 (basse qualité) : variation inter-frame 1,8 % → 2,6 %, seuil 3 %.
-- Natif −0,5 % (T3b), sans biais custom − natif ; T6 : écart de transmission −3,5 %.
-- Commentaires citant r185 à revérifier : `GlassLightingModel.ts:5` (lignes 484–564 de PhysicalLightingModel), `transmissionNodes.ts:11,48,194`, `BackdropManager.ts:29,59,67`, `main.ts:770` et README (lignes alignées de readRenderTargetPixelsAsync).
-- C8 : T42 lit le WGSL de calcul par une API interne (`renderer._nodes.getForCompute`) ; la GI (DDGIVolume) et les captures du BackdropManager ne sont pas couvertes. Sur la page de la suite, `getShaderAsync` du verre natif plante (copyFramebufferToTexture, `format` indéfini) : T42 ouvre sa propre page ; cause non diagnostiquée.
+### Audit r186 : fait (README, « Montée three r186 : audit »)
+- IBL du sol −10 % : nouveau flou du PMREM r186 (irradiance zénithale 0,964 → 0,881 de la vérité), pas le modèle
+  d'éclairage. À prendre en compte dans C11 (irradiance diffuse par LightProbe SH recommandée).
+- T20 instable (un échec sur quatre en r186, mesure à queue lourde) : ticket court de fiabilisation à prévoir.
+- Commentaires r185 mis à jour ; GlassLightingModel vérifié contre r186.
+- C8 : T42 lit le WGSL de calcul par une API interne (`renderer._nodes.getForCompute`) ; GI et captures du
+  BackdropManager non couvertes. `getShaderAsync` du verre natif plante sur la page de la suite (T42 ouvre sa
+  propre page) ; cause non diagnostiquée.

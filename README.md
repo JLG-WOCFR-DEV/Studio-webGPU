@@ -247,6 +247,39 @@ initialise à leur premier usage. Lues pour la première fois dans une branche `
 dans l'autre branche, et les récepteurs devenaient noirs quand les caustiques étaient coupées. Le calcul est
 maintenant fait hors de la branche.
 
+## Montée three r186 : audit
+
+Comparaison des sources 0.185.1 et 0.186.1 (226 fichiers modifiés) et mesures sur GPU.
+
+- **Verre** : la branche transmission de `PhysicalLightingModel.start()` (lignes 544–574) a la même structure qu'en
+  r185 ; `GlassLightingModel` reste valide. La composition de `LightsNode` (`mix(totalDiffuse, backdrop, backdropAlpha)`)
+  est inchangée. Hérités par le verre comme par le natif : compensation multi-diffusion du spéculaire direct
+  (Turquin, remplace `BRDF_GGX_Multiscatter`) et diffus direct × (1 − F) (glTF fresnel_mix). Le natif lit
+  désormais sa transmission relativement au viewport de la caméra ; sans effet ici (viewport plein écran).
+  Suite : 27/27, T3 et T3b sans biais custom − natif.
+- **Sol −10 % en IBL** (T19) : vient du PMREM, pas du modèle d'éclairage (le chemin du diffus IBL est identique).
+  r186 remplace le flou du PMREM par un flou gaussien sphérique ; l'irradiance diffuse, lue dans son niveau
+  de rugosité 1, s'écarte davantage de la vraie irradiance cosinus (`tools/irradiance-check.mjs`,
+  RoomEnvironment) :
+
+  | Normale | r185 PMREM / vérité | r186 PMREM / vérité |
+  |---|---|---|
+  | haut (sol) | 0,964 | 0,881 |
+  | bas | 1,135 | 1,139 |
+  | x | 1,150 | 1,138 |
+  | z | 1,105 | 1,104 |
+  | oblique | 0,957 | 0,932 |
+
+  Les deux versions sont des approximations (±15 %) ; r186 assombrit surtout l'éclairage zénithal. Natif et
+  custom sont touchés de la même façon. Pour le studio (C11), une irradiance diffuse par harmoniques sphériques
+  (`LightProbe`) serait plus juste que le PMREM.
+- **T20** (GI basse qualité, variation inter-frame maximale) : 1,2–2,0 % en r185, 1,6–3,1 % en r186 sur quatre
+  passages chacun (seuil 3 % : un échec sur quatre). Mesure à queue lourde (maximum sur les frames) ; aucune cause
+  unique isolée (la rugosité de cuisson de l'environnement de la GI ne l'explique pas). Test à fiabiliser.
+- **Inchangés** (commentaires mis à jour) : alignement des lignes de `readRenderTargetPixelsAsync`, effacement des
+  attaches MRT secondaires à (0, 0, 0, 1) (r186 ajoute `mrt.setClearColor`), `Textures.getMipLevels` et
+  génération des mips par passes de rendu, chaîne `swizzle` du descripteur de vue.
+
 ## Écarts au plan v2.1 (trouvés en implémentant)
 
 1. **LOD de rugosité (§6.4)** : `log2(texW) × r'` n'est pas invariant à l'échelle de capture (le flou double à
@@ -279,7 +312,7 @@ maintenant fait hors de la branche.
 - La présentation d'un canvas WebGPU perd le device dans ce Chromium headless : le harnais remplace
   `getContext('webgpu')` par une texture hors écran relue en PNG.
 - Ce Chromium 141 connaît une ancienne forme de `GPUTextureViewDescriptor.swizzle` : le harnais retire le champ.
-- `readRenderTargetPixelsAsync` (r185) renvoie des lignes alignées sur 256 octets sauf la dernière : géré dans le lab.
+- `readRenderTargetPixelsAsync` (r185, r186) renvoie des lignes alignées sur 256 octets sauf la dernière : géré dans le lab.
 
 ## Performance mesurée (v2.2, RTX 40 Ada, Chrome 155, lots saturés)
 

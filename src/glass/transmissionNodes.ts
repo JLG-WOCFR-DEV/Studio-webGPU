@@ -8,7 +8,7 @@ import {
 } from 'three/tsl';
 import type { GlassUniforms } from './uniforms.js';
 
-// Propriétés internes de r185 non ré-exportées par three/tsl (présentes dans le namespace TSL).
+// Propriétés internes de three (r185, r186) non ré-exportées par three/tsl (présentes dans le namespace TSL).
 const { diffuseContribution, specularColorBlended } = TSL;
 
 export interface BackdropInputs {
@@ -45,7 +45,7 @@ const TAU = 6.283185307179586;
 
 /**
  * Construit le nœud vec4 « backdrop » (rgb = lumière transmise déjà pondérée par 1−F, a = alpha)
- * avec la même convention que getIBLVolumeRefraction de r185, mais lisant une cible dédiée.
+ * avec la même convention que getIBLVolumeRefraction de three (r185, r186), mais lisant une cible dédiée.
  * Doit être appelé depuis LightingModel.start() : tout est émis dans le flux principal du fragment.
  */
 export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
@@ -191,7 +191,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
 
     // --- Fresnel : même EnvironmentBRDF que le natif (DFG LUT), sur la normale non distordue ----
     const dotNV = normalWorld.dot(v).clamp();
-    const fab = DFGLUT({ dotNV, roughness }) as unknown as Node<'vec2'>; // typings r185 : retour non typé
+    const fab = DFGLUT({ dotNV, roughness }) as unknown as Node<'vec2'>; // typings r186 : OperatorNode non paramétré
     const F = specularColorBlended.mul(fab.x).add(specularF90.mul(fab.y));
 
     const transmittance = diffuseContribution.mul(T);

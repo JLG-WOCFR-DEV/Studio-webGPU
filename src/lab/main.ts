@@ -767,7 +767,7 @@ if (!query.has('noloop')) renderer.setAnimationLoop(loop);
 async function readTargetFloats(rt: RenderTarget): Promise<Float32Array> {
   const w = rt.width, h = rt.height;
   const raw = await renderer.readRenderTargetPixelsAsync(rt, 0, 0, w, h) as Uint16Array | Float32Array;
-  // r185 renvoie les lignes alignées (bytesPerRow multiple de 256) sauf la dernière : on retire le remplissage.
+  // r185/r186 renvoient les lignes alignées (bytesPerRow multiple de 256) sauf la dernière : on retire le remplissage.
   const stride = h > 1 ? (raw.length - w * 4) / (h - 1) : w * 4;
   const out = new Float32Array(w * h * 4);
   for (let y = 0; y < h; y++) for (let x = 0; x < w * 4; x++) {

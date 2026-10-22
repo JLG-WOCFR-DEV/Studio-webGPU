@@ -5,7 +5,7 @@
 //     ("A valid external Instance reference no longer exists") alors que le rendu hors écran marche.
 //     → getContext('webgpu') renvoie un faux contexte dont getCurrentTexture() est une texture
 //       hors écran ; les captures PNG sont relues depuis cette texture (sortie réelle de three).
-//  2. Ce Chromium 141 connaît une ancienne forme de GPUTextureViewDescriptor.swizzle ; three r185
+//  2. Ce Chromium 141 connaît une ancienne forme de GPUTextureViewDescriptor.swizzle ; three r185/r186
 //     passe la chaîne 'rgba' → on retire ce champ.
 import { chromium } from 'playwright';
 import fs from 'node:fs';

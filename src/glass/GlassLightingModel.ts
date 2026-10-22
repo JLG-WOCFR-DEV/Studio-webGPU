@@ -2,7 +2,8 @@ import { PhysicalLightingModel, type Node, type NodeBuilder } from 'three/webgpu
 import { diffuseColor, float, mix, transmission } from 'three/tsl';
 
 /**
- * Couche épinglée three@0.185.1 (src/nodes/functions/PhysicalLightingModel.js:484–564).
+ * Couche épinglée three@0.186.1 (src/nodes/functions/PhysicalLightingModel.js:544–574, branche transmission de
+ * start() ; structure inchangée depuis r185, alors aux lignes 484–564).
  *
  * - Le flag `transmission` du parent est FORCÉ à false : la branche native (getIBLVolumeRefraction,
  *   viewportOpaqueMipTexture/viewportMipTexture, alpha natif) n'est jamais construite.
@@ -10,6 +11,8 @@ import { diffuseColor, float, mix, transmission } from 'three/tsl';
  *   context.backdropAlpha = transmission, diffuseColor.a *= mix(1, backdrop.a, transmission).
  * - La composition reste celle de LightsNode (mix(totalDiffuse, backdrop, backdropAlpha) + spéculaire) :
  *   une seule pondération Fresnel, une seule absorption, une seule teinte, un seul alpha.
+ * - super.start() est appelé en dernier : en r186 il prépare aussi le DFG partagé et la compensation
+ *   multi-diffusion du spéculaire direct (Turquin), dont hérite le verre comme le natif.
  */
 export class GlassLightingModel extends PhysicalLightingModel {
   private readonly buildBackdrop: () => Node<'vec4'>;

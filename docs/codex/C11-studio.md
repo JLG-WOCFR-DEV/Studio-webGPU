@@ -34,3 +34,9 @@ francs sur le verre (boîtes à lumière), socle noir laqué, base de la bouteil
 ## Critères d'acceptation
 Comparer à `docs/ref/planche-reference.jpg` (image 1) : fond rose qui s'assombrit vers le haut et les
 bords, reflets verticaux nets sur les flancs de la bouteille, socle noir qui reflète, base lumineuse.
+
+## Note de l'audit r186
+L'irradiance diffuse lue dans le PMREM r186 sous-estime l'éclairage zénithal d'environ 12 % (README, « Montée
+three r186 : audit » ; `tools/irradiance-check.mjs`). Si le cyclorama ou le socle paraissent trop sombres par
+rapport à la référence, ne compense pas par l'intensité : signale-le, Claude décidera d'une irradiance par
+harmoniques sphériques (`LightProbe`).
