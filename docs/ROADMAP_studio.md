@@ -90,11 +90,11 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C9 | Bouteille et capsule procédurales | M1 | M | fusionné (Codex gpt-5.6-sol) ; T43, `shots/bouteille-nue.png` |
 | C10 | Milieu composite liquide/mousse/air | M1 | L | fusionné (Codex gpt-5.6-sol ; T44 rendu portable par Claude) ; T44–T47, 33/33 |
 | C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | fusionné après une retouche (cyclorama, teintes, socle, GI coupée, T48 à travers le verre) ; 29/29 |
-| C12 | Surface mouillée sur forme courbe | M2 | L | après C9 |
+| C12 | Surface mouillée sur forme courbe | M2 | L | fusionné après une retouche (voile laiteux, billes, coulures ; T49 révisé) ; 0,26–0,30 ms |
 | C13 | Étiquette imprimée (décalque) | M2 | M | après C12 (même fichier `surface.ts`) |
-| C14 | Bulles de CO₂ | M3 | M | après C10 |
+| C14 | Bulles de CO₂ | M3 | M | fusionné après une retouche (matériau transparent ; T55 révisé) |
 | C15 | Flaque et socle mouillé | M3 | S | après C12 |
-| C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | après C10 (même fichier `transmissionNodes.ts`) |
+| C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | fusionné après une retouche (mise au point auto, préchauffage) ; T58 repris par Claude (formule) ; frame complète < 0,9 ms en 1440p (Chrome 155) |
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | après C10, C11, C16 |
 | C18 | Page démo « Studio » | M5 | M | après tout |
 
@@ -126,3 +126,13 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   base → liquide → mousse à faire dans C17.
 - Liquide plus sombre et moins ambré que la référence, bords peu éclaircis ; caustiques sans milieu (ior et teinte du verre).
 - T44 compare désormais le milieu coupé à la variante sans milieu (`GlassMaterial.mediumGraph = false`), et non plus une empreinte figée.
+
+### Revue vague 4 (C12, C14, C16)
+- Trois critères de ticket étaient faux (rédigés par Claude) et ont été révisés sans toucher aux mesures : T49 (l'épaule de
+  C9 ne descend pas sous ~61°), T55 (bulles collées du goulot au-dessus du liquide), T58 (la stabilité temporelle ne
+  peut pas révéler la compensation du jitter ; T58 vérifie la formule contre `setViewOffset`).
+- Givre : plus blanc et opaque que la référence (plus rosée) ; un peu moins de billes ; coulures plus larges. Réglages pour C18.
+- Bulles : densité et éclat sous la référence (panneau 4) ; en plan large, fondu sous 1,5 px (anti-scintillement).
+- Pipeline : exige `?aa=off` (MSAA coupé) ; SSR compilé par DXC seulement (Chrome), pas par le FXC du Chromium de
+  Playwright ; AgX pâlit le liquide par rapport à ACES ; netteté du corps de la bouteille légèrement réduite par la DoF.
+- Processus : un serveur de test de C16 (port 5176) est resté actif ; l'agent n'a pas eu la permission de l'arrêter.
