@@ -774,6 +774,103 @@ const MEDIUM_SETUP = `() => {
   rec('T47', 'Mousse : sur fond blanc, luminance de la bande (6 px autour de la ligne de remplissage) > 1,3 × celle du liquide 6 à 11 px plus bas', blanc && r.rapport > 1.3, { ...r, fondBlanc: blanc });
 }
 
+// ------------------------------------------------------------------ T55 bulles de CO₂ (C14, src/studio/bubbles.ts)
+// Page dédiée, scène « bouteille », caustiques et mouillage coupés, préréglage « clair ». Pas de temps réel : la
+// simulation avance par pas de 1/60 s (stepBubbles). Profil relu ici depuis `L.bottle.profile` (indépendant du module).
+//  (a) CO₂ = 0 : aucune instance active (échelle nulle, compte de dessin 0).
+//  (b) CO₂ = 1, 5 s simulées : toute instance active est dans le rayon intérieur (rayon du profil à sa hauteur − 3 mm
+//      × 4). Toutes les bulles LIBRES (montantes) sont sous la ligne de remplissage. Les sites COLLÉS sont dans le rayon
+//      intérieur, et ceux au-dessus de la ligne ne sont admis que dans la zone d'air (de la ligne jusqu'au goulot, y ≤ 0,92).
+//      (Le critère « toutes sous la ligne » du ticket C14 était une erreur : les sites du goulot sont au-dessus par construction.)
+//  (c) vitesse de montée des bulles libres : moyenne par tiers de rayon, croissante avec le rayon.
+//  (d) couche BACKDROP_ONLY : les captures du verre incluent les bulles ; le rendu principal sans verre est identique
+//      avec et sans bulles ; témoin : sur la couche 0, les bulles apparaissent dans le rendu principal.
+{
+  const p55 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  const r = await p55.page.evaluate(async (setup) => {
+    const L = window.__lab;
+    eval(setup)();
+    const WALL = 3e-3 * 4, FILL_TOL = 1e-6;
+    const fill = L.state.medium.fill ?? L.bottle.liquid.fillHeight;
+    // (a)
+    L.setBubbles({ co2: 0 }); L.stepBubbles(1);
+    const a = { actives: L.bubbles.activeInstances().length, compteDessin: L.bubbles.mesh.count };
+    // (b)
+    L.setBubbles({ co2: 1 }); L.stepBubbles(5);
+    const prof = L.bottle.profile;
+    let k0 = 0; for (let k = 1; k < prof.length; k++) if (prof[k].y < prof[k0].y) k0 = k;
+    const outer = prof.slice(k0).filter((p) => p.x > 0);
+    const rOuter = (y) => {
+      if (y <= outer[0].y) return outer[0].x;
+      for (let k = 0; k + 1 < outer.length; k++) {
+        const p = outer[k], q = outer[k + 1];
+        if (q.y > p.y && y >= p.y && y <= q.y) return p.x + (q.x - p.x) * ((y - p.y) / (q.y - p.y));
+      }
+      return outer[outer.length - 1].x;
+    };
+    const act = L.bubbles.activeInstances();
+    const S = L.bubbles.attachedSlots;
+    const AIR_TOP = 0.92;   // zone d'air : de la ligne de remplissage jusqu'au goulot
+    let dansProfil = 0, horsProfil = 0, libresSousLigne = 0, libresTotal = 0, libresHorsProfil = 0;
+    let sitesSousLigne = 0, sitesAuDessus = 0, sitesAuDessusZoneAir = 0, sitesHorsProfil = 0, pireDepassement = 0, yMax = -Infinity;
+    for (const q of act) {
+      const rad = Math.hypot(q.x, q.z), lim = rOuter(q.y) - WALL;
+      const dep = rad + q.r - lim;
+      pireDepassement = Math.max(pireDepassement, dep);
+      const inside = dep <= FILL_TOL;
+      if (inside) dansProfil++; else horsProfil++;
+      if (q.i < S) {
+        if (!inside) sitesHorsProfil++;
+        if (q.y < fill) sitesSousLigne++;
+        else { sitesAuDessus++; if (q.y <= AIR_TOP) sitesAuDessusZoneAir++; }
+      } else {
+        libresTotal++;
+        if (!inside) libresHorsProfil++;
+        if (q.y < fill) libresSousLigne++;
+      }
+      yMax = Math.max(yMax, q.y);
+    }
+    // (c) vitesse par tiers de rayon (bulles libres vivantes)
+    const libres = L.bubbles.freeBubbles().sort((p, q) => p.r - q.r);
+    const tiers = [0, 1, 2].map((t) => libres.slice(Math.floor(t * libres.length / 3), Math.floor((t + 1) * libres.length / 3)));
+    const moyV = tiers.map((g) => g.reduce((s, b) => s + b.v, 0) / Math.max(1, g.length));
+    const moyR = tiers.map((g) => g.reduce((s, b) => s + b.r, 0) / Math.max(1, g.length));
+    // (d) couche 30 : captures et rendu principal sans verre
+    const g0 = L.objects[0];
+    const cleanOf = async () => { L.manager.capture(L.scene, L.camera); return (await L.readGroupTarget(0, 'clean')).data; };
+    const cA = await cleanOf();
+    L.bubbles.mesh.visible = false;
+    const cB = await cleanOf();
+    L.bubbles.mesh.visible = true;
+    let capDiff = 0; for (let k = 0; k < cA.length; k++) if (cA[k] !== cB[k]) capDiff++;
+    g0.custom.visible = false; g0.native.visible = false;
+    const mA = await L.renderMainLinear();
+    L.bubbles.mesh.visible = false;
+    const mB = await L.renderMainLinear();
+    L.bubbles.mesh.visible = true;
+    let mainDiff = 0; for (let k = 0; k < mA.data.length; k++) if (mA.data[k] !== mB.data[k]) mainDiff++;
+    L.bubbles.mesh.layers.set(0);                           // témoin : sur la couche 0, elles doivent apparaître
+    const mC = await L.renderMainLinear();
+    L.bubbles.mesh.layers.set(30);
+    let ctrlDiff = 0; for (let k = 0; k < mA.data.length; k++) if (mC.data[k] !== mB.data[k]) ctrlDiff++;
+    g0.custom.visible = true; g0.native.visible = true;
+    return {
+      a, b: { instancesActives: act.length, dansProfil, horsProfil, pireDepassementMm: +(pireDepassement * 1e3).toFixed(4), yMaxLocal: +yMax.toFixed(4), fillLocal: +fill.toFixed(4),
+        libresTotal, libresSousLigne, libresHorsProfil, sitesCollesTotal: S, sitesCollesHorsProfil: sitesHorsProfil,
+        sitesCollesSousLigne: sitesSousLigne, sitesCollesAuDessusLigne: sitesAuDessus, sitesCollesAuDessusZoneAir: sitesAuDessusZoneAir },
+      c: { tiers: moyR.map((x) => +(x * 1e3).toFixed(3)), vitessesMoyennes: moyV.map((x) => +x.toFixed(5)), effectifs: tiers.map((g) => g.length) },
+      d: { capturesDiffTexels: capDiff, principalSansVerreDiff: mainDiff, temoinCouche0Diff: ctrlDiff, dim: [mA.w, mA.h] },
+    };
+  }, MEDIUM_SETUP);
+  await p55.browser.close();
+  const bOk = r.b.libresHorsProfil === 0 && r.b.sitesCollesHorsProfil === 0 && r.b.horsProfil === 0;
+  const sousLigneOk = r.b.libresSousLigne === r.b.libresTotal && r.b.sitesCollesAuDessusZoneAir === r.b.sitesCollesAuDessusLigne;
+  const cOk = r.c.vitessesMoyennes[0] < r.c.vitessesMoyennes[1] && r.c.vitessesMoyennes[1] < r.c.vitessesMoyennes[2];
+  const dOk = r.d.capturesDiffTexels > 0 && r.d.principalSansVerreDiff === 0 && r.d.temoinCouche0Diff > 0;
+  rec('T55', 'Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres toutes sous la ligne de remplissage, sites collés au-dessus de la ligne seulement dans la zone d’air ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non',
+    r.a.actives === 0 && r.a.compteDessin === 0 && bOk && sousLigneOk && cOk && dOk, { ...r, verdicts: { zeroActif: r.a.actives === 0, dansRayonInterieur: bOk, libresSousLigne: r.b.libresSousLigne === r.b.libresTotal, sitesAirZone: sousLigneOk, vitesseCroissante: cOk, couche30: dOk } });
+}
+
 // ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
 // WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
 // nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » uniquement.
@@ -790,6 +887,8 @@ const MEDIUM_SETUP = `() => {
       for (let i = 0; i < 300 && L.objects.length === 0; i++) await sleep(200);   // dragon : chargé à la demande
       if (L.objects.length === 0) return { error: 'aucun objet de verre (chargement du dragon ?)', items: [] };
       L.setCaustics(true); L.setGI(true); L.setWet({ on: sc === 'vitre' });
+      // Bouteille : bulles de CO₂ actives (C14) pendant le lint, pour que leurs programmes soient analysés aussi.
+      if (sc === 'bouteille') { L.setBubbles({ co2: 1 }); L.stepBubbles(5); }
       L.renderOnce();
       // Déduplication : un même programme WGSL n'est transféré et analysé qu'une fois par scène.
       const uniq = new Map(), erreurs = [];

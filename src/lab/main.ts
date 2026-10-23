@@ -23,6 +23,7 @@ import { Raycaster, Vector2 as V2 } from 'three/webgpu';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { createBottle, type Bottle } from '../studio/bottle.js';
 import { createStage } from '../studio/stage.js';
+import { Bubbles } from '../studio/bubbles.js';
 
 // ============================================================================ paramètres
 type Mode = 'native' | 'split' | 'custom';
@@ -125,6 +126,8 @@ const state = {
   // donne un centre/bord de 0,60 en T46 (seuil 0,5) ; 0,45 m donne 0,43. Mousse #ffa124 : #ffc45a, en linéaire puis
   // tone mapping ACES, donne une bande crème plutôt que dorée. Densité 12 /m, lueur ambiante 0,8.
   medium: { on: true, fill: null as number | null, liquid: '#3a0a06', liquidDistance: 0.45, airColor: '#e6f2ea', airDistance: 2, foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.8 },
+  /** Bulles de CO₂ (C14), scène « bouteille » : 0 = aucune bulle (défaut, rendu inchangé). */
+  bubbles: { co2: 0 },
   debugView: 0,
   P: structuredClone(PRESETS.clair),
 };
@@ -403,6 +406,8 @@ function clearScene(): void {
   objects = [];
   for (const d of disposables) d.dispose();
   disposables.length = 0;
+  bubbles?.dispose();
+  bubbles = null;
   objRoot.clear();
 }
 
@@ -444,8 +449,23 @@ function updateWet(): void {
   for (const o of objects) if (o.wet && !o.wet.idle) o.wet.update(dt);
 }
 
+let bubblesClock = performance.now();
+/** Bulles de CO₂ (C14) : avance par temps réel (dt borné). Sans effet à CO₂ = 0. */
+function updateBubbles(): void {
+  const now = performance.now(), dt = Math.min((now - bubblesClock) / 1000, 1 / 20);
+  bubblesClock = now;
+  if (!bubbles) return;
+  if (bubbles.environment !== stage.environment) bubbles.setEnvironment(stage.environment);
+  // Fondu par taille apparente : pixels par mètre à distance 1, d'après la hauteur réelle du tampon.
+  const buf = renderer.getDrawingBufferSize(new Vector2());
+  bubbles.setView(camera.position, buf.y / (2 * Math.tan((camera.fov * Math.PI) / 360)));
+  bubbles.update(dt);
+}
+
 /** Bouteille de la scène « bouteille » (géométrie et paramètres, pour les tests). */
 let bottle: Bottle | null = null;
+/** Bulles de CO₂ de la scène « bouteille » (C14) : null ailleurs. */
+let bubbles: Bubbles | null = null;
 /** Épaisseur choisie avant la scène « bouteille » (forcée en mesurée là-bas, restaurée en en sortant). */
 let thicknessBeforeBottle: { value: Params['thicknessMode'] } | null = null;
 
@@ -468,6 +488,8 @@ function applyMedium(): void {
       iorLiquid: 1.34, iorAir: 1.02,
     });
   }
+  // Niveau du liquide en repère de la bouteille (les bulles n'ont pas le décalage du socle).
+  bubbles?.setFillHeight(fill);
 }
 
 function buildScene(name: SceneName): void {
@@ -563,6 +585,14 @@ function buildScene(name: SceneName): void {
       const cap = new Mesh(keep(b.cap), capMat);
       cap.position.set(0, stage.socleTop, 0); cap.castShadow = true; cap.receiveShadow = true;
       objRoot.add(cap);
+      // Bulles de CO₂ (C14) : repère de la bouteille, posées à sa base. Couche BACKDROP_ONLY : vues à travers le verre seulement.
+      bubbles = new Bubbles(b.profile, b.liquid.fillHeight, { scale: 4, environment: stage.environment });
+      bubbles.mesh.position.set(0, stage.socleTop, 0);
+      // Point spéculaire : direction de la boîte de gauche (source principale du studio), depuis le centre de la bouteille.
+      const boxLight = stage.rectLights[0];
+      if (boxLight) bubbles.setLightDirection({ x: boxLight.position.x, y: boxLight.position.y - stage.socleTop, z: boxLight.position.z });
+      bubbles.setCO2(state.bubbles.co2);
+      objRoot.add(bubbles.mesh);
       // Cadrage : bouteille entière, socle au premier plan. Position choisie pour que le reflet de la boîte de gauche
       // tombe sur le socle (géométrie du miroir : image de la boîte par rapport au plan y = socleTop).
       camera.position.set(1.5, 1.1, 2.1); controls.target.set(0, 0.5, 0); controls.update();
@@ -661,6 +691,7 @@ function renderFrame(): void {
   objRoot.traverse((o) => { if (o.userData.contactShadow) o.visible = !state.caustics; });
   scheduler.run();
   updateWet();
+  updateBubbles();
   if (state.mode === 'split') {
     const x = Math.round(state.split * size.w);
     renderer.setScissorTest(true);
@@ -791,6 +822,9 @@ panel.slider(medSec, 'Densité de la mousse', 0, 20, 0.1, () => state.medium.foa
 panel.slider(medSec, 'Épaisseur de la mousse', 0, 0.1, 0.001, () => state.medium.foamThickness, (v) => { state.medium.foamThickness = v; applyMedium(); }, (v) => `${(v * 100).toFixed(1)} cm`);
 panel.slider(medSec, 'Lueur ambiante de la mousse', 0, 1, 0.01, () => state.medium.foamAmbient, (v) => { state.medium.foamAmbient = v; applyMedium(); });
 
+const bubSec = panel.section('Bulles de CO₂', 'montent dans le liquide · collées à la paroi, plus nombreuses au goulot et sous la ligne');
+panel.slider(bubSec, 'CO₂', 0, 1, 0.01, () => state.bubbles.co2, (v) => { state.bubbles.co2 = v; bubbles?.setCO2(v); }, (v) => `${Math.round(v * 100)} %`);
+
 const wets = panel.section('Surface : buée et eau', 'carte en espace UV · verres avec UV (plaque, vitre, boule, cube)');
 const wetSet = (k: keyof typeof state.wet) => (v: number | boolean) => { (state.wet as Record<string, number | boolean>)[k] = v; applyWet(); };
 panel.toggle(wets, 'Surface mouillée', () => state.wet.on, (v) => wetSet('on')(v));
@@ -830,7 +864,7 @@ function updateVisibilityOfSections(): void {
 }
 const attDistControl: Control = attDist;
 const origRefresh = panel.refreshAll.bind(panel);
-panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; };
+panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; bubSec.hidden = state.scene !== 'bouteille'; };
 
 // ---------------------------------------------------------------- séparateur du mode Comparer
 const divider = document.getElementById('divider') as HTMLElement;
@@ -930,6 +964,20 @@ const lab = {
   },
   /** Milieu composite de la bouteille (C10) : on, fill (m au-dessus de la base, null = C9), liquid, foam, … */
   setMedium(o: Partial<typeof state.medium>) { Object.assign(state.medium, o); applyMedium(); panel.refreshAll(); },
+  /** Bulles de CO₂ (C14) : niveau de 0 à 1 ; à 0, aucune instance. */
+  setBubbles(o: { co2?: number }) { if (o.co2 !== undefined) { state.bubbles.co2 = o.co2; bubbles?.setCO2(o.co2); } panel.refreshAll(); },
+  /** Avance les bulles de `seconds` secondes simulées, par pas `dt` (tests : indépendant du temps réel). */
+  stepBubbles(seconds: number, dt = 1 / 60) { if (!bubbles) return; for (let t = 0; t < seconds - 1e-9; t += dt) bubbles.update(dt); },
+  get bubbles(): Bubbles | null { return bubbles; },
+  /** Rendu principal seul (sans capture du verre), HalfFloat linéaire : vérifie que la couche BACKDROP_ONLY n'y apparaît pas. */
+  async renderMainLinear(): Promise<{ w: number; h: number; data: Float32Array }> {
+    const s = renderer.getDrawingBufferSize(new Vector2());
+    if (linearRT.width !== s.x || linearRT.height !== s.y) linearRT.setSize(s.x, s.y);
+    renderer.setRenderTarget(linearRT);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
+  },
   stage,
   setCamera(pos: [number, number, number], target: [number, number, number]) {
     camera.position.set(...pos); controls.target.set(...target); camera.lookAt(new Vector3(...target)); controls.update();

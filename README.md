@@ -19,6 +19,7 @@ src/gi/                    illumination globale temps réel (DDGI), séparée
   bvh.ts                   BVH triangles (SAH par bacs) parcouru sans pile (liens « miss »)
 src/studio/bottle.ts       bouteille (volume plein, UV) et capsule crantée, procédurales (C9)
 src/studio/                décor « studio » : cyclorama, socle, environnement PMREM, RectAreaLight, rétroéclairage (createStage)
+  bubbles.ts               bulles de CO₂ : sites collés et bulles libres, couche BACKDROP_ONLY (C14)
 src/bench/                 banc de mesure GPU (lots saturés)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
 tools/                     build (esbuild), harnais Chromium headless, tests, captures
@@ -222,6 +223,43 @@ Limites :
 
 Captures (`shots/`) : `bouteille-liquide.png` (vue standard, caustiques, rétroéclairage 1),
 `bouteille-liquide-retro2.png` (rétroéclairage 2), `bouteille-liquide-goulot.png` (vue rapprochée, champ 14°).
+
+## Bulles de CO₂ (C14, scène « bouteille »)
+
+`src/studio/bubbles.ts` : `new Bubbles(profile, fillHeight, opts)`, un `InstancedMesh` de 400 instances au plus, en
+repère de la bouteille (base du verre à y = 0, comme `createBottle().profile`) ; la scène le pose à `socleTop`.
+Rayon intérieur = rayon du profil à la hauteur courante − paroi nominale (3 mm × 4 = 12 mm). Rayons des bulles :
+0,4 à 1,5 mm × 4, soit 1,6 à 6 mm.
+
+- **Sites collés (150)** : fixes sur la paroi intérieure, 60 au goulot (au-dessus de la ligne, air), 50 juste sous la
+  ligne, 40 dans le corps. Avec CO₂ > 0, un site sous la ligne se décroche à 0,01 /s × CO₂, puis se réattache après 2 à 6 s.
+- **Bulles libres (250 emplacements)** : naissent au fond à 14 /s × CO₂ ; vitesse de montée 0,05 m/s × √(r / 4 mm) ±8 % ;
+  croissance de 12 % jusqu'à la ligne ; oscillation latérale de 0,5 r à 1,5 Hz ; éclatement quand le sommet atteint la
+  ligne (`onPop(y, r)`, pas encore branché à la mousse de C17). Toute position est ramenée dans le rayon intérieur.
+- **CO₂ = 0** : toutes les instances sont retirées (aucune bulle). Le défaut du lab est 0 : le rendu des autres tests est inchangé.
+- **Matériau transparent** (`MeshBasicNodeMaterial`, `transparent`, `depthWrite` false) : aucun cœur opaque. L'opacité est
+  le liseré Fresnel (1 − |n·v|)³ × gain 3, plus le point spéculaire, × un fondu par taille apparente (une bulle sous ~1,5 px
+  s'estompe au lieu de scintiller ; `setView` fournit caméra et pixels par mètre). La couleur est le reflet PMREM (niveau 0)
+  désaturé à moitié, blanchi au point spéculaire. Le point spéculaire (lobe `specPower` 80, gain 2) est dirigé vers la boîte
+  gauche du studio (`stage.rectLights[0]`). Le fond reste visible à travers la bulle ; l'éclaircissement seul ne peut pas
+  l'assombrir (pas de bord plus sombre selon l'angle).
+- **Couche 30** (`BACKDROP_ONLY_LAYER`) : les bulles sont dans les captures du verre (clean et passe arrière), donc vues et
+  réfractées par le verre ; absentes du rendu principal (T55 d).
+- Lab : curseur « CO₂ » (panneau « Bulles de CO₂ »), API `setBubbles`, `stepBubbles(s, dt)`, `renderMainLinear()`.
+  Captures : `shots/bouteille-bulles.png` (gros plan du goulot, CO₂ 1, champ 14°, `node tools/bulles-shot.mjs`) et
+  `shots/bulles-ensemble.png` (vue d'ensemble).
+- Banc : configurations « custom bouteille G1 (sans bulles) » et « … + bulles CO₂ ». Mesure courte (4 lots de 40 frames,
+  GPU de la machine de développement) : 0,866 ms contre 0,841 ms par frame, donc surcoût GPU non mesurable dans le bruit ;
+  soumission CPU 0,23 ms contre 0,35 ms. **Mesure faite avant la révision du matériau** (transparence, fondu) : à refaire.
+
+| Test | Résultat |
+|---|---|
+| T55 (CO₂ = 0 → 0 instance ; CO₂ = 1, 5 s : toutes les bulles dans le rayon intérieur ; bulles libres sous la ligne ; sites collés au-dessus de la ligne seulement dans la zone d'air, y ≤ 0,92 ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non) | PASS. 218 instances actives, 218 dans le rayon intérieur, 0 hors profil. Bulles libres 71/71 sous la ligne. Sites collés 150 : 0 hors profil, 87 sous la ligne, 60 au-dessus, tous dans la zone d'air. Vitesses moyennes par tiers de rayon : 0,039 / 0,050 / 0,059 m/s. Captures : 974 texels différents avec la couche 30 ; rendu principal sans verre identique (0 différence) ; témoin sur la couche 0 : 1 726 différences. |
+| T42 (lint WGSL, scène « bouteille » avec bulles actives) | PASS, 0 signalement |
+
+Le critère « toutes sous la ligne de remplissage » du ticket C14 était une erreur : les sites du goulot sont au-dessus de la
+ligne par construction. Le critère a été remplacé (revue de Claude) par celui ci-dessus. Le fondu fait que, dans la vue
+d'ensemble, la plupart des bulles sont sous 1,5 px et invisibles : l'effet se voit en gros plan.
 
 ## Ordonnanceur de frame et ombres (v2.4)
 

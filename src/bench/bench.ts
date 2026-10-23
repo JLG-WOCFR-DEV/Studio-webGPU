@@ -10,11 +10,13 @@ import { GlassMaterial, BackdropManager, type GlassSamples } from '../glass/inde
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { DDGIVolume } from '../gi/DDGIVolume.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
+import { createBottle } from '../studio/bottle.js';
+import { Bubbles } from '../studio/bubbles.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { TorusKnotGeometry } from 'three/webgpu';
 import { Vector3 } from 'three/webgpu';
 
-interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean }
+interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean }
 
 let W = 2560, H = 1440;
 // v2 : pas de timestamp queries (elles ignorent copies de framebuffer et mips, et l'attente par frame laisse
@@ -57,6 +59,9 @@ fl.receiveShadow = true;
 gi.setGeometry([fl, wall, knot]);
 
 const geo = new SphereGeometry(1, 128, 96);
+// Configurations « bouteille » (C9 + C14) : verre de la bouteille à 1 m de haut, posé à y = 0,5 m ; bulles optionnelles.
+const bottle = createBottle({ scale: 4 });
+let bubbles: Bubbles | null = null;
 const manager = new BackdropManager(renderer);
 let meshes: Mesh[] = [];
 
@@ -71,6 +76,7 @@ function setup(c: Cfg): void {
   scheduler.invalidate();
   for (const m of meshes) { scene.remove(m); (m.material as MeshPhysicalNodeMaterial).dispose(); }
   meshes = [];
+  if (bubbles) { scene.remove(bubbles.mesh); bubbles.dispose(); bubbles = null; }
   if (c.mode === 'none') return;
   for (let i = 0; i < c.G; i++) {
     const x = c.G === 1 ? 0 : (i - (c.G - 1) / 2) * (2 * c.radius + 0.15);
@@ -80,12 +86,19 @@ function setup(c: Cfg): void {
     } else {
       const gm = new GlassMaterial({ physical: { roughness: c.roughness }, glass: { thickness: 0.7, dispersion: c.dispersion, internalBlur: c.blur }, samples: c.samples });
       gm.setIOR(1.5);
-      m = new Mesh(geo, gm);
+      m = new Mesh(c.bottle ? bottle.glass : geo, gm);
     }
-    m.scale.setScalar(c.radius); m.position.set(x, 1.0, 0);
+    if (c.bottle) m.position.set(0, 0.5, 0);
+    else { m.scale.setScalar(c.radius); m.position.set(x, 1.0, 0); }
     scene.add(m); meshes.push(m);
     if (c.mode === 'custom') manager.addGroup(m, { backside: c.backside, backsideThickness: 0.35 });
     if (c.mode === 'custom' && c.caustics) caustics.addSource(m);
+  }
+  if (c.bubbles) {
+    bubbles = new Bubbles(bottle.profile, bottle.liquid.fillHeight, { scale: 4, environment: scene.environment });
+    bubbles.mesh.position.set(0, 0.5, 0);
+    bubbles.setCO2(1);
+    scene.add(bubbles.mesh);
   }
 }
 
@@ -99,6 +112,7 @@ function frame(c: Cfg): void {
   cur = c;
   scheduler.forceAll = !c.static;
   scheduler.run();
+  bubbles?.update(1 / 60);
   if (c.mode === 'custom') manager.capture(scene, camera);
   renderer.render(scene, camera);
 }
@@ -169,6 +183,8 @@ const CFGS: Cfg[] = [
   { ...base, name: 'custom G1 + GI + caustiques RGB', gi: true, caustics: 3 },
   { ...base, name: 'custom G1 + GI + caustiques RGB, scène statique', gi: true, caustics: 3, static: true },
   { ...base, name: 'custom G1 + nœud + ombres PCSS 1°', knot: true, shadows: true },
+  { ...base, name: 'custom bouteille G1 (sans bulles)', bottle: true, radius: 0.12 },
+  { ...base, name: 'custom bouteille G1 + bulles CO₂', bottle: true, bubbles: true, radius: 0.12 },
 ];
 
 type Row = ReturnType<typeof summarize>;
