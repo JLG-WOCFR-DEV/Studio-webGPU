@@ -3,10 +3,10 @@ import {
   MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SphereGeometry, BoxGeometry,
   TorusKnotGeometry, PlaneGeometry, CylinderGeometry, IcosahedronGeometry, DirectionalLight, AmbientLight,
   DoubleSide, FrontSide, BackSide, RenderTarget, HalfFloatType, DataUtils, Vector3, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping,
-  TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D, type Camera,
+  TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D, type Camera, type Node,
 } from 'three/webgpu';
 import {
-  Fn, uv, vec2, vec3, vec4, float, floor, fract, mod, mix, step, smoothstep, length, max, normalize, uniform,
+  Fn, add, uv, vec2, vec3, vec4, float, floor, fract, mod, mix, step, smoothstep, length, max, normalize, uniform,
   texture, normalViewGeometry, faceDirection, mx_noise_vec3, positionWorld, time, sin,
 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -22,7 +22,7 @@ import { WetGlass } from '../surface/WetGlass.js';
 import { Raycaster, Vector2 as V2 } from 'three/webgpu';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { createBottle, type Bottle } from '../studio/bottle.js';
-import { createStage } from '../studio/stage.js';
+import { createStage, PUDDLE_MASK_SIZE } from '../studio/stage.js';
 import { Bubbles } from '../studio/bubbles.js';
 import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
 
@@ -304,7 +304,8 @@ function updateCaustics(): void {
 const stage = createStage(renderer, { backlightRadius: 0.10, objectHeight: 1.0, background: state.studio.background });
 stage.group.visible = false;
 stage.backlight.setIntensity(state.studio.backlight);
-stage.materials.socle.emissiveNode = caustics.receiverNode();
+// Caustiques + lueur de la flaque (C15). Le nœud récepteur est un vec3 : (E − 1) × diffus direct.
+stage.materials.socle.emissiveNode = add(caustics.receiverNode() as Node<'vec3'>, stage.puddle.glow);
 stage.materials.cyclorama.emissiveNode = caustics.receiverNode();
 gi.applyTo(stage.materials.socle);
 gi.applyTo(stage.materials.cyclorama);
@@ -484,6 +485,8 @@ function applyWet(): void {
       o.wet ??= new WetGlass(renderer, o.custom, { size: query.has('noloop') ? 512 : 1024, seed: 1234 + objects.indexOf(o), wrapU: o.custom.userData.wrapU === true });
       Object.assign(o.wet.params, { fogTarget: W.fog, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain, nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale, frost: W.frost });
       if (fresh) o.wet.clear();   // état initial (givre : couverture de 0,9 × givre)
+      // Flaque (C15) : chaque coulure qui sort par le bas du verre alimente la flaque du socle (bouteille seulement).
+      if (fresh && o.custom.userData.wrapU === true) o.wet.onDripEnd(() => dripToPuddle());
       mat.setSurface(o.wet.inputs);
     } else mat.setSurface(null);
   }
@@ -495,6 +498,17 @@ function updateWet(): void {
   wetClock = now;
   if (!wetActive() || !state.wet.auto) return;
   for (const o of objects) if (o.wet && !o.wet.idle) { o.wet.setLight(key.position); o.wet.update(dt); }
+}
+
+/** Une coulure est arrivée en bas du verre : même chemin pour l'abonnement `onDripEnd` et pour l'API de test (C15). */
+function dripToPuddle(): void { stage.puddle.addDrip(); }
+
+let puddleClock = performance.now();
+/** Flaque (C15) : séchage par temps réel (dt borné), dans la boucle seulement (les rendus de test restent déterministes). */
+function updatePuddle(): void {
+  const now = performance.now(), dt = Math.min((now - puddleClock) / 1000, 1 / 20);
+  puddleClock = now;
+  stage.puddle.update(dt);
 }
 
 let bubblesClock = performance.now();
@@ -622,6 +636,7 @@ function buildScene(name: SceneName): void {
     }
     case 'bouteille': {
       // Bouteille (C9) posée sur le socle du studio (base à socleTop, hauteur 1 m). Volume plein : épaisseur mesurée.
+      stage.puddle.clear();   // flaque (C15) : repart de zéro à chaque construction de la scène
       thicknessBeforeBottle = { value: state.P.thicknessMode };
       state.P.thicknessMode = 'measured';
       const b = createBottle({ scale: 4 });
@@ -789,6 +804,7 @@ function renderFrame(): void {
 function loop(): void {
   controls.autoRotate = state.autoRotate;
   controls.update();
+  updatePuddle();
   renderFrame();
   frameCount++;
   if (!tsPending && renderer.hasFeature('timestamp-query')) {
@@ -874,6 +890,7 @@ panel.color(studioSec, 'Couleur du fond', () => state.studio.background, (v) => 
   if (state.scene === 'bouteille') scene.environment = stage.environment;
   scheduler.invalidate();
 });
+panel.slider(studioSec, 'Flaque (coulures)', 0, 12, 0.1, () => stage.puddle.volume, (v) => { stage.puddle.setVolume(v); }, (v) => v.toFixed(1));
 
 const medSec = panel.section('Milieu de la bouteille', 'liquide sous la ligne de remplissage · mousse dorée · air dans le goulot');
 panel.toggle(medSec, 'Milieu composite actif', () => state.medium.on, (v) => { state.medium.on = v; applyMedium(); });
@@ -1029,6 +1046,8 @@ async function readTargetFloats(rt: RenderTarget): Promise<Float32Array> {
 }
 
 const linearRT = new RenderTarget(1, 1, { type: HalfFloatType, format: RGBAFormat, depthBuffer: true });
+/** Lecture du masque de la flaque (C15) : taille du masque, sans profondeur. */
+const puddleRT = new RenderTarget(PUDDLE_MASK_SIZE, PUDDLE_MASK_SIZE, { type: HalfFloatType, format: RGBAFormat, depthBuffer: false });
 
 /** Émetteur de test (setTestEmitter), null quand absent. */
 let testEmitter: Mesh | null = null;
@@ -1050,6 +1069,19 @@ const lab = {
     if (o.background !== undefined) { state.studio.background = o.background; stage.setBackground(o.background); if (state.scene === 'bouteille') scene.environment = stage.environment; }
     scheduler.invalidate();
     panel.refreshAll();
+  },
+  /** Flaque (C15) : `n` coulures arrivées en bas du verre, par le chemin de l'abonnement `onDripEnd` (tests). */
+  emitDrip(n = 1) { for (let k = 0; k < n; k++) dripToPuddle(); },
+  /** Flaque : fixe le volume (coulures) ; 0 = pas de flaque. */
+  setPuddle(v: number) { stage.puddle.setVolume(v); },
+  /** Flaque : séchage simulé de `seconds` secondes, par pas `dt` (tests : indépendant du temps réel). */
+  puddleStep(seconds: number, dt = 1 / 60) { for (let t = 0; t < seconds - 1e-9; t += dt) stage.puddle.update(dt); },
+  /** Flaque : masque (W, rugosité, albédo ×, |pente|) sur l'espace UV du socle, HalfFloat 512², lu sur le GPU. */
+  async readPuddle(): Promise<{ w: number; h: number; data: Float32Array }> {
+    renderer.setRenderTarget(puddleRT);
+    stage.puddle.debugQuad.render(renderer);
+    renderer.setRenderTarget(null);
+    return { w: puddleRT.width, h: puddleRT.height, data: await readTargetFloats(puddleRT) };
   },
   /** Milieu composite de la bouteille (C10) : on, fill (m au-dessus de la base, null = C9), liquid, foam, … */
   setMedium(o: Partial<typeof state.medium>) { Object.assign(state.medium, o); applyMedium(); panel.refreshAll(); },

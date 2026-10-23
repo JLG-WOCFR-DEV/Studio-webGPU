@@ -965,6 +965,167 @@ const MEDIUM_SETUP = `() => {
     r.a.actives === 0 && r.a.compteDessin === 0 && bOk && sousLigneOk && cOk && dOk, { ...r, verdicts: { zeroActif: r.a.actives === 0, dansRayonInterieur: bOk, libresSousLigne: r.b.libresSousLigne === r.b.libresTotal, sitesAirZone: sousLigneOk, vitesseCroissante: cOk, couche30: dOk } });
 }
 
+// ------------------------------------------------------------------ T56 flaque et socle mouillé (C15, src/studio/stage.ts)
+// Scène « bouteille », givre 0. Dix coulures (même chemin que l'événement onDripEnd, `emitDrip`) : rayon croissant.
+// Masque lu sur le GPU (quad de lecture du socle, 512², espace UV) : sorties (W, lueur S, |pente|, rugosité).
+// Rugosité moyenne de la zone mouillée < 0,1 ; hors de l'anneau (r > R + 0,125 m) : W = 0, S = 0, pente 0, rugosité 0,15 ;
+// à volume 0 : W = 0 et S = 0 partout. Image : les pixels qui changent entre volume 0 et 10 sont dans la projection de
+// l'anneau + 40 px. Lueur : luminance de l'anneau (rayons 0,13 à 0,24 m, face caméra) à rétroéclairage 2 / 0 ≥ 1,3.
+// Séchage : V × e^(−t/100 s).
+{
+  const r = await ev(async () => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false }); L.applyPreset('clair'); L.setScene('bouteille');
+    L.setStudio({ backlight: 1 });
+    const P = L.stage.puddle;
+    const radii = [P.radius];
+    for (let n = 1; n <= 10; n++) { L.emitDrip(1); radii.push(P.radius); }
+    const R10 = P.radius;
+    const monotone = radii.every((v, k) => k === 0 || v > radii[k - 1]);
+    // Volume 0 : aucune lueur ni mouillage.
+    L.setPuddle(0);
+    const img0 = await L.readPuddle();
+    let vol0Glow = 0, vol0Wet = 0;
+    for (let i = 0; i < img0.data.length; i += 4) { if (img0.data[i + 1] !== 0) vol0Glow++; if (img0.data[i] !== 0) vol0Wet++; }
+    L.setPuddle(10);
+    // Masque à volume 10.
+    const img = await L.readPuddle();
+    const { w, h, data } = img;
+    let inN = 0, inW = 0, sumRough = 0, glowIn = 0, outN = 0, outViol = 0, dropN = 0, dropW = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const rr = 3 * Math.hypot((x + 0.5) / w - 0.5, (y + 0.5) / h - 0.5);
+      const W = data[i], glow = data[i + 1], sl = data[i + 2], rough = data[i + 3];
+      if (rr < 0.9 * R10) { inN++; if (W > 0.5) { inW++; sumRough += rough; } if (glow > 0) glowIn++; }
+      if (rr > R10 + 0.125 && rr < 1.5) {
+        outN++;
+        if (W !== 0 || glow !== 0 || sl !== 0 || Math.abs(rough - 0.15) > 1e-3) outViol++;
+      }
+      if (rr > R10 + 0.003 && rr < R10 + 0.11) { dropN++; if (W > 0) dropW++; }
+    }
+    // Bord de la flaque : rayon où W passe sous 0,5, pour 72 angles (irrégularité).
+    const edge = [];
+    for (let k = 0; k < 72; k++) {
+      const th = (k / 72) * 2 * Math.PI;
+      for (let s = 0; s < 500; s++) {
+        const rad = 0.15 + s * 0.0005;
+        const x = Math.floor((0.5 + (rad / 3) * Math.cos(th)) * w), y = Math.floor((0.5 + (rad / 3) * Math.sin(th)) * h);
+        if (x < 0 || y < 0 || x >= w || y >= h) break;
+        if (data[(y * w + x) * 4] < 0.5) { edge.push(rad); break; }
+      }
+    }
+    // Projection écran (matrices de la caméra) : (x, y, z) monde → pixels.
+    const cam = L.camera; cam.updateMatrixWorld();
+    const sy = L.stage.socleTop;
+    const project = (x, y, z, pw, ph) => {
+      const e = cam.matrixWorldInverse.elements, p = cam.projectionMatrix.elements;
+      const vx = e[0] * x + e[4] * y + e[8] * z + e[12], vy = e[1] * x + e[5] * y + e[9] * z + e[13];
+      const vz = e[2] * x + e[6] * y + e[10] * z + e[14], vw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      const cx = p[0] * vx + p[4] * vy + p[8] * vz + p[12] * vw, cy = p[1] * vx + p[5] * vy + p[9] * vz + p[13] * vw;
+      const cw = p[3] * vx + p[7] * vy + p[11] * vz + p[15] * vw;
+      return [(cx / cw * 0.5 + 0.5) * pw, (1 - (cy / cw * 0.5 + 0.5)) * ph];
+    };
+    // Image : volume 0 contre 10, pixels changés contre la projection de l'anneau (+ 40 px).
+    L.setPuddle(0);
+    const a = await L.renderLinear('custom');
+    L.setPuddle(10);
+    const b = await L.renderLinear('custom');
+    const ringR = R10 + 0.125;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let k = 0; k < 360; k++) {
+      const th = (k / 360) * 2 * Math.PI;
+      const [px, py] = project(ringR * Math.cos(th), sy, ringR * Math.sin(th), a.w, a.h);
+      x0 = Math.min(x0, px); x1 = Math.max(x1, px); y0 = Math.min(y0, py); y1 = Math.max(y1, py);
+    }
+    x0 -= 40; x1 += 40; y0 -= 40; y1 += 40;
+    // Silhouette du verre (profil de la bouteille projeté, + 60 px) : le verre réfracte le fond capturé, qui contient
+    // l'anneau ; ses pixels sont comptés à part (réfraction), pas comme un effet hors de l'anneau.
+    let gx0 = Infinity, gx1 = -Infinity, gy0 = Infinity, gy1 = -Infinity;
+    for (const p of L.bottle.profile) for (let k = 0; k < 16; k++) {
+      const th = (k / 16) * 2 * Math.PI;
+      const [px, py] = project(p.x * Math.cos(th), sy + p.y, p.x * Math.sin(th), a.w, a.h);
+      gx0 = Math.min(gx0, px); gx1 = Math.max(gx1, px); gy0 = Math.min(gy0, py); gy1 = Math.max(gy1, py);
+    }
+    gx0 -= 60; gx1 += 60; gy0 -= 60; gy1 += 60;
+    let changed = 0, changedOut = 0, changedGlass = 0, minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    const outList = [];
+    for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) {
+      const i = (y * a.w + x) * 4;
+      if (a.data[i] === b.data[i] && a.data[i + 1] === b.data[i + 1] && a.data[i + 2] === b.data[i + 2]) continue;
+      changed++;
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+      if (x < x0 || x > x1 || y < y0 || y > y1) {
+        if (x >= gx0 && x <= gx1 && y >= gy0 && y <= gy1) changedGlass++;
+        else { changedOut++; if (outList.length < 5) outList.push({ x, y }); }
+      }
+    }
+    // Lueur : luminance linéaire moyenne de l'anneau (grille de points face caméra, 3 × 3 px) à rétroéclairage 0 puis 2.
+    const cx = cam.position.x, cz = cam.position.z, th0 = Math.atan2(cx, cz);
+    const ringPts = [];
+    for (const rr of [0.13, 0.16, 0.2, 0.24]) for (const da of [-40, -20, 0, 20, 40]) {
+      const th = th0 + (da * Math.PI) / 180;
+      ringPts.push(project(rr * Math.sin(th), sy, rr * Math.cos(th), a.w, a.h));
+    }
+    const lumOf = (img2) => {
+      let s = 0, n = 0;
+      for (const [px, py] of ringPts) {
+        if (px < 2 || py < 2 || px > img2.w - 3 || py > img2.h - 3) continue;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const i = (Math.round(py + dy) * img2.w + Math.round(px + dx)) * 4;
+          s += 0.2126 * img2.data[i] + 0.7152 * img2.data[i + 1] + 0.0722 * img2.data[i + 2]; n++;
+        }
+      }
+      return s / Math.max(n, 1);
+    };
+    L.setStudio({ backlight: 0 });
+    const lum0 = lumOf(await L.renderLinear('custom'));
+    L.setStudio({ backlight: 2 });
+    const lum2 = lumOf(await L.renderLinear('custom'));
+    L.setStudio({ backlight: 1 });
+    // Séchage : 10 coulures, 100 s simulées → volume × e^(−1).
+    L.setPuddle(10); L.puddleStep(100);
+    const vApres100 = P.volume, rApres100 = P.radius;
+    L.setPuddle(0);
+    return {
+      radii: radii.map((v) => +v.toFixed(4)), monotone, R0: radii[0], R10,
+      inW: inW / Math.max(1, inN), meanRoughWet: inW ? sumRough / inW : null, glowInFrac: glowIn / Math.max(1, inN),
+      outN, outViol, vol0Glow, vol0Wet, dropFrac: dropN ? dropW / dropN : 0, dropPx: dropW,
+      edgeMin: Math.min(...edge), edgeMax: Math.max(...edge), edgeN: edge.length,
+      changed, changedOut, changedVerre: changedGlass, horsAnneau: outList, bbox: changed ? [minX, minY, maxX, maxY] : null, ringBox: [x0, y0, x1, y1].map((v) => Math.round(v)),
+      lumBacklight0: +lum0.toFixed(5), lumBacklight2: +lum2.toFixed(5), ratioBacklight: +(lum2 / Math.max(lum0, 1e-9)).toFixed(4),
+      vApres100: +vApres100.toFixed(4), vAttendu: +(10 * Math.exp(-1)).toFixed(4), rApres100: +rApres100.toFixed(4),
+    };
+  });
+  const ok = r.R0 === 0 && r.monotone && r.R10 > 0.2 && r.inW > 0.99 && r.meanRoughWet !== null && r.meanRoughWet < 0.1
+    && r.outViol === 0 && r.vol0Glow === 0 && r.vol0Wet === 0 && r.glowInFrac > 0.5 && r.dropPx > 0 && r.changed > 0 && r.changedOut === 0
+    && (r.edgeMax - r.edgeMin) > 0.01 && Math.abs(r.vApres100 - r.vAttendu) < 0.01 * r.vAttendu && r.ratioBacklight >= 1.3;
+  rec('T56', 'Flaque (C15) : rayon 0 sans coulure, croissant à chaque des 10 coulures ; zone mouillée de rugosité moyenne < 0,1 ; hors de l’anneau (r > R + 0,125 m) : masque 0, lueur 0, rugosité 0,15, pente 0 ; volume 0 : lueur 0 partout ; lueur de l’anneau : luminance à rétroéclairage 2 / 0 ≥ 1,3 ; image : pixels changés dans l’anneau (+ 40 px) ; bord irrégulier ; séchage V × e^(−t/100 s)',
+    ok, r);
+}
+
+// ------------------------------------------------------------------ T56b coulures réelles jusqu'au bas (C15, src/surface/WetGlass.ts)
+// Scène « bouteille », givre 0,6, 60 s simulées par l'API de test (1 800 pas de 1/30 s). Un compteur propre à ce test
+// reçoit chaque coulure émise par onDripEnd ; la flaque doit avoir reçu exactement ces coulures et grandi.
+{
+  const r = await ev(async () => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setCaustics(false); L.setGI(false); L.applyPreset('clair'); L.setScene('bouteille');
+    // Réglages de la surface remis aux défauts (les tests précédents ont modifié l'état partagé de la page).
+    L.setWet({ on: false, frost: 0.6, fog: 0.75, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5 });
+    const w = L.wet(0), P = L.stage.puddle;
+    let got = 0;
+    w.onDripEnd(() => { got++; });
+    const v0 = P.volume, r0 = P.radius;
+    L.wetStep(1800, 1 / 30);
+    const out = { simulees: 60, coulures: w.drips, recues: got, volume: P.volume, rayon: +P.radius.toFixed(4), v0, r0 };
+    L.setWet({ on: false, frost: 0 });
+    L.setPuddle(0);
+    return out;
+  });
+  rec('T56b', 'Coulures réelles (givre 0,6, 60 s simulées) : au moins une coulure émise par onDripEnd ; la flaque reçoit exactement ces coulures (volume = coulures) et son rayon croît',
+    r.coulures >= 1 && r.recues === r.coulures && r.volume === r.coulures && r.rayon > r.r0, r);
+}
+
 // ------------------------------------------------------------------ Pipeline d'image (C16, scène « bouteille »)
 // Page dédiée sans MSAA du canevas (aa=off) : la TRAA exige un MSAA coupé (ses copies de profondeur). Caustiques, GI
 // et mouillage coupés. Étages du pipeline réglés par setImage() ; tone mapping ACES.

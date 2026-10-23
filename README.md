@@ -353,6 +353,37 @@ Coût mesuré (Windows, GPU matériel `PW_GPU=1`, 1024², mise à jour complète
 | T51 coulure : sur le corps, distance en 1 s supérieure à celle sur l'épaule (même rayon, 9 mm) | PASS, corps 0,0404 m, épaule 0,0355 m (rapport 1,14) |
 | T42 lint WGSL (bouteille avec surface mouillée active) | PASS, 0 signalement ; 30 programmes sur la bouteille |
 
+## Flaque et socle mouillé (C15, scène « bouteille »)
+
+`src/studio/stage.ts` (`createStage(...).puddle`) : une flaque au pied de la bouteille, sur le socle noir. Son volume V
+(en coulures) croît de 1 à chaque coulure qui sort par le bas du verre et décroît en e^(−t/100 s) (temps réel, dans la
+boucle). Rayon nominal R(V) = 0,26 · (1 − e^(−V/3)) m ; V = 0 : aucune flaque, rendu inchangé. La zone d'effet s'arrête à
+R + 0,12 m.
+
+- **Bord** : R · (1 ± 12,5 %), bruit de la texture statique 512² (`PUDDLE_MASK_SIZE`, trois octaves). **Gouttelettes** :
+  Voronoï 3 × 3 de cellules de 2 cm, calottes de 2 à 6 mm, présentes hors de la flaque (densité ∝ 1 − e^(−V/3)).
+  **Ménisque** : bourrelet de 2 mm de haut sur 6 mm de large au bord (pente réelle, comme `src/glass/surface.ts`).
+- **Socle mouillé** (face supérieure seulement) : rugosité 0,15 → 0,04, albédo ×0,6, normale perturbée par la pente de l'eau.
+  Le clearcoat (rugosité 0) reste inchangé : la rugosité se voit peu sur le socle noir ; l'indice visible est le bord.
+- **Lueur du rétroéclairage** : `puddle.glow` s'ajoute à l'émission du socle (`add(caustics.receiverNode(), glow)`) :
+  couleur du disque (qui porte déjà l'intensité de `setIntensity`) × 0,1 × S, S = W × max(e^(−(r − 0,10)/0,05), ménisque)
+  + 0,3 × gouttelettes. Justification : le disque est un matériau émissif, pas une source, et la SpotLight est sous le plan du
+  socle ; sans terme dédié, rien ne lumineux ne quitte le pied. La lueur vient du pied (rayon 0,10 m) et se diffuse dans le
+  film d'eau au bord de la flaque ; elle s'annule à rétroéclairage 0 et hors flaque.
+- **Coulures jusqu'au bas** (`src/surface/WetGlass.ts`) : là où la gravité projetée est tombée (v < 0,12 et intensité < 0,5),
+  une goutte ne décroche plus, ne fond plus et descend à 0,03 m/s jusqu'à v < 0,02, où elle émet `onDripEnd`. Ailleurs
+  (plaque, vitre, reste du verre) le comportement est inchangé.
+- **API de test** : `emitDrip(n)` (même chemin que `onDripEnd`), `setPuddle(v)`, `puddleStep(s)`, `readPuddle()` (masque
+  512² : W, lueur S, |pente|, rugosité), `stage.puddle.volume` / `radius`. Curseur « Flaque (coulures) » dans « Studio ».
+- **Tests** : T56 (rayon croissant après 10 coulures ; rugosité moyenne de la zone mouillée 0,040 < 0,1 ; hors de l'anneau
+  r > R + 0,125 m : W = 0, S = 0, pente 0, rugosité 0,15 ; volume 0 : S = 0 ; lueur de l'anneau à rétroéclairage 2 / 0 :
+  rapport ≥ 1,3 ; image : pixels changés dans l'anneau + 40 px, plus les pixels de la silhouette du verre) et T56b (givre
+  0,6, 60 s simulées : coulures réelles émises par `onDripEnd`, volume de la flaque = coulures, rayon croissant).
+
+Limites : le film d'eau n'est pas un milieu transparent (aucune transmission ni réfraction de la flaque) ; les gouttelettes sont
+un Voronoï 2 cm, possiblement scintillantes sous TRAA ; le volume sature (R = 0,26 m au-delà de ~10 coulures) ; le coût GPU de
+la flaque n'est pas mesuré.
+
 ## Caustiques (module séparé)
 
 ```ts

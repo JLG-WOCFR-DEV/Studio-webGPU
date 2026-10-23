@@ -42,6 +42,10 @@ const MAX_IMPACTS = 32;
 const FLOW_N = 64;
 /** Deux faces sont dans la même « nappe » si leurs normales font moins de ~37°. */
 const SHEET_COS = 0.8;
+/** Pied du verre (C15) : sous cette hauteur v, là où la gravité projetée est faible, une goutte descend à FOOT_SPEED. */
+const FOOT_V = 0.12;
+/** Vitesse de descente au pied (m/s, dans le sens de −v) : elle atteint le bord en quelques secondes. */
+const FOOT_SPEED = 0.03;
 
 export interface WetOptions {
   /** Résolution des cartes (carré). */
@@ -525,21 +529,26 @@ export class WetGlass {
     for (const d of this.drops) {
       d.px = d.x; d.py = d.y;
       if (d.grow > 0) d.r += d.grow * dt * this.fogLevel;
-      const fl = this.flowAt(d.x, d.y), B = fl.b;
+      // pied (C15) : là où la gravité projetée est tombée (v < FOOT_V, intensité < 0,5 : le fond de la bouteille), la goutte
+      // ne peut plus décrocher ni fondre ; elle descend droit à FOOT_SPEED jusqu'au bord (v < 0,02) et émet onDripEnd.
+      const fl0 = this.flowAt(d.x, d.y);
+      const foot = d.y < FOOT_V && fl0.b < 0.5;
+      const fl = foot ? { dx: 0, dy: -1, b: 1 } : fl0, B = fl.b;
       const rc = this.rCritAt(B);
       const mUL = this.metersLocal(d.y);
-      const sliding = d.r > rc;
+      const sliding = d.r > rc || foot;
       let speed = 0;
       if (sliding) {
-        if (d.stuck > 0) d.stuck -= dt;
+        if (foot) speed = FOOT_SPEED;
+        else if (d.stuck > 0) d.stuck -= dt;
         else {
           speed = Math.min(0.6, 0.06 + 40 * (d.r - rc)) * B;
           if (this.rand() < dt * 1.2) d.stuck = 0.08 + 0.35 * this.rand(); // glisser-arrêter
         }
       }
-      // errance latérale : la goutte suit les irrégularités du verre
+      // errance latérale : la goutte suit les irrégularités du verre (aucune au pied)
       d.phase += dt * (2 + 6 * this.rand()) * (speed > 0 ? 1 : 0);
-      const wob = 0.35 * Math.sin(d.phase) + 0.15 * Math.sin(d.phase * 2.7 + 1.3);
+      const wob = foot ? 0 : 0.35 * Math.sin(d.phase) + 0.15 * Math.sin(d.phase * 2.7 + 1.3);
       const dx = fl.dx - wob * fl.dy, dy = fl.dy + wob * fl.dx, dl = Math.hypot(dx, dy) || 1;
       const k = 1 - Math.exp(-10 * dt);
       d.vx += (speed * dx / dl - d.vx) * k; d.vy += (speed * dy / dl - d.vy) * k;
@@ -547,7 +556,7 @@ export class WetGlass {
       if (wrap) d.x -= Math.floor(d.x);
       // volume : la traînée en laisse une partie ; la buée et les microgouttes en apportent
       const sp = Math.hypot(d.vx, d.vy), dist = sp * dt;
-      if (dist > 0) {
+      if (dist > 0 && !foot) {
         const gain = 0.5 * this.fogLevel + (P.rain > 0 ? 0.4 : 0);
         const v3 = d.r ** 3 + dist * d.r * d.r * (gain - 0.35) * 0.9;
         d.r = Math.cbrt(Math.max(v3, 0));
