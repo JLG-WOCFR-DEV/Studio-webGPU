@@ -640,6 +640,100 @@ await ev(() => window.__lab.setCaustics(false));
   rec('T48', 'Studio : construit sans erreur (1 bouteille, 2 RectAreaLight, env PMREM, GI coupée) ; rétroéclairage 0 → 2 : luminance du fond de la bouteille (à travers le verre) × ≥ 1,5 ; 0 erreur de pipeline', ok, { ...r, erreursPipeline: errNew });
 }
 
+// ------------------------------------------------------------------ C12 surface mouillée sur forme courbe (bouteille)
+// T49 — carte d'écoulement (src/surface/WetGlass.ts, buildFlow) : gravité projetée ≈ 1 sur le corps cylindrique
+// (± 0,05), direction ≈ (0 ; −1) ; épaule : intensité minimale < 0,4 sur sa partie la plus plate.
+{
+  const r = await ev(() => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setCaustics(false); L.setGI(false);
+    L.setScene('bouteille'); L.setWet({ on: true, frost: 0, auto: false, fog: 0, nucleation: 0, rain: 0 });
+    const w = L.wet(0), prof = L.bottle.profile;
+    // indice v du profil à la hauteur y (m, au-dessus de la base du verre) : profil équidistant, v = j/(n−1)
+    const vOf = (y) => { let j = 0; while (j < prof.length - 1 && prof[j].y < y) j++; return j / (prof.length - 1); };
+    // pente analytique |dy/ds| du profil (différence centrée sur les points voisins, profil en mètres)
+    const pente = (j) => { const a = prof[j - 1], b = prof[j + 1]; return Math.abs(b.y - a.y) / Math.hypot(b.x - a.x, b.y - a.y); };
+    const hauteurs = [{ nom: 'corps', y: 0.3 }, { nom: 'corps haut', y: 0.5 }, { nom: 'épaule bas', y: 0.65 }, { nom: 'épaule milieu', y: 0.78 }, { nom: 'épaule haut', y: 0.84 }, { nom: 'goulot', y: 0.89 }];
+    const mesures = hauteurs.map(({ nom, y }) => {
+      let j = 0; while (j < prof.length - 2 && prof[j].y < y) j++;
+      const v = j / (prof.length - 1), f = w.flowAt(0.3, v);
+      return { nom, y, attendu: +pente(j).toFixed(4), mesure: +f.b.toFixed(4), ecart: +Math.abs(f.b - pente(j)).toFixed(4), dx: f.dx, dy: f.dy };
+    });
+    const corps = mesures.filter((m) => m.nom === 'corps' || m.nom === 'corps haut');
+    const epaule = mesures.find((m) => m.nom === 'épaule milieu');
+    const ecartMax = Math.max(...mesures.map((m) => m.ecart));
+    const ecartDirection = Math.max(...corps.map((m) => Math.hypot(m.dx, m.dy + 1)));
+    const res = { hauteurs: mesures, ecart_max: +ecartMax.toFixed(4), ecart_direction_corps: +ecartDirection.toFixed(4),
+      epaule_moins_corps: +(epaule.mesure - corps[0].mesure).toFixed(4), metersPerUV: [w.metersPerUV.x, w.metersPerUV.y] };
+    L.setWet({ on: false });
+    return res;
+  });
+  rec('T49', 'Carte d’écoulement = pente du profil (|dy/ds|) à ±0,05 en 6 hauteurs ; direction (0 ; −1) sur le corps ± 0,05 ; épaule < corps − 0,08',
+    r.ecart_max <= 0.05 && r.ecart_direction_corps <= 0.05 && r.epaule_moins_corps < -0.08, r);
+}
+
+// T50 — couture : une goutte à u = 0,995 (à cheval sur la couture) et la même goutte à u = 0,495 (sans couture) ont des
+// hauteurs d'eau identiques aux mêmes décalages (u = 0,999 ↔ 0,499 ; 0,001 ↔ 0,501) : écart < 5 %. Deux instances de même
+// graine et même suite d'appels : trajectoires identiques, décalées de 0,5 en u (la gravité est la même sur tout le corps).
+{
+  const r = await ev(async () => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setCaustics(false); L.setGI(false);
+    L.setScene('bouteille'); L.setWet({ on: false });
+    const mesh = L.glassMesh(0);
+    const mk = () => new L.WetGlass(L.renderer, mesh, { size: 1024, seed: 7, wrapU: true });
+    const A = mk(), B = mk();
+    A.addDrop(0.995, 0.5, 0.008); B.addDrop(0.495, 0.5, 0.008);
+    for (let k = 0; k < 60; k++) { A.update(1 / 30); B.update(1 / 30); }
+    const ha = await L.readWetOf(A, 'height'), hb = await L.readWetOf(B, 'height');
+    const n = ha.w, da = A.drops[0], db = B.drops[0];
+    const rowC = Math.floor(da.y * n), iA = Math.floor(0.995 * n), iB = Math.floor(0.495 * n);
+    let maxSeam = 0, maxHors = 0, echantillons = 0, somme = 0;
+    for (let row = rowC - 12; row <= rowC + 12; row++) for (let k = -6; k <= 8; k++) {
+      const ca = (iA + k + n) % n, cb = (iB + k + n) % n;
+      const a = ha.data[4 * (row * n + ca)], b = hb.data[4 * (row * n + cb)];
+      somme += a;
+      if (Math.max(a, b) < 0.02) continue;
+      echantillons++;
+      const e = Math.abs(a - b) / Math.max(a, b);
+      if (k >= 6) maxSeam = Math.max(maxSeam, e); else maxHors = Math.max(maxHors, e);
+    }
+    let hmax = 0;
+    for (let i = 0; i < ha.data.length; i += 4) if (ha.data[i] > hmax) hmax = ha.data[i];
+    A.dispose(); B.dispose();
+    L.setWet({ on: false });
+    return { hauteur_max_mm: +hmax.toFixed(3), echantillons, ecart_couture: +maxSeam.toFixed(4), ecart_hors_couture: +maxHors.toFixed(4), somme_mm: +somme.toFixed(2), goutte_v: +da.y.toFixed(4), goutte_vB: +db.y.toFixed(4) };
+  });
+  rec('T50', 'Couture : goutte à u = 0,995 (à cheval) ≡ goutte à u = 0,495 au même décalage : écart de hauteur < 5 % (couture comme ailleurs)',
+    r.echantillons >= 20 && r.ecart_couture < 0.05 && r.ecart_hors_couture < 0.05 && r.hauteur_max_mm > 0.05, r);
+}
+
+// T51 — une goutte de même rayon (9 mm) descend plus vite sur le corps (gravité 1) que sur l'épaule (gravité ≈ 0,88) :
+// distance parcourue le long du profil en 1 s, deux instances identiques (même graine).
+{
+  const r = await ev(() => {
+    const L = window.__lab;
+    const mesh = L.glassMesh(0), prof = L.bottle.profile;
+    const vOf = (y) => { let j = 0; while (j < prof.length - 1 && prof[j].y < y) j++; return j / (prof.length - 1); };
+    const chute = (y0) => {
+      const w = new L.WetGlass(L.renderer, mesh, { size: 256, seed: 7, wrapU: true });
+      const v0 = vOf(y0);
+      w.addDrop(0.3, v0, 0.009);
+      const b0 = w.flowAt(0.3, v0).b;
+      for (let k = 0; k < 30; k++) w.update(1 / 30);
+      const d = w.drops[0];
+      const dist = d ? (v0 - d.y) * w.metersPerUV.y : 0;
+      w.dispose();
+      return { y0, intensite: +b0.toFixed(4), distance_m: +dist.toFixed(4), vitesse_m_s: +dist.toFixed(4) };
+    };
+    const corps = chute(0.45), epaule = chute(0.82);
+    L.setWet({ on: false });
+    return { corps, epaule, rapport_vitesses: +(corps.distance_m / Math.max(epaule.distance_m, 1e-9)).toFixed(3) };
+  });
+  rec('T51', 'Coulure : sur le corps, la goutte descend plus vite que sur l’épaule (distance en 1 s, même rayon)',
+    r.corps.distance_m > r.epaule.distance_m && r.epaule.distance_m > 0, r);
+}
+
 // ------------------------------------------------------------------ Milieu composite (C10, scène « bouteille »)
 // Projection écran (matrices de la caméra) pour les mesures sur la bouteille : (x, y, z) monde → pixels.
 const PROJECT_JS = `(x, y, z, w, h) => {
@@ -873,7 +967,7 @@ const MEDIUM_SETUP = `() => {
 
 // ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
 // WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
-// nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » uniquement.
+// nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » et « bouteille » (C12).
 {
   const SCENES = ['boule', 'noeud', 'atelier', 'vitre', 'dragon', 'bouteille'];
   const parScene = {};
@@ -886,7 +980,7 @@ const MEDIUM_SETUP = `() => {
       L.setMode('custom'); L.setScene(sc);
       for (let i = 0; i < 300 && L.objects.length === 0; i++) await sleep(200);   // dragon : chargé à la demande
       if (L.objects.length === 0) return { error: 'aucun objet de verre (chargement du dragon ?)', items: [] };
-      L.setCaustics(true); L.setGI(true); L.setWet({ on: sc === 'vitre' });
+      L.setCaustics(true); L.setGI(true); L.setWet({ on: sc === 'vitre' || sc === 'bouteille' });
       // Bouteille : bulles de CO₂ actives (C14) pendant le lint, pour que leurs programmes soient analysés aussi.
       if (sc === 'bouteille') { L.setBubbles({ co2: 1 }); L.stepBubbles(5); }
       L.renderOnce();
