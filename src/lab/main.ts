@@ -117,6 +117,14 @@ const state = {
   lightEl: 50,
   /** Décor « studio » : intensité de l'environnement (boîtes), rétroéclairage (× référence), couleur du cyclorama. */
   studio: { env: 1, backlight: 1, background: '#b67971' },
+  /**
+   * Milieu composite de la bouteille (C10), actif dans la scène « bouteille ». fill : hauteur du liquide au-dessus de
+   * la base du verre (m) ; null = hauteur de C9 (`bottle.liquid.fillHeight`, 0,66 m, dans l'épaule).
+   */
+  // Valeurs : liquide #3a0a06 sur 0,45 m. Le ticket donne 0,06 m, qui rend le corps noir (couleur linéaire) ; 0,8 m
+  // donne un centre/bord de 0,60 en T46 (seuil 0,5) ; 0,45 m donne 0,43. Mousse #ffa124 : #ffc45a, en linéaire puis
+  // tone mapping ACES, donne une bande crème plutôt que dorée. Densité 12 /m, lueur ambiante 0,8.
+  medium: { on: true, fill: null as number | null, liquid: '#3a0a06', liquidDistance: 0.45, airColor: '#e6f2ea', airDistance: 2, foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.8 },
   debugView: 0,
   P: structuredClone(PRESETS.clair),
 };
@@ -441,6 +449,27 @@ let bottle: Bottle | null = null;
 /** Épaisseur choisie avant la scène « bouteille » (forcée en mesurée là-bas, restaurée en en sortant). */
 let thicknessBeforeBottle: { value: Params['thicknessMode'] } | null = null;
 
+/**
+ * Milieu composite (C10) appliqué à tous les verres. Actif seulement quand la bouteille existe (scène « bouteille »,
+ * réglage « on ») ; ailleurs `enabled: false` : le rendu est celui de v2.6. Hauteur du liquide : y MONDE, donc
+ * décalée de la base du verre (socleTop).
+ */
+function applyMedium(): void {
+  const M = state.medium;
+  const fill = M.fill ?? bottle?.liquid.fillHeight ?? 0;
+  for (const o of objects) {
+    (o.custom.material as GlassMaterial).setMedium({
+      enabled: M.on && bottle !== null,
+      fillHeight: stage.socleTop + fill,
+      foamThickness: M.foamThickness,
+      liquidColor: new Color(M.liquid), liquidDistance: M.liquidDistance,
+      airColor: new Color(M.airColor), airDistance: M.airDistance,
+      foamColor: new Color(M.foamColor), foamDensity: M.foam, foamAmbient: M.foamAmbient,
+      iorLiquid: 1.34, iorAir: 1.02,
+    });
+  }
+}
+
 function buildScene(name: SceneName): void {
   if (footEl) footEl.textContent = name === 'dragon' ? DRAGON_CREDIT : footDefault;
   clearScene();
@@ -556,6 +585,7 @@ function buildScene(name: SceneName): void {
     }
   }
   applyParams();
+  applyMedium();
   applyModeVisibility();
   if (name === 'vitre' && !state.wet.on) state.wet.on = true;
   applyWet();
@@ -728,7 +758,7 @@ panel.slider(cust, 'Résolution capture', 0.25, 1, 0.05, () => P().backdropScale
 panel.slider(cust, 'Résolution arrière', 0.25, 1, 0.05, () => P().backsideScale, set('backsideScale'), (v) => `×${v.toFixed(2)}`);
 panel.toggle(cust, 'MSAA ×4 des captures', () => state.P.captureMSAA, (v) => { state.P.captureMSAA = v; buildScene(state.scene); });
 panel.toggle(cust, 'Vignettes (clean · arrière)', () => state.thumbs, (v) => { state.thumbs = v; });
-panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label: 'Dépl.' }, { value: 2, label: 'LOD' }, { value: 3, label: 'T(L)' }, { value: 4, label: 'Capture' }, { value: 5, label: 'Ép.' }] as const,
+panel.segmented(cust, 'Debug', [{ value: 0, label: 'Rendu' }, { value: 1, label: 'Dépl.' }, { value: 2, label: 'LOD' }, { value: 3, label: 'T(L)' }, { value: 4, label: 'Capture' }, { value: 5, label: 'Ép.' }, { value: 7, label: 'Milieu' }] as const,
   () => state.debugView, (v) => { state.debugView = v; applyParams(); });
 
 const caus = panel.section('Lumière et caustiques', 'carte depuis la lumière · sol et socle récepteurs');
@@ -751,6 +781,15 @@ panel.color(studioSec, 'Couleur du fond', () => state.studio.background, (v) => 
   if (state.scene === 'bouteille') scene.environment = stage.environment;
   scheduler.invalidate();
 });
+
+const medSec = panel.section('Milieu de la bouteille', 'liquide sous la ligne de remplissage · mousse dorée · air dans le goulot');
+panel.toggle(medSec, 'Milieu composite actif', () => state.medium.on, (v) => { state.medium.on = v; applyMedium(); });
+panel.slider(medSec, 'Niveau du liquide', 0.05, 0.95, 0.01, () => state.medium.fill ?? bottle?.liquid.fillHeight ?? 0,
+  (v) => { state.medium.fill = v; applyMedium(); }, (v) => `${v.toFixed(2)} m`);
+panel.color(medSec, 'Couleur du liquide', () => state.medium.liquid, (v) => { state.medium.liquid = v; applyMedium(); });
+panel.slider(medSec, 'Densité de la mousse', 0, 20, 0.1, () => state.medium.foam, (v) => { state.medium.foam = v; applyMedium(); }, (v) => `${v.toFixed(1)} /m`);
+panel.slider(medSec, 'Épaisseur de la mousse', 0, 0.1, 0.001, () => state.medium.foamThickness, (v) => { state.medium.foamThickness = v; applyMedium(); }, (v) => `${(v * 100).toFixed(1)} cm`);
+panel.slider(medSec, 'Lueur ambiante de la mousse', 0, 1, 0.01, () => state.medium.foamAmbient, (v) => { state.medium.foamAmbient = v; applyMedium(); });
 
 const wets = panel.section('Surface : buée et eau', 'carte en espace UV · verres avec UV (plaque, vitre, boule, cube)');
 const wetSet = (k: keyof typeof state.wet) => (v: number | boolean) => { (state.wet as Record<string, number | boolean>)[k] = v; applyWet(); };
@@ -791,7 +830,7 @@ function updateVisibilityOfSections(): void {
 }
 const attDistControl: Control = attDist;
 const origRefresh = panel.refreshAll.bind(panel);
-panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; };
+panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; };
 
 // ---------------------------------------------------------------- séparateur du mode Comparer
 const divider = document.getElementById('divider') as HTMLElement;
@@ -889,13 +928,16 @@ const lab = {
     scheduler.invalidate();
     panel.refreshAll();
   },
+  /** Milieu composite de la bouteille (C10) : on, fill (m au-dessus de la base, null = C9), liquid, foam, … */
+  setMedium(o: Partial<typeof state.medium>) { Object.assign(state.medium, o); applyMedium(); panel.refreshAll(); },
   stage,
   setCamera(pos: [number, number, number], target: [number, number, number]) {
     camera.position.set(...pos); controls.target.set(...target); camera.lookAt(new Vector3(...target)); controls.update();
   },
   /** Fond + environnement blancs (radiance linéaire 1), décor et lumière directe masqués. */
   energyScene(on: boolean) {
-    decor.visible = !on && !studioShown; key.visible = !on;
+    // Décor du lab hors scène « bouteille » ; décor studio (cyclorama, socle, boîtes) dans la scène « bouteille ».
+    decor.visible = !on && !studioShown; stage.group.visible = studioShown && !on; key.visible = !on;
     for (const c of objRoot.children) if (!objects.some((o) => o.native === c || o.custom === c)) c.visible = !on;
     if (on) {
       const white = new Scene(); white.background = new Color(1, 1, 1);

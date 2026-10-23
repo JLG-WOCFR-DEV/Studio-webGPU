@@ -6,7 +6,7 @@ import { texture, uniform, mrt, vec4, length, positionView, max, materialRoughne
 import { buildSurfaceNodes, type GlassSurfaceInputs, type SurfaceNodes } from './surface.js';
 import { GlassLightingModel } from './GlassLightingModel.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
-import { createGlassUniforms, GLASS_DEFAULTS, type GlassParams, type GlassUniforms } from './uniforms.js';
+import { createGlassUniforms, GLASS_DEFAULTS, type GlassMedium, type GlassParams, type GlassUniforms } from './uniforms.js';
 
 export const GLASS_SAMPLE_VARIANTS = [1, 4, 8, 16] as const;
 export type GlassSamples = (typeof GLASS_SAMPLE_VARIANTS)[number];
@@ -137,6 +137,31 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (p.temporalDistortion !== undefined) { assertFinite('temporalDistortion', p.temporalDistortion, 0); u.temporalDistortion.value = p.temporalDistortion; }
     if (p.uvMargin !== undefined) { assertFinite('uvMargin', p.uvMargin, 0, 0.5); u.uvMargin.value = p.uvMargin; }
     if (p.jitterScale !== undefined) { assertFinite('jitterScale', p.jitterScale, 0); u.jitterScale.value = p.jitterScale; }
+    if (p.medium !== undefined) this.setMedium(p.medium);
+    return this;
+  }
+
+  /**
+   * Milieu composite (C10) : liquide, mousse, air (voir GlassMedium). Uniforms seulement : aucune recompilation.
+   * `enabled: false` (défaut) : le rendu est celui de v2.6 au bit près.
+   */
+  setMedium(m: Partial<GlassMedium>): this {
+    const md = this.glass.medium;
+    if (m.enabled !== undefined) md.enabled.value = m.enabled ? 1 : 0;
+    if (m.fillHeight !== undefined) { assertFinite('medium.fillHeight', m.fillHeight, Number.NEGATIVE_INFINITY); md.fillHeight.value = m.fillHeight; }
+    if (m.foamThickness !== undefined) { assertFinite('medium.foamThickness', m.foamThickness, 0); md.foamThickness.value = m.foamThickness; }
+    for (const [key, color] of [['liquidColor', md.liquidColor], ['airColor', md.airColor], ['foamColor', md.foamColor]] as const) {
+      const c = m[key];
+      if (c === undefined) continue;
+      for (const k of ['r', 'g', 'b'] as const) assertFinite(`medium.${key}.${k}`, c[k], 0, 1);
+      (color.value as Color).copy(c);
+    }
+    if (m.liquidDistance !== undefined) { assertFinite('medium.liquidDistance', m.liquidDistance, Number.MIN_VALUE); md.liquidDistance.value = m.liquidDistance; }
+    if (m.airDistance !== undefined) { assertFinite('medium.airDistance', m.airDistance, Number.MIN_VALUE); md.airDistance.value = m.airDistance; }
+    if (m.foamDensity !== undefined) { assertFinite('medium.foamDensity', m.foamDensity, 0); md.foamDensity.value = m.foamDensity; }
+    if (m.foamAmbient !== undefined) { assertFinite('medium.foamAmbient', m.foamAmbient, 0); md.foamAmbient.value = m.foamAmbient; }
+    if (m.iorLiquid !== undefined) { assertFinite('medium.iorLiquid', m.iorLiquid, 1, 2.333); md.iorLiquid.value = m.iorLiquid; }
+    if (m.iorAir !== undefined) { assertFinite('medium.iorAir', m.iorAir, 1, 2.333); md.iorAir.value = m.iorAir; }
     return this;
   }
 
@@ -201,6 +226,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
           ? { fog: this.surfaceNodes.fog, lens: this.surfaceNodes.lens, fogRoughness: this.surfaceIn.fogRoughness }
           : null,
         samples,
+        medium: this.role === 'front',
       }),
     );
   }

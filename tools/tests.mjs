@@ -640,6 +640,135 @@ await ev(() => window.__lab.setCaustics(false));
   rec('T48', 'Studio : construit sans erreur (1 bouteille, 2 RectAreaLight, env PMREM, GI coupée) ; rétroéclairage 0 → 2 : luminance du fond de la bouteille (à travers le verre) × ≥ 1,5 ; 0 erreur de pipeline', ok, { ...r, erreursPipeline: errNew });
 }
 
+// ------------------------------------------------------------------ Milieu composite (C10, scène « bouteille »)
+// Projection écran (matrices de la caméra) pour les mesures sur la bouteille : (x, y, z) monde → pixels.
+const PROJECT_JS = `(x, y, z, w, h) => {
+  const cam = window.__lab.camera; cam.updateMatrixWorld();
+  const e = cam.matrixWorldInverse.elements, p = cam.projectionMatrix.elements;
+  const vx = e[0] * x + e[4] * y + e[8] * z + e[12], vy = e[1] * x + e[5] * y + e[9] * z + e[13];
+  const vz = e[2] * x + e[6] * y + e[10] * z + e[14], vw = e[3] * x + e[7] * y + e[11] * z + e[15];
+  const cx = p[0] * vx + p[4] * vy + p[8] * vz + p[12] * vw, cy = p[1] * vx + p[5] * vy + p[9] * vz + p[13] * vw;
+  const cw = p[3] * vx + p[7] * vy + p[11] * vz + p[15] * vw;
+  return [(cx / cw * 0.5 + 0.5) * w, (1 - (cy / cw * 0.5 + 0.5)) * h];
+}`;
+
+// T44 — milieu désactivé ≡ v2.6 au bit près. Page fraîche (comme T42) : scène « bouteille », caustiques et mouillage
+// coupés, milieu désactivé. Empreinte FNV-1a des 540 × 520 texels RGBA (Float32) de renderLinear('custom'), mesurée
+// sur la base v2.6 (commit 10431b4, même code de page, milieu absent) : 895655787. Elle doit être identique.
+{
+  const p44 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  const r = await p44.page.evaluate(async () => {
+    const L = window.__lab;
+    const fnv = (f) => { const b = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let h = 0x811c9dc5; for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; };
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false });
+    L.setScene('bouteille'); L.setMedium({ on: false });
+    const a = await L.renderLinear('custom');
+    const b = await L.renderLinear('custom');
+    let nf = 0; for (const v of a.data) if (!Number.isFinite(v)) nf++;
+    return { empreinte: fnv(a.data), empreinteBis: fnv(b.data), nonFini: nf, medium: L.objects[0].custom.material.glass.medium.enabled.value, taille: [a.w, a.h] };
+  });
+  await p44.browser.close();
+  const REF = 895655787;
+  rec('T44', 'Milieu désactivé : sortie « bouteille » identique au bit près à la base v2.6 (FNV-1a 895655787), deux rendus identiques, 0 valeur non finie',
+    r.empreinte === REF && r.empreinteBis === r.empreinte && r.nonFini === 0 && r.medium === 0, { ...r, reference: REF });
+}
+
+// Préparation commune des tests du milieu : préréglage « clair », scène « bouteille », caustiques et mouillage coupés.
+const MEDIUM_SETUP = `() => {
+  const L = window.__lab;
+  L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false });
+  L.applyPreset('clair'); L.setScene('bouteille'); L.setMedium({ on: true });
+}`;
+
+// T45 — ior effectif : le goulot (air, ior 1,02) se réfracte à peine, le corps (liquide, 1,34) davantage.
+// Mesure : debugView 1 = |uvG − screenUV|, moyenne sur une zone du corps (liquide) et une zone du goulot (air).
+{
+  const r = await ev(async (args) => {
+    const L = window.__lab, T = window.__t;
+    eval(args.setup)();
+    const proj = eval(args.project);
+    L.setDebugView(1); L.debugScene(true);
+    const img = await L.renderLinear('custom');
+    const sy = L.stage.socleTop;
+    const zone = (x0, x1, y0, y1) => {
+      const a = proj(x0, y0, 0, img.w, img.h), b = proj(x1, y1, 0, img.w, img.h);
+      const xs = [Math.floor(Math.min(a[0], b[0])), Math.ceil(Math.max(a[0], b[0]))], ys = [Math.floor(Math.min(a[1], b[1])), Math.ceil(Math.max(a[1], b[1]))];
+      let s = 0, n = 0;
+      for (let y = ys[0]; y <= ys[1]; y++) for (let x = xs[0]; x <= xs[1]; x++) {
+        const i = (y * img.w + x) * 4; s += Math.hypot(img.data[i], img.data[i + 1]) / 50; n++;
+      }
+      return { mean: s / n, n };
+    };
+    const corps = zone(-0.08, 0.08, sy + 0.25, sy + 0.35);
+    const goulot = zone(-0.02, 0.02, sy + 0.87, sy + 0.89);
+    L.setDebugView(0); L.debugScene(false);
+    return { corps: +corps.mean.toFixed(5), goulot: +goulot.mean.toFixed(5), ratio: +(goulot.mean / corps.mean).toFixed(4), pixels: [corps.n, goulot.n] };
+  }, { setup: MEDIUM_SETUP, project: PROJECT_JS });
+  rec('T45', 'ior effectif : déplacement UV du goulot (air) < 25 % de celui du corps (liquide)', r.corps > 0 && r.ratio < 0.25, r);
+}
+
+// T46 — absorption : transmittance (debugView 3) au centre du corps < 0,5 × celle du bord du corps ; au goulot > 0,8.
+{
+  const r = await ev(async (args) => {
+    const L = window.__lab;
+    eval(args.setup)();
+    const proj = eval(args.project);
+    L.setDebugView(3); L.debugScene(true);
+    const img = await L.renderLinear('custom');
+    const sy = L.stage.socleTop;
+    const lumT = (x0, x1, y0, y1) => {
+      const a = proj(x0, y0, 0, img.w, img.h), b = proj(x1, y1, 0, img.w, img.h);
+      const xs = [Math.floor(Math.min(a[0], b[0])), Math.ceil(Math.max(a[0], b[0]))], ys = [Math.floor(Math.min(a[1], b[1])), Math.ceil(Math.max(a[1], b[1]))];
+      let s = 0, n = 0;
+      for (let y = ys[0]; y <= ys[1]; y++) for (let x = xs[0]; x <= xs[1]; x++) {
+        const i = (y * img.w + x) * 4; s += 0.2126 * img.data[i] + 0.7152 * img.data[i + 1] + 0.0722 * img.data[i + 2]; n++;
+      }
+      return s / n;
+    };
+    const centre = lumT(-0.03, 0.03, sy + 0.25, sy + 0.35);
+    const bord = lumT(0.10, 0.11, sy + 0.25, sy + 0.35);
+    const goulot = lumT(-0.015, 0.015, sy + 0.87, sy + 0.89);
+    L.setDebugView(0); L.debugScene(false);
+    return { centre: +centre.toFixed(5), bord: +bord.toFixed(5), goulot: +goulot.toFixed(5), centreSurBord: +(centre / bord).toFixed(4) };
+  }, { setup: MEDIUM_SETUP, project: PROJECT_JS });
+  rec('T46', 'Absorption : transmittance au centre du corps < 0,5 × celle du bord ; au goulot > 0,8', r.centreSurBord < 0.5 && r.goulot > 0.8, r);
+}
+
+// T47 — mousse : fond blanc (energyScene : décor studio masqué, environnement blanc). Luminance moyenne de 6 px autour
+// de la ligne de remplissage (point de la face avant à la hauteur du liquide, colonnes ±5 cm) > 1,3 × celle du liquide
+// 6 à 11 px plus bas. Le fond blanc est vérifié au coin de l'image.
+{
+  const r = await ev(async (args) => {
+    const L = window.__lab;
+    eval(args.setup)();
+    const proj = eval(args.project);
+    L.energyScene(true);
+    const img = await L.renderLinear('custom');
+    const { w, h, data } = img;
+    const coin = [data[0], data[1], data[2]].map((v) => +v.toFixed(3));
+    // Rayon de la face avant à la hauteur du liquide (profil du verre, interpolation linéaire).
+    const fill = L.state.medium.fill ?? L.bottle.liquid.fillHeight;
+    const prof = L.bottle.profile;
+    let k = 1; while (k < prof.length && prof[k].y < fill) k++;
+    const p0 = prof[k - 1], p1 = prof[k];
+    const rFill = p0.x + (p1.x - p0.x) * ((fill - p0.y) / (p1.y - p0.y));
+    const cam = L.camera;
+    const dx = cam.position.x, dz = cam.position.z, dl = Math.hypot(dx, dz);
+    const ys = L.stage.socleTop + fill;
+    const c = proj(rFill * dx / dl, ys, rFill * dz / dl, w, h);
+    const yLine = Math.round(c[1]), xc = Math.round(c[0]);
+    const cA = proj(-0.05, ys, 0, w, h)[0], cB = proj(0.05, ys, 0, w, h)[0];
+    const x0 = Math.round(Math.min(cA, cB)), x1 = Math.round(Math.max(cA, cB));
+    const bandeMoy = (y0, y1) => { let s = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x <= x1; x++) { const i = (y * w + x) * 4; s += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]; n++; } return s / n; };
+    const bande = bandeMoy(yLine - 3, yLine + 3);
+    const dessous = bandeMoy(yLine + 6, yLine + 12);
+    L.energyScene(false);
+    return { ligneY: yLine, colonnes: [x0, x1], coin, bande: +bande.toFixed(4), dessous: +dessous.toFixed(4), rapport: +(bande / dessous).toFixed(3), rFill: +rFill.toFixed(4) };
+  }, { setup: MEDIUM_SETUP, project: PROJECT_JS });
+  const blanc = r.coin.every((v) => v > 0.98);
+  rec('T47', 'Mousse : sur fond blanc, luminance de la bande (6 px autour de la ligne de remplissage) > 1,3 × celle du liquide 6 à 11 px plus bas', blanc && r.rapport > 1.3, { ...r, fondBlanc: blanc });
+}
+
 // ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
 // WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
 // nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » uniquement.

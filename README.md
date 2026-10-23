@@ -129,8 +129,8 @@ doux à y = 0,22 et 0,40 H, épaule de y = 0,60 à 0,86 H, goulot droit de rayon
 Tous les raccords du profil sont tangents (un angle vif fausserait l'abscisse curviligne des points rééchantillonnés).
 
 UV du verre : `uv.x` = angle / 2π (couture en u = 0/1), `uv.y` = abscisse curviligne normalisée, du bas vers le haut
-(256 points à longueur d'arc constante, donc `uv.y = j/(n-1)`). `metersPerV` = 1,113 m. Le liquide (C10) sera un milieu
-à l'intérieur de ce volume ; `liquid.fillHeight` = 0,66 m (dans l'épaule).
+(256 points à longueur d'arc constante, donc `uv.y = j/(n-1)`). `metersPerV` = 1,113 m. Le liquide est un milieu à
+l'intérieur de ce volume (C10, section suivante) ; `liquid.fillHeight` = 0,66 m (dans l'épaule).
 
 La scène `bouteille` place ce verre en `GlassMaterial` (préréglage « Verre clair », épaisseur mesurée : le volume est
 plein) et la capsule en `MeshPhysicalNodeMaterial` rouge `#b3121b` (metalness 0,6, roughness 0,28, clearcoat 1 /
@@ -163,6 +163,64 @@ de la lumière rectangulaire lit une `_ltcLib` nulle).
 | Test | Résultat |
 |---|---|
 | T48 : bouteille construite (1 objet, 2 RectAreaLight, env PMREM, GI coupée) ; fond de la bouteille à travers le verre, rétroéclairage 0 → 2 | PASS, 0,0475 → 0,0905 (×1,90) ; 0 erreur de pipeline |
+
+## Milieu composite (C10, scène « bouteille »)
+
+Un seul volume de verre dont le contenu dépend de la hauteur (pas de volumes imbriqués) : sous `fillHeight`, du
+liquide ; dans la bande de mousse [fillHeight − foamThickness, fillHeight], de la mousse ; au-dessus, de l'air.
+Bloc « Milieu composite » de `src/glass/transmissionNodes.ts`, réglage `GlassMaterial.setMedium({ enabled, … })`
+(uniforms, aucune recompilation). `enabled: false` (défaut) : rendu identique au bit près à la base v2.6 (T44).
+`fillHeight` est une hauteur MONDE : la base du verre est à `socleTop`, donc la ligne de remplissage de C9 est
+à `socleTop + 0,66 m`.
+
+Calcul par pixel, sur le segment de réfraction (entrée → sortie) :
+- **Fraction de liquide** : y est affine le long du segment, donc f = clamp((h − y_min)/(y_max − y_min), 0, 1) pour
+  h = fillHeight, sans échantillonnage. L_liq = f·L, L_air = (1 − f)·L, L_mousse = (f(h) − f(h − foamThickness))·L.
+- **Ior effectif** : ior_eff = mix(iorAir, iorLiquid, f). Il règle la réfraction du point de sortie et la dispersion ;
+  le Fresnel garde l'ior du verre. Le segment de sortie est recalculé avec ior_eff ; f et L viennent du premier segment
+  (ior du verre). Heuristique : pas de réfraction à l'interface liquide/air.
+- **Absorption** : T = exp(−(σ_liq·L_liq + σ_air·L_air)), σ = −ln(couleur)/distance (comme KHR_materials_volume).
+  Remplace l'atténuation globale quand le milieu est actif.
+- **Mousse** : α = 1 − exp(−densité·L_mousse). Sortie = (1 − α)·sortie + α·couleur·(ambiant + luminance du fond
+  traversé)·(1 − F).
+- **Passe arrière** : sans milieu (son segment sort de la paroi, pas du contenu).
+- **Piège 1** : f, L, ior_eff, T et la mousse sont des variables (`toVar`) déclarées avant les branches `If`. Le milieu
+  désactivé ne lit aucune donnée supplémentaire.
+- **Vues de debug** : 3 = T, 1 = déplacement UV, 7 = r : fraction de liquide, g : fraction de mousse.
+
+Réglages de la scène « bouteille » (panneau « Milieu de la bouteille ») :
+
+| Paramètre | Valeur | Écart avec le ticket C10 |
+|---|---|---|
+| Niveau du liquide | 0,66 m au-dessus de la base (C9), soit y monde 0,70 | — |
+| Liquide | `#3a0a06`, distance 0,45 m | 0,06 m : corps noir (couleur convertie en linéaire) ; 0,8 m : T46 échoue (0,60) |
+| Air | `#e6f2ea`, distance 2 m | — |
+| Mousse | `#ffa124`, densité 12 /m, épaisseur 2,5 cm, lueur ambiante 0,8 | `#ffc45a` : bande crème après tone mapping |
+
+Tests (lab, scène « bouteille », préréglage « clair ») :
+
+| Test | Résultat |
+|---|---|
+| T44 : milieu désactivé ≡ v2.6 au bit près | PASS, empreinte FNV-1a 895655787 (base 10431b4), deux rendus identiques |
+| T45 : ior effectif, déplacement UV goulot < 25 % du corps | PASS, 0,020 (corps 0,0127, goulot 0,00026) |
+| T46 : transmittance centre < 0,5 × bord ; goulot > 0,8 | PASS, centre/bord 0,432 (0,068 / 0,157), goulot 0,997 |
+| T47 : mousse sur fond blanc, bande > 1,3 × liquide dessous | PASS, 5,17 (bande 0,700, dessous 0,136) |
+| T42 : lint WGSL avec le milieu actif (scène « bouteille ») | PASS, 0 signalement |
+
+T44 compare une empreinte de la sortie linéaire : elle dépend du GPU et du pilote. Sur une autre machine, la valeur
+de référence doit être recalculée sur la base v2.6 (même code de page, milieu absent) avant de conclure à une régression.
+
+Limites :
+- La mousse n'est pas éclairée par le rétroéclairage : elle reçoit le fond derrière la bouteille, pas le disque, qui est
+  sous le verre. Mesure (rétroéclairage 1 contre 2, lignes 330 à 400 du cadre 740 px, corps et mousse) : écart de
+  luminance linéaire au plus 2·10⁻⁵. Hors de cette zone, 14 858 pixels du cadre changent (écart max 0,63, zone non
+  localisée). La diffusion depuis la base relève de C17.
+- Les caustiques lisent l'ior et la teinte du verre seuls : le milieu n'y entre pas.
+- Le milieu remplace l'atténuation globale (`attenuation*`) et ne se compose pas avec elle.
+- Un seul point de sortie (pas de réfraction en sortie) ; l'ior effectif est un mélange linéaire par fraction.
+
+Captures (`shots/`) : `bouteille-liquide.png` (vue standard, caustiques, rétroéclairage 1),
+`bouteille-liquide-retro2.png` (rétroéclairage 2), `bouteille-liquide-goulot.png` (vue rapprochée, champ 14°).
 
 ## Ordonnanceur de frame et ombres (v2.4)
 

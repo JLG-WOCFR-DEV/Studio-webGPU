@@ -9,8 +9,56 @@ import { uniform } from 'three/tsl';
  */
 export type ThicknessMode = 'uniform' | 'measured';
 
+/**
+ * Milieu composite (C10) : un seul volume de verre dont le contenu dépend de la hauteur. Sous `fillHeight`, le
+ * liquide absorbe (Beer-Lambert propre) et sa réfraction utilise `iorLiquid` ; dans la bande de mousse sous la
+ * surface, de la lumière est diffusée ; au-dessus, l'air (`iorAir`, `airColor`). Désactivé (défaut), le graphe est
+ * celui de v2.6 : aucune lecture ni calcul supplémentaire. Ne s'applique qu'aux faces avant (la passe arrière
+ * ne voit pas le contenu, cf. transmissionNodes.ts).
+ */
+export interface GlassMedium {
+  /** Vrai : le milieu remplace l'atténuation globale (`attenuation*`) et règle l'ior de réfraction. */
+  enabled: boolean;
+  /** Hauteur (y MONDE, m) de la surface du liquide. */
+  fillHeight: number;
+  /** Épaisseur (m) de la bande de mousse, sous la surface. */
+  foamThickness: number;
+  /** Couleur atteinte après `liquidDistance` dans le liquide (linéaire, [0,1]³). */
+  liquidColor: Color;
+  /** Distance > 0 finie du liquide. */
+  liquidDistance: number;
+  /** Couleur atteinte après `airDistance` dans l'air du goulot (verre vu à travers l'air). */
+  airColor: Color;
+  /** Distance > 0 finie de l'air. */
+  airDistance: number;
+  /** Couleur de diffusion de la mousse (linéaire). */
+  foamColor: Color;
+  /** Densité optique de la mousse (1/m) : opacité 1 − exp(−densité × longueur dans la bande). */
+  foamDensity: number;
+  /** Terme ambiant de la mousse (ajouté à la luminance du fond traversé). */
+  foamAmbient: number;
+  /** Indice du liquide, ≥ 1 (réfraction seulement ; le Fresnel garde l'ior du verre). */
+  iorLiquid: number;
+  /** Indice de l'air dans le goulot, ≥ 1. */
+  iorAir: number;
+}
+
+export const GLASS_MEDIUM_DEFAULTS = {
+  enabled: false,
+  fillHeight: 0,
+  foamThickness: 0.025,
+  liquidDistance: 1,
+  airDistance: 1,
+  foamDensity: 0,
+  foamAmbient: 0.15,
+  iorLiquid: 1.34,
+  iorAir: 1.02,
+} as const;
+
 /** Paramètres optiques propres au verre (le reste vient de MeshPhysicalNodeMaterial). */
 export interface GlassParams {
+  /** Milieu composite (C10) : absent = inchangé (graphe v2.6). Voir GlassMedium. */
+  medium?: Partial<GlassMedium>;
   /** Coefficient de transmission, [0, 1]. */
   transmission: number;
   /** Épaisseur en espace local (multipliée par l'échelle du modèle). ≥ 0. */
@@ -57,6 +105,8 @@ export const GlassDebugView = {
   Backdrop: 4,
   /** r = épaisseur effective (unités monde), g = 1 si mesurée (verre trouvé dans la cible arrière). */
   Thickness: 5,
+  /** Milieu (C10) : r = fraction du segment dans le liquide, g = fraction dans la bande de mousse. */
+  Medium: 7,
 } as const;
 
 export function createGlassUniforms() {
@@ -75,6 +125,21 @@ export function createGlassUniforms() {
     temporalDistortion: uniform(GLASS_DEFAULTS.temporalDistortion),
     uvMargin: uniform(GLASS_DEFAULTS.uvMargin),
     jitterScale: uniform(GLASS_DEFAULTS.jitterScale),
+    /** Milieu composite (C10) : enabled 0/1 ; désactivé, aucun de ces uniforms n'est lu par le graphe. */
+    medium: {
+      enabled: uniform(0),
+      fillHeight: uniform(GLASS_MEDIUM_DEFAULTS.fillHeight),
+      foamThickness: uniform(GLASS_MEDIUM_DEFAULTS.foamThickness),
+      liquidColor: uniform(new Color(1, 1, 1)),
+      liquidDistance: uniform(GLASS_MEDIUM_DEFAULTS.liquidDistance),
+      airColor: uniform(new Color(1, 1, 1)),
+      airDistance: uniform(GLASS_MEDIUM_DEFAULTS.airDistance),
+      foamColor: uniform(new Color(1.0, 0.77, 0.35)),
+      foamDensity: uniform(GLASS_MEDIUM_DEFAULTS.foamDensity),
+      foamAmbient: uniform(GLASS_MEDIUM_DEFAULTS.foamAmbient),
+      iorLiquid: uniform(GLASS_MEDIUM_DEFAULTS.iorLiquid),
+      iorAir: uniform(GLASS_MEDIUM_DEFAULTS.iorAir),
+    },
     /** Lab : sélection de la vue de debug. */
     debugView: uniform(0),
     /** Lab : si ≥ 0, remplace la longueur optique L (test Beer-Lambert). */

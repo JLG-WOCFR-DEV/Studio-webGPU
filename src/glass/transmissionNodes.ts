@@ -38,6 +38,11 @@ export interface BackdropInputs {
   } | null;
   /** Couche de surface (eau, buée) : null = graphe v2.4 inchangé. */
   surface?: { fog: Node<'float'>; lens: Node<'vec3'>; fogRoughness: Node<'float'> } | null;
+  /**
+   * Milieu composite (C10) : true pour les faces avant seulement (la passe arrière ne voit pas le contenu, son
+   * segment sort de la paroi). false : aucun nœud du milieu n'est émis (graphe identique à v2.6 pour cette passe).
+   */
+  medium: boolean;
 }
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -115,12 +120,46 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       return clamp(mix(vec2(screenUV), uvR, w), vec2(0.0), vec2(1.0));
     };
 
-    // --- Dispersion RGB (Khronos), rouge protégé ≥ 1 -------------------------------------------
-    const half = ior.sub(1.0).mul(u.dispersion).mul(0.025);
-    const iorR = max(ior.sub(half), float(1.0));
-    const iorB = ior.add(half);
-
+    // --- Milieu composite (C10), faces avant seulement -----------------------------------------
+    // Tout ce qui sert dans et hors d'une branche est déclaré ici, AVANT la branche (piège 1, _COMMUN.md).
+    // Premier passage : segment avec l'ior du verre (inchangé). Puis, si le milieu est actif, fraction du segment
+    // sous la surface du liquide (y affine le long du segment), ior effectif, longueurs par milieu.
+    // Le segment de sortie est alors recalculé avec l'ior effectif. Désactivé : offG et iorG valent ceux de v2.6.
     const offG = rayOffset(ior).toVar('glassOffG');
+    const iorG = float(ior).toVar('glassIorG');
+    const Lseg = length(offG).toVar('glassLSeg');
+    const fLiqV = float(0.0).toVar('glassFLiq');
+    const fFoamV = float(0.0).toVar('glassFFoam');
+    const Lliq = float(0.0).toVar('glassLLiq');
+    const Lair = float(0.0).toVar('glassLAir');
+    const Lfoam = float(0.0).toVar('glassLFoam');
+    const medOn = u.medium.enabled.greaterThan(0.5);
+    if (inp.medium) {
+      If(medOn, () => {
+        const ya = positionWorld.y;
+        const yb = positionWorld.y.add(offG.y);
+        const lo = min(ya, yb);
+        // Fraction du segment au-dessous d'une hauteur h : (h − lo)/étendue (y affine), bornée à [0, 1].
+        const span = max(max(ya, yb).sub(lo), 1e-6);
+        const below = (h: Node<'float'>): Node<'float'> => clamp(h.sub(lo).div(span), 0.0, 1.0);
+        const fLiq = below(u.medium.fillHeight).toVar('glassFLiqB');
+        const fFoam = fLiq.sub(below(u.medium.fillHeight.sub(u.medium.foamThickness))).toVar('glassFFoamB');
+        fLiqV.assign(fLiq);
+        fFoamV.assign(fFoam);
+        Lliq.assign(Lseg.mul(fLiq));
+        Lair.assign(Lseg.mul(fLiq.oneMinus()));
+        Lfoam.assign(Lseg.mul(fFoam));
+        // Ior effectif : mélange linéaire par la fraction de liquide (heuristique, voir README C10).
+        iorG.assign(mix(u.medium.iorAir, u.medium.iorLiquid, fLiq));
+        offG.assign(rayOffset(iorG));
+      });
+    }
+
+    // --- Dispersion RGB (Khronos), rouge protégé ≥ 1 : autour de l'ior de réfraction iorG ---------
+    const half = iorG.sub(1.0).mul(u.dispersion).mul(0.025);
+    const iorR = max(iorG.sub(half), float(1.0));
+    const iorB = iorG.add(half);
+
     const uvG = edgeFade(projectUV(offG)).toVar('glassUvG');
     const uvR = edgeFade(projectUV(rayOffset(iorR))).toVar('glassUvR');
     const uvB = edgeFade(projectUV(rayOffset(iorB))).toVar('glassUvB');
@@ -188,11 +227,19 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const L = select(u.debugLength.greaterThanEqual(0.0), float(u.debugLength), length(offG));
     const sigma = log(max(u.attenuationColor, vec3(1e-4))).negate().div(max(u.attenuationDistance, 1e-4));
     const T = select(u.attenuationEnabled.greaterThan(0.5), exp(sigma.negate().mul(L)), vec3(1.0)).toVar('glassT');
+    if (inp.medium) {
+      // Milieu actif : transmission par segment (liquide, air), à la place de l'atténuation globale.
+      If(medOn, () => {
+        const sigL = log(max(u.medium.liquidColor, vec3(1e-4))).negate().div(max(u.medium.liquidDistance, 1e-4));
+        const sigA = log(max(u.medium.airColor, vec3(1e-4))).negate().div(max(u.medium.airDistance, 1e-4));
+        T.assign(exp(sigL.mul(Lliq).add(sigA.mul(Lair)).negate()));
+      });
+    }
 
     // --- Fresnel : même EnvironmentBRDF que le natif (DFG LUT), sur la normale non distordue ----
     const dotNV = normalWorld.dot(v).clamp();
     const fab = DFGLUT({ dotNV, roughness }) as unknown as Node<'vec2'>; // typings r186 : OperatorNode non paramétré
-    const F = specularColorBlended.mul(fab.x).add(specularF90.mul(fab.y));
+    const F = specularColorBlended.mul(fab.x).add(specularF90.mul(fab.y)).toVar('glassFresnel');
 
     const transmittance = diffuseContribution.mul(T);
     const meanT = transmittance.r.add(transmittance.g).add(transmittance.b).div(3.0);
@@ -201,6 +248,20 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       accA.oneMinus().mul(meanT).oneMinus(),
     ).toVar('glassBackdrop');
 
+    if (inp.medium) {
+      // Mousse : une couche de densité optique foamDensity × longueur dans la bande. Elle masque le fond traversé
+      // (1 − α) et ajoute sa diffusion : couleur × (ambiant + luminance du fond traversé), sous le même Fresnel.
+      If(medOn, () => {
+        const alphaF = float(1.0).sub(exp(u.medium.foamDensity.negate().mul(Lfoam))).toVar('glassFoamA');
+        const lumBg = dot(acc, vec3(0.2126, 0.7152, 0.0722));
+        const glow = u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient)).mul(F.oneMinus());
+        out.assign(vec4(
+          out.rgb.mul(alphaF.oneMinus()).add(glow.mul(alphaF)),
+          out.a.oneMinus().mul(alphaF.oneMinus()).oneMinus(),
+        ));
+      });
+    }
+
     // --- Vues de debug (lab) ---------------------------------------------------------------
     If(u.debugView.equal(1), () => { out.assign(vec4(abs(uvG.sub(screenUV)).mul(50.0), 0.0, 1.0)); });
     If(u.debugView.equal(2), () => { out.assign(vec4(vec3(lod.div(max(mipCount.sub(1.0), 1.0))), 1.0)); });
@@ -208,6 +269,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     If(u.debugView.equal(4), () => { out.assign(vec4(acc, 1.0)); });
     If(u.debugView.equal(5), () => { out.assign(vec4(thickS, measuredUsed, 0.0, 1.0)); });
     if (surface) If(u.debugView.equal(6), () => { out.assign(vec4(surface.fog, length(surface.lens).mul(20.0), 0.0, 1.0)); });
+    if (inp.medium) If(u.debugView.equal(7), () => { out.assign(vec4(fLiqV, fFoamV, 0.0, 1.0)); });
 
     return out;
   })();
