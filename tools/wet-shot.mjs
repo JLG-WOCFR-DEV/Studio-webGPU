@@ -11,6 +11,6 @@ await page.evaluate(() => { const L = window.__lab; L.setWet({ nucleation: 6 });
 await snap(page, `shots/${tag}-gouttes.png`);
 await page.evaluate(() => { const L = window.__lab; const w = L.wet(0); for (let k = 0; k <= 30; k++) { w.wipe(0.25 + k * 0.016, 0.55 + 0.1 * Math.sin(k * 0.3), 0.07, 1); w.update(1 / 60); } });
 await snap(page, `shots/${tag}-essuyage.png`);
-console.log(JSON.stringify(await page.evaluate(() => { const w = window.__lab.wet(0); return { drops: w.drops.length, fog: w.fog, m: w.metersPerUV, g: w.gravityUV, gs: w.gravityStrength }; })));
+console.log(JSON.stringify(await page.evaluate(() => { const w = window.__lab.wet(0); return { drops: w.drops.length, fog: w.fog, metersPerUV: [w.metersPerUV.x, w.metersPerUV.y], gravitePlanCentre: w.flowAt(0.5, 0.5) }; })));
 console.log(logs.filter((l) => /rror|warn/i.test(l)).slice(0, 8).join('\n'));
 await browser.close();

@@ -279,6 +279,41 @@ plus 5 lectures de texture par pixel de verre. Limites : voir le plan (phase 7).
 première fois. Utilisée d'abord dans une boucle qui ne tourne pas (0 impact), elle valait 0 partout ailleurs.
 Règle du projet : `.toVar()` sur toute valeur lue dans plusieurs branches ou boucles.
 
+## Surface mouillée sur forme courbe (C12, scène « bouteille »)
+
+Surface mouillée sur le verre plein de la bouteille (C9), avec le givre activable par le curseur « Givre »
+(défaut 0 : surface absente, rendu et tests T44/T47/T48 inchangés).
+
+- **Carte d'écoulement** (`buildFlow`, CPU) : 64×64 texels. Chaque triangle donne la gravité (0, −1, 0) projetée sur son
+  plan, exprimée sur les tangentes dP/du et dP/dv ; rasterisée dans la grille, moyenne pondérée par l'aire. Intensité =
+  norme (corps : 1 ; plus la surface est horizontale, plus elle baisse). Les gouttes la lisent par bilinéaire
+  (`flowAt`) : vitesse ∝ intensité, seuil de décrochage ∝ 1/√intensité. Pour un solide fermé dont les UV se
+  recouvrent (boîte, cube), seule la nappe de la face la plus grande est gardée par texel.
+- **Longueur du parallèle** par ligne v (`metersLocal`) : la descente CPU utilise la longueur locale (2πr). Les passes
+  GPU gardent une seule métrique, celle du plus grand parallèle (0,779 m, le corps) : la maille de Voronoï et les
+  capsules sont donc comprimées en u au col (rayon 0,036 m contre 0,12 m). Limite connue.
+- **Couture** (option `wrapU`, activée sur la bouteille) : positions et différences en u modulo 1, cellules de Voronoï
+  en nombre entier sur la circonférence (`nU = round(C / cellule)`), textures à bouclage en u.
+- **Givre** (`params.frost`) : buée cible = givre, voile laiteux (opacité de la buée 0,22 → 0,75 à givre 1 : le diffus éclairé du matériau remplace la transmission), couverture initiale de microgouttes 0,9 × givre (à la remise à
+  zéro), cellules de 3,5 mm × échelle (givre 0) à 1,5 mm × échelle (givre 1), nucléation ×(1 + 9·givre)
+  pour la couverture, ×(1 + 3·givre) pour les gouttes, relief des microgouttes ×(1 + givre), reflet ∝ givre. Perles de givre : 120 /m²·s × givre × buée (rayon 0,8–2,2 mm × échelle), posées en impacts immobiles (gouttes rondes à bord sombre). Gouttes de condensation lancées à 1,02–1,30 fois le seuil de décrochage : elles coulent et laissent une traînée claire.
+- **Optique** (`src/glass/surface.ts`) : loupe proportionnelle à l'épaisseur d'eau (hauteur en m / 3 mm, borné à 2) ; normale perturbée et loupe éteintes en incidence rasante (contour net de la silhouette) ;
+  bord sombre (teinte du matériau × (1 − 0,75·smoothstep(0,8 ; 1,5) de la pente)) ; reflet : lobe spéculaire (puissance 160)
+  de la lumière principale, demi-vecteur décalé de 0,45 vers le bas de la goutte, masqué par l'épaisseur d'eau.
+- **Traînées perlées** : une gouttelette (0,4 à 1 mm × échelle) posée à 2,5 rayons derrière la goutte, à intervalles de
+  0,8 à 2,4 rayons (irréguliers), hors de la capsule de la frame suivante.
+- **Fin de coulure** : `onDripEnd(cb)` émet l'abscisse u une fois par goutte sortie par v < 0,02 ; compteur `drips`.
+
+Coût mesuré (Windows, GPU matériel `PW_GPU=1`, 1024², mise à jour complète CPU + 2 passes, moyenne sur 300 mises à jour ; modèle de GPU non relevé) :
+0,17 ms sans givre (une goutte), 0,26 ms avec givre 0,6, 0,30 ms avec givre 0,6 et 8 gouttes. Budget de la feuille de route : 0,4 ms.
+
+| Test | Résultat |
+|---|---|
+| T49 carte d'écoulement = pente analytique |dy/ds| du profil à ±0,05 en 6 hauteurs ; direction (0 ; −1) sur le corps ; épaule < corps − 0,08 | PASS, écart maximal 0,0039 (corps 0,9999 et 1,000 ; épaule milieu 0,8764 contre 0,8750 ; épaule haut 0,9653 contre 0,9692 ; goulot 0,9972 contre 1,000) ; épaule − corps = −0,124 |
+| T50 couture : goutte à u = 0,995 ≡ goutte à u = 0,495 au même décalage, écart < 5 % | PASS, écart 0,08 % (33 échantillons ; couture hors test : 0). Sensibilité vérifiée : sans `wrapU`, écart 100 %. |
+| T51 coulure : sur le corps, distance en 1 s supérieure à celle sur l'épaule (même rayon, 9 mm) | PASS, corps 0,0404 m, épaule 0,0355 m (rapport 1,14) |
+| T42 lint WGSL (bouteille avec surface mouillée active) | PASS, 0 signalement ; 30 programmes sur la bouteille |
+
 ## Caustiques (module séparé)
 
 ```ts

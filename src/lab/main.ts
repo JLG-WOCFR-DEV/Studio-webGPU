@@ -108,7 +108,8 @@ const state = {
   gi: qs0.get('gi') !== 'off',
   shadows: qs0.get('shadows') !== 'off',
   // Surface mouillée (buée, gouttes) : objets avec UV seulement.
-  wet: { on: qs0.get('wet') === '1', fog: 0.75, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, wipeMode: false, auto: true },
+  // frost : givre (C12), 0 = surface absente sur la bouteille comme ailleurs (graphe et rendu inchangés).
+  wet: { on: qs0.get('wet') === '1', fog: 0.75, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, wipeMode: false, auto: true, frost: 0 },
   sunAngle: 0.27,
   forceAll: false,
   giBounce: true,
@@ -424,13 +425,18 @@ const footEl = document.querySelector('.panel-foot') as HTMLElement | null;
 const footDefault = footEl?.textContent ?? '';
 
 /** Crée/attache (ou détache) la surface mouillée des verres qui ont des UV. Recompile le verre si l'état change. */
+/** Surface active : « Surface mouillée » ou givre non nul (C12). */
+function wetActive(): boolean { return state.wet.on || state.wet.frost > 0; }
+
 function applyWet(): void {
   const W = state.wet;
   for (const o of objects) {
     const mat = o.custom.material as GlassMaterial;
-    if (W.on && o.custom.geometry.attributes.uv) {
-      o.wet ??= new WetGlass(renderer, o.custom, { size: query.has('noloop') ? 512 : 1024, seed: 1234 + objects.indexOf(o) });
-      Object.assign(o.wet.params, { fogTarget: W.fog, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain, nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale });
+    if (wetActive() && o.custom.geometry.attributes.uv) {
+      const fresh = !o.wet;
+      o.wet ??= new WetGlass(renderer, o.custom, { size: query.has('noloop') ? 512 : 1024, seed: 1234 + objects.indexOf(o), wrapU: o.custom.userData.wrapU === true });
+      Object.assign(o.wet.params, { fogTarget: W.fog, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain, nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale, frost: W.frost });
+      if (fresh) o.wet.clear();   // état initial (givre : couverture de 0,9 × givre)
       mat.setSurface(o.wet.inputs);
     } else mat.setSurface(null);
   }
@@ -440,8 +446,8 @@ let wetClock = performance.now();
 function updateWet(): void {
   const now = performance.now(), dt = Math.min((now - wetClock) / 1000, 1 / 20);
   wetClock = now;
-  if (!state.wet.on || !state.wet.auto) return;
-  for (const o of objects) if (o.wet && !o.wet.idle) o.wet.update(dt);
+  if (!wetActive() || !state.wet.auto) return;
+  for (const o of objects) if (o.wet && !o.wet.idle) { o.wet.setLight(key.position); o.wet.update(dt); }
 }
 
 /** Bouteille de la scène « bouteille » (géométrie et paramètres, pour les tests). */
@@ -556,7 +562,8 @@ function buildScene(name: SceneName): void {
       state.P.thicknessMode = 'measured';
       const b = createBottle({ scale: 4 });
       bottle = b;
-      addGlass(keep(b.glass), (o) => o.position.set(0, stage.socleTop, 0));
+      const glassObj = addGlass(keep(b.glass), (o) => o.position.set(0, stage.socleTop, 0));
+      glassObj.custom.userData.wrapU = true;   // couture en u : surface mouillée périodique (C12)
       const capMat = new MeshPhysicalNodeMaterial({ color: 0xb3121b, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
       capMat.name = 'capsule';
       disposables.push(capMat);
@@ -794,6 +801,11 @@ panel.slider(medSec, 'Lueur ambiante de la mousse', 0, 1, 0.01, () => state.medi
 const wets = panel.section('Surface : buée et eau', 'carte en espace UV · verres avec UV (plaque, vitre, boule, cube)');
 const wetSet = (k: keyof typeof state.wet) => (v: number | boolean) => { (state.wet as Record<string, number | boolean>)[k] = v; applyWet(); };
 panel.toggle(wets, 'Surface mouillée', () => state.wet.on, (v) => wetSet('on')(v));
+// Givre (C12) : buée mate, microgouttes denses et relief ; au premier passage de 0 à > 0, le verre part « sorti du froid ».
+panel.slider(wets, 'Givre', 0, 1, 0.01, () => state.wet.frost, (v) => {
+  const was = state.wet.frost; wetSet('frost')(v);
+  if (was === 0 && v > 0) for (const o of objects) o.wet?.clear();
+}, (v) => `${(v * 100).toFixed(0)} %`);
 panel.slider(wets, 'Buée (cible)', 0, 1, 0.01, () => state.wet.fog, (v) => wetSet('fog')(v));
 panel.slider(wets, 'Condensation', 0.05, 3, 0.05, () => state.wet.condensation, (v) => wetSet('condensation')(v), (v) => `${v.toFixed(2)} /s`);
 panel.slider(wets, 'Gouttes de condensation', 0, 10, 0.1, () => state.wet.nucleation, (v) => wetSet('nucleation')(v), (v) => `${v.toFixed(1)} /s·m²`);
@@ -931,7 +943,9 @@ const lab = {
   /** Milieu composite de la bouteille (C10) : on, fill (m au-dessus de la base, null = C9), liquid, foam, … */
   setMedium(o: Partial<typeof state.medium>) { Object.assign(state.medium, o); applyMedium(); panel.refreshAll(); },
   stage,
-  setCamera(pos: [number, number, number], target: [number, number, number]) {
+  /** minDistance optionnel : gros plan (la distance minimale de l'orbite est sinon 2,5 m). */
+  setCamera(pos: [number, number, number], target: [number, number, number], minDistance?: number) {
+    if (minDistance !== undefined) controls.minDistance = minDistance;
     camera.position.set(...pos); controls.target.set(...target); camera.lookAt(new Vector3(...target)); controls.update();
   },
   /** Fond + environnement blancs (radiance linéaire 1), décor et lumière directe masqués. */
@@ -971,8 +985,14 @@ const lab = {
   /** Surface mouillée : options (fusionnées) et application ; auto = mise à jour par la boucle. */
   setWet(o: Partial<typeof state.wet>) { Object.assign(state.wet, o); applyWet(); panel.refreshAll(); },
   wet(i = 0) { return objects[i]?.wet ?? null; },
+  /** Classe WetGlass (tests : instances indépendantes sur le maillage d'un verre). */
+  WetGlass,
   wetStep(n: number, dt = 1 / 30, i = 0) { const w = objects[i]?.wet; if (w) for (let k = 0; k < n; k++) w.update(dt); },
   async readWet(i = 0, which: 'state' | 'height' = 'state') { const w = objects[i]!.wet!; const rt = which === 'state' ? w.stateTarget : w.height; return { w: rt.width, h: rt.height, data: await readTargetFloats(rt) }; },
+  /** Lecture des cartes d'une instance WetGlass quelconque (tests). */
+  async readWetOf(w: WetGlass, which: 'state' | 'height' = 'height') { const rt = which === 'state' ? w.stateTarget : w.height; return { w: rt.width, h: rt.height, data: await readTargetFloats(rt) }; },
+  /** Maillage du verre i (pour construire une instance WetGlass de test). */
+  glassMesh(i = 0): Mesh { return objects[i]!.custom; },
   setShadows(on: boolean, halfAngleDeg?: number) { state.shadows = on; if (halfAngleDeg !== undefined) { state.sunAngle = halfAngleDeg; state.causticsSoftness = halfAngleDeg; pcss.halfAngle.value = halfAngleDeg; } panel.refreshAll(); },
   setForceAll(on: boolean) { state.forceAll = on; },
   /** Géométrie GI explicite (tests) : 'scene' = défaut, 'none' = BVH vide, 'floor' = sol seul. */

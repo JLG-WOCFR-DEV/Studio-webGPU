@@ -2,7 +2,7 @@ import {
   MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Color,
   type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side,
 } from 'three/webgpu';
-import { texture, uniform, mrt, vec4, length, positionView, max, materialRoughness } from 'three/tsl';
+import { texture, uniform, mrt, vec4, length, positionView, max, materialRoughness, materialColor } from 'three/tsl';
 import { buildSurfaceNodes, type GlassSurfaceInputs, type SurfaceNodes } from './surface.js';
 import { GlassLightingModel } from './GlassLightingModel.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
@@ -189,12 +189,18 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       this.surfaceNodes = sn;
       this.normalNode = sn.normalView;
       this.roughnessNode = max(materialRoughness, sn.fog.mul(s.fogRoughness));
+      // buée : moins de transmission, donc plus du diffus éclairé du matériau (voile laiteux, C12) ;
+      // bord sombre des gouttes (pente > ~45°) : teinte du matériau assombrie (la lumière ressort ailleurs)
       this.transmissionNode = this.glass.transmission.mul(sn.fog.mul(s.fogOpacity).oneMinus());
+      this.colorNode = materialColor.mul(sn.dark.mul(0.75).oneMinus());
+      this.emissiveNode = sn.glint;
     } else {
       this.surfaceNodes = null;
       this.normalNode = null;
       this.roughnessNode = null;
       this.transmissionNode = this.glass.transmission;
+      this.colorNode = null;
+      this.emissiveNode = null;
     }
     this.needsUpdate = true;
     return this;
