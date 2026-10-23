@@ -87,9 +87,9 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C0 | Harnais portable | M0 | S | fait par Claude (branche `codex/C0-harnais`, avec la correction du splat des caustiques) ; 26/26 GPU et SwiftShader |
 | C1 | Montée r186 | M0 | S | fusionné (Codex gpt-5.6-sol) ; 26/26, `test:gi:19` 1/1 ; audit r186 à faire (ci-dessous) |
 | C8 | Détecteur du piège TSL (WGSL) | M0 | S | fusionné (Codex gpt-5.6-sol) ; T42, 27/27 sous r186 ; détecte le bug réintroduit de `WetGlass` |
-| C9 | Bouteille et capsule procédurales | M1 | M | après C1 |
+| C9 | Bouteille et capsule procédurales | M1 | M | fusionné (Codex gpt-5.6-sol) ; T43, `shots/bouteille-nue.png` |
 | C10 | Milieu composite liquide/mousse/air | M1 | L | après C9 |
-| C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | après C1 (parallèle à C9) |
+| C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | fusionné après une retouche (cyclorama, teintes, socle, GI coupée, T48 à travers le verre) ; 29/29 |
 | C12 | Surface mouillée sur forme courbe | M2 | L | après C9 |
 | C13 | Étiquette imprimée (décalque) | M2 | M | après C12 (même fichier `surface.ts`) |
 | C14 | Bulles de CO₂ | M3 | M | après C10 |
@@ -110,3 +110,10 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - C8 : T42 lit le WGSL de calcul par une API interne (`renderer._nodes.getForCompute`) ; GI et captures du
   BackdropManager non couvertes. `getShaderAsync` du verre natif plante sur la page de la suite (T42 ouvre sa
   propre page) ; cause non diagnostiquée.
+
+### Revue M1 (C9 + C11), écarts restants à la référence (image 1)
+- Bouteille claire et vide : liquide, mousse et air (C10), givre (C12).
+- Reflet de la boîte gauche sur le socle saturé et plus large que dans la référence : à revoir avec le tone mapping et le bloom (C16).
+- Lueur de base beige et discrète (référence : orange vif, diffusée dans le liquide) : C17.
+- Réglages à l'œil de C11 (spot 0,05, soleil de remplacement 1,0, gain 0,5 du cyclorama dans le PMREM) : à revoir en C18.
+- T20 (GI) toujours instable sous r186 (1,4–3 %) ; la GI est coupée dans la scène `bouteille`.
