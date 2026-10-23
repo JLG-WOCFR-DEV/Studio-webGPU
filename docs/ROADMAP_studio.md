@@ -88,7 +88,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C1 | Montée r186 | M0 | S | fusionné (Codex gpt-5.6-sol) ; 26/26, `test:gi:19` 1/1 ; audit r186 à faire (ci-dessous) |
 | C8 | Détecteur du piège TSL (WGSL) | M0 | S | fusionné (Codex gpt-5.6-sol) ; T42, 27/27 sous r186 ; détecte le bug réintroduit de `WetGlass` |
 | C9 | Bouteille et capsule procédurales | M1 | M | fusionné (Codex gpt-5.6-sol) ; T43, `shots/bouteille-nue.png` |
-| C10 | Milieu composite liquide/mousse/air | M1 | L | après C9 |
+| C10 | Milieu composite liquide/mousse/air | M1 | L | fusionné (Codex gpt-5.6-sol ; T44 rendu portable par Claude) ; T44–T47, 33/33 |
 | C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | fusionné après une retouche (cyclorama, teintes, socle, GI coupée, T48 à travers le verre) ; 29/29 |
 | C12 | Surface mouillée sur forme courbe | M2 | L | après C9 |
 | C13 | Étiquette imprimée (décalque) | M2 | M | après C12 (même fichier `surface.ts`) |
@@ -117,3 +117,12 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - Lueur de base beige et discrète (référence : orange vif, diffusée dans le liquide) : C17.
 - Réglages à l'œil de C11 (spot 0,05, soleil de remplacement 1,0, gain 0,5 du cyclorama dans le PMREM) : à revoir en C18.
 - T20 (GI) toujours instable sous r186 (1,4–3 %) ; la GI est coupée dans la scène `bouteille`.
+
+### Revue C10 (M1 atteint)
+- Liquide rouge-brun, mousse dorée à la ligne de remplissage, goulot quasi transparent (`shots/bouteille-liquide*.png`).
+- Écarts au ticket acceptés : distance d'absorption du liquide 0,45 m (0,06 m donne un corps noir : couleur convertie
+  en linéaire ; T46 centre/bord 0,43, marge faible), mousse #ffa124, densité 12 /m, épaisseur 2,5 cm.
+- La mousse ne réagit pas au rétroéclairage (le disque est sous le verre, la mousse lit le fond derrière) : chemin
+  base → liquide → mousse à faire dans C17.
+- Liquide plus sombre et moins ambré que la référence, bords peu éclaircis ; caustiques sans milieu (ior et teinte du verre).
+- T44 compare désormais le milieu coupé à la variante sans milieu (`GlassMaterial.mediumGraph = false`), et non plus une empreinte figée.
