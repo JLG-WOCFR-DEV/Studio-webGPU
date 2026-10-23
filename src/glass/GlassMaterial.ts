@@ -77,6 +77,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   readonly role: 'front' | 'back';
   private readonly thicknessInput: Node<'float'>;
   private _samples: GlassSamples;
+  private _mediumGraph = true;
   private surfaceIn: GlassSurfaceInputs | null = null;
   private surfaceNodes: SurfaceNodes | null = null;
 
@@ -109,6 +110,15 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   set samples(n: GlassSamples) {
     if (!(GLASS_SAMPLE_VARIANTS as readonly number[]).includes(n)) throw new RangeError(`samples ∈ {1,4,8,16}, reçu ${n}`);
     if (n !== this._samples) { this._samples = n; this.needsUpdate = true; }
+  }
+
+  get mediumGraph(): boolean { return this._mediumGraph; }
+  /**
+   * Variante de compilation (tests) : false = aucun nœud du milieu composite dans le graphe (recompilation).
+   * Le milieu coupé par uniform (`setMedium({ enabled: false })`) doit rendre au bit près comme cette variante.
+   */
+  set mediumGraph(on: boolean) {
+    if (on !== this._mediumGraph) { this._mediumGraph = on; this.needsUpdate = true; }
   }
 
   /** Affectation validée des paramètres verre (uniforms — aucune recompilation). */
@@ -226,7 +236,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
           ? { fog: this.surfaceNodes.fog, lens: this.surfaceNodes.lens, fogRoughness: this.surfaceIn.fogRoughness }
           : null,
         samples,
-        medium: this.role === 'front',
+        medium: this.role === 'front' && this._mediumGraph,
       }),
     );
   }

@@ -201,14 +201,15 @@ Tests (lab, scène « bouteille », préréglage « clair ») :
 
 | Test | Résultat |
 |---|---|
-| T44 : milieu désactivé ≡ v2.6 au bit près | PASS, empreinte FNV-1a 895655787 (base 10431b4), deux rendus identiques |
+| T44 : milieu coupé par uniform ≡ graphe sans milieu (`mediumGraph = false`) au bit près, même page | PASS, empreintes identiques (895655787, égale à celle de la base v2.6 sur RTX 40) |
 | T45 : ior effectif, déplacement UV goulot < 25 % du corps | PASS, 0,020 (corps 0,0127, goulot 0,00026) |
 | T46 : transmittance centre < 0,5 × bord ; goulot > 0,8 | PASS, centre/bord 0,432 (0,068 / 0,157), goulot 0,997 |
 | T47 : mousse sur fond blanc, bande > 1,3 × liquide dessous | PASS, 5,17 (bande 0,700, dessous 0,136) |
 | T42 : lint WGSL avec le milieu actif (scène « bouteille ») | PASS, 0 signalement |
 
-T44 compare une empreinte de la sortie linéaire : elle dépend du GPU et du pilote. Sur une autre machine, la valeur
-de référence doit être recalculée sur la base v2.6 (même code de page, milieu absent) avant de conclure à une régression.
+T44 compare, dans la même page, le verre au milieu coupé et la variante de compilation sans aucun nœud du milieu
+(`GlassMaterial.mediumGraph = false`, graphe v2.6) : portable d'une machine à l'autre. L'empreinte de la base v2.6
+sur la machine de référence est rapportée à titre d'information seulement (elle dépend du GPU et du pilote).
 
 Limites :
 - La mousse n'est pas éclairée par le rétroéclairage : elle reçoit le fond derrière la bouteille, pas le disque, qui est

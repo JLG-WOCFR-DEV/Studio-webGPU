@@ -652,9 +652,11 @@ const PROJECT_JS = `(x, y, z, w, h) => {
   return [(cx / cw * 0.5 + 0.5) * w, (1 - (cy / cw * 0.5 + 0.5)) * h];
 }`;
 
-// T44 — milieu désactivé ≡ v2.6 au bit près. Page fraîche (comme T42) : scène « bouteille », caustiques et mouillage
-// coupés, milieu désactivé. Empreinte FNV-1a des 540 × 520 texels RGBA (Float32) de renderLinear('custom'), mesurée
-// sur la base v2.6 (commit 10431b4, même code de page, milieu absent) : 895655787. Elle doit être identique.
+// T44 — milieu désactivé ≡ graphe sans milieu, au bit près, sur la même machine. Page fraîche (comme T42) : scène
+// « bouteille », caustiques et mouillage coupés. Variante A : milieu compilé (mediumGraph = true) mais coupé par
+// uniform ; variante B : aucun nœud du milieu (mediumGraph = false, graphe v2.6). Empreinte FNV-1a des texels RGBA
+// (Float32) de renderLinear('custom'). L'empreinte de la base v2.6 sur la machine de référence (RTX 40, Chrome 140)
+// est 895655787 : rapportée à titre d'information, pas comparée (elle dépend du GPU et du pilote).
 {
   const p44 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
   const r = await p44.page.evaluate(async () => {
@@ -662,15 +664,18 @@ const PROJECT_JS = `(x, y, z, w, h) => {
     const fnv = (f) => { const b = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let h = 0x811c9dc5; for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; };
     L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false });
     L.setScene('bouteille'); L.setMedium({ on: false });
+    const mat = L.objects[0].custom.material;
     const a = await L.renderLinear('custom');
+    const a2 = await L.renderLinear('custom');
+    mat.mediumGraph = false;
     const b = await L.renderLinear('custom');
+    mat.mediumGraph = true;
     let nf = 0; for (const v of a.data) if (!Number.isFinite(v)) nf++;
-    return { empreinte: fnv(a.data), empreinteBis: fnv(b.data), nonFini: nf, medium: L.objects[0].custom.material.glass.medium.enabled.value, taille: [a.w, a.h] };
+    return { milieuCoupe: fnv(a.data), milieuCoupeBis: fnv(a2.data), sansMilieu: fnv(b.data), nonFini: nf, medium: mat.glass.medium.enabled.value, taille: [a.w, a.h] };
   });
   await p44.browser.close();
-  const REF = 895655787;
-  rec('T44', 'Milieu désactivé : sortie « bouteille » identique au bit près à la base v2.6 (FNV-1a 895655787), deux rendus identiques, 0 valeur non finie',
-    r.empreinte === REF && r.empreinteBis === r.empreinte && r.nonFini === 0 && r.medium === 0, { ...r, reference: REF });
+  rec('T44', 'Milieu désactivé : sortie « bouteille » identique au bit près au graphe sans milieu (même machine), deux rendus identiques, 0 valeur non finie',
+    r.milieuCoupe === r.sansMilieu && r.milieuCoupeBis === r.milieuCoupe && r.nonFini === 0 && r.medium === 0, { ...r, empreinteV26ReferenceRTX40: 895655787 });
 }
 
 // Préparation commune des tests du milieu : préréglage « clair », scène « bouteille », caustiques et mouillage coupés.
