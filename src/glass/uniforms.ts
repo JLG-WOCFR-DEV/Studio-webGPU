@@ -1,5 +1,13 @@
-import { Color } from 'three/webgpu';
-import { uniform } from 'three/tsl';
+import { Color, Vector2 } from 'three/webgpu';
+import { uniform, renderGroup } from 'three/tsl';
+
+/**
+ * Décalage de sous-pixel TRAA de la frame courante, en UV (C16, option C : PLAN_v2.5 §3.2). Partagé par tous les
+ * verres : le pipeline l'écrit avant son rendu, les faces avant le soustraient à leurs UV de lecture du décor (le
+ * décor capturé n'est pas décalé). Zéro hors pipeline : le graphe rend alors au bit près le même résultat.
+ * setGroup(renderGroup) : la valeur change à chaque frame (piège 3, _COMMUN.md).
+ */
+export const glassJitterUV = uniform(new Vector2(0, 0)).setGroup(renderGroup);
 
 /**
  * Source de l'épaisseur du volume.
@@ -125,6 +133,8 @@ export function createGlassUniforms() {
     temporalDistortion: uniform(GLASS_DEFAULTS.temporalDistortion),
     uvMargin: uniform(GLASS_DEFAULTS.uvMargin),
     jitterScale: uniform(GLASS_DEFAULTS.jitterScale),
+    /** Décalage TRAA de la frame (UV), partagé : voir glassJitterUV. Lu par les faces avant seulement. */
+    jitterUV: glassJitterUV,
     /** Milieu composite (C10) : enabled 0/1 ; désactivé, aucun de ces uniforms n'est lu par le graphe. */
     medium: {
       enabled: uniform(0),

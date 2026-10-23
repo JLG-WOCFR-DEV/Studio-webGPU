@@ -2,7 +2,7 @@ import {
   WebGPURenderer, Scene, PerspectiveCamera, OrthographicCamera, Color, Mesh, Group, PMREMGenerator,
   MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SphereGeometry, BoxGeometry,
   TorusKnotGeometry, PlaneGeometry, CylinderGeometry, IcosahedronGeometry, DirectionalLight, AmbientLight,
-  DoubleSide, FrontSide, BackSide, RenderTarget, HalfFloatType, DataUtils, Vector3, ACESFilmicToneMapping,
+  DoubleSide, FrontSide, BackSide, RenderTarget, HalfFloatType, DataUtils, Vector3, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping,
   TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D, type Camera,
 } from 'three/webgpu';
 import {
@@ -24,6 +24,7 @@ import { CausticsManager } from '../caustics/CausticsManager.js';
 import { createBottle, type Bottle } from '../studio/bottle.js';
 import { createStage } from '../studio/stage.js';
 import { Bubbles } from '../studio/bubbles.js';
+import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
 
 // ============================================================================ paramètres
 type Mode = 'native' | 'split' | 'custom';
@@ -129,6 +130,15 @@ const state = {
   medium: { on: true, fill: null as number | null, liquid: '#3a0a06', liquidDistance: 0.45, airColor: '#e6f2ea', airDistance: 2, foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.8 },
   /** Bulles de CO₂ (C14), scène « bouteille » : 0 = aucune bulle (défaut, rendu inchangé). */
   bubbles: { co2: 0 },
+  /**
+   * Pipeline d'image (C16) : coupé par défaut (rendu direct, graphe inchangé). Étages : SSR (métaux), TRAA, profondeur
+   * de champ, bloom ; tone mapping appliqué au rendu direct et au pipeline. jitter : compensation du décalage TRAA
+   * dans le verre (false = décalage forcé à 0, pour la mesure de T58).
+   */
+  image: {
+    on: false, ssr: false, traa: true, jitter: true, dof: false, bloom: false,
+    bloomStrength: 0.35, bloomThreshold: 0.9, dofAuto: true, dofFocus: 5, dofAperture: 4, tone: 'aces' as 'aces' | 'agx' | 'neutral',
+  },
   debugView: 0,
   P: structuredClone(PRESETS.clair),
 };
@@ -147,7 +157,10 @@ function fail(msg: string): never {
 if (!('gpu' in navigator)) fail('WebGPU n’est pas disponible dans ce navigateur. Ce banc vise WebGPU uniquement (pas de repli WebGL) : ouvrez-le dans Chrome, Edge ou Safari récent.');
 
 const query = new URLSearchParams(location.search);
-const renderer = new WebGPURenderer({ antialias: true, trackTimestamp: !query.has('nots') });
+// antialias : MSAA du canvas (défaut). ?aa=off : canvas sans MSAA (le pipeline d'image n'en a pas besoin : sa passe
+// de scène est une cible sans MSAA ; le MSAA du canvas ne sert qu'au dernier quad).
+const aaOn = query.get('aa') !== 'off';
+const renderer = new WebGPURenderer({ antialias: aaOn, trackTimestamp: !query.has('nots') });
 try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
 if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Le renderer est retombé sur WebGL. Ce banc exige le backend WebGPU.');
 renderer.toneMapping = ACESFilmicToneMapping;
@@ -189,7 +202,36 @@ const ambient = new AmbientLight(0xffffff, 0.0); // toujours présent : garantit
 scene.add(ambient);
 
 const manager = new BackdropManager(renderer);
-const caustics = new CausticsManager(renderer, { extent: 2.6, center: new Vector3(0, 0.5, 0) });
+// Pipeline d'image (C16) : passe de scène MRT, SSR, TRAA, DoF, bloom, tone mapping (voir src/render/pipeline.ts).
+const image = new ImagePipeline(renderer, scene, camera);
+/** Étages demandés par le panneau (ou l'API de test). */
+function imageFlags(): ImageFlags {
+  const f = state.image;
+  return { ...IMAGE_FLAGS_OFF, ssr: f.ssr, traa: f.traa, dof: f.dof, bloom: f.bloom };
+}
+/**
+ * Pipeline demandé et possible. Le pipeline exige le MSAA du canevas coupé (TRAA, copies de profondeur) : avec le
+ * MSAA (défaut), l'interrupteur est désactivé dans le panneau et le rendu reste direct.
+ */
+function imageWanted(): boolean { return state.image.on && !aaOn; }
+/** Tone mapping du renderer : pour le rendu direct comme pour le pipeline (lu à la construction du pipeline). */
+function applyTone(): void {
+  renderer.toneMapping = state.image.tone === 'agx' ? AgXToneMapping : state.image.tone === 'neutral' ? NeutralToneMapping : ACESFilmicToneMapping;
+}
+/** Mise au point : distance caméra → cible de l'orbite (auto), ou valeur réglée. Appelée avant chaque rendu pipeline. */
+function updateDofFocus(): void {
+  if (state.image.dofAuto) state.image.dofFocus = camera.position.distanceTo(controls.target);
+  image.dofFocus.value = state.image.dofFocus;
+}
+/** Paramètres numériques du pipeline (uniforms : aucune recompilation). */
+function applyImageParams(): void {
+  image.bloomStrength.value = state.image.bloomStrength;
+  image.bloomThreshold.value = state.image.bloomThreshold;
+  image.dofFocus.value = state.image.dofFocus;
+  image.dofAperture.value = state.image.dofAperture;
+  image.jitter = state.image.jitter;
+}
+const caustics =new CausticsManager(renderer, { extent: 2.6, center: new Vector3(0, 0.5, 0) });
 // GI : volume de sondes sur la zone utile du décor (le mur du fond et le sol au-delà restent couverts par le bord).
 const gi = new DDGIVolume(renderer, {
   ...(query.get('gi') === 'low' ? { spacing: 1.0, rays: 48 } : {}),
@@ -699,7 +741,11 @@ function renderFrame(): void {
   scheduler.run();
   updateWet();
   updateBubbles();
+  image.jitter = state.image.jitter;
+  updateDofFocus();
   if (state.mode === 'split') {
+    // Comparaison : chemin direct, sans TRAA (décalage nul).
+    image.reset();
     const x = Math.round(state.split * size.w);
     renderer.setScissorTest(true);
     showNative();
@@ -713,9 +759,18 @@ function renderFrame(): void {
     renderer.autoClear = true;
     renderer.setScissorTest(false);
   } else {
+    // Pipeline d'image : captures (non décalées) puis rendu du pipeline (scène décalée par TRAA, verre compensé).
+    // Tant que le graphe n'est pas compilé, la frame est rendue en direct (pas de frame noire).
+    let piped = false;
+    if (imageWanted()) {
+      image.configure(imageFlags());
+      if (image.ready) piped = true;
+      else image.prepare().catch((e: unknown) => console.error('pipeline : compilation impossible', e));
+    }
+    if (!piped) image.reset();
     applyModeVisibility();
     if (state.mode === 'custom') manager.capture(scene, camera);
-    renderer.render(scene, camera);
+    if (piped) image.render(); else renderer.render(scene, camera);
   }
   if (state.thumbs && state.mode !== 'native' && objects[0]) {
     const g = objects[0].group;
@@ -832,6 +887,23 @@ panel.slider(medSec, 'Lueur ambiante de la mousse', 0, 1, 0.01, () => state.medi
 const bubSec = panel.section('Bulles de CO₂', 'montent dans le liquide · collées à la paroi, plus nombreuses au goulot et sous la ligne');
 panel.slider(bubSec, 'CO₂', 0, 1, 0.01, () => state.bubbles.co2, (v) => { state.bubbles.co2 = v; bubbles?.setCO2(v); }, (v) => `${Math.round(v * 100)} %`);
 
+const imgSec = panel.section('Image', 'pipeline : scène en MRT → réflexions d’écran (métaux) → TRAA → profondeur de champ → bloom → tone mapping');
+panel.readout(imgSec, 'Disponibilité', () => !aaOn ? 'indisponible : le canevas a le MSAA (ouvrir avec ?aa=off)'
+  : !state.image.on ? 'coupé' : image.ready ? 'actif' : 'compilation…');
+panel.toggle(imgSec, 'Pipeline d’image', () => state.image.on, (v) => { state.image.on = v && aaOn; }, () => !aaOn);
+panel.toggle(imgSec, 'Mise au point sur la cible (auto)', () => state.image.dofAuto, (v) => { state.image.dofAuto = v; });
+panel.toggle(imgSec, 'Anticrénelage temporel (TRAA)', () => state.image.traa, (v) => { state.image.traa = v; });
+panel.toggle(imgSec, 'Compensation du décalage dans le verre', () => state.image.jitter, (v) => { state.image.jitter = v; applyImageParams(); });
+panel.toggle(imgSec, 'Réflexions d’écran (métaux)', () => state.image.ssr, (v) => { state.image.ssr = v; });
+panel.toggle(imgSec, 'Profondeur de champ', () => state.image.dof, (v) => { state.image.dof = v; });
+panel.slider(imgSec, 'Mise au point', 0.5, 12, 0.05, () => state.image.dofFocus, (v) => { state.image.dofFocus = v; state.image.dofAuto = false; applyImageParams(); }, (v) => `${v.toFixed(2)} m`);
+panel.slider(imgSec, 'Ouverture (disque de flou)', 0, 16, 0.1, () => state.image.dofAperture, (v) => { state.image.dofAperture = v; applyImageParams(); }, (v) => `×${v.toFixed(2)}`);
+panel.toggle(imgSec, 'Bloom', () => state.image.bloom, (v) => { state.image.bloom = v; });
+panel.slider(imgSec, 'Seuil du bloom', 0, 4, 0.01, () => state.image.bloomThreshold, (v) => { state.image.bloomThreshold = v; applyImageParams(); });
+panel.slider(imgSec, 'Intensité du bloom', 0, 2, 0.01, () => state.image.bloomStrength, (v) => { state.image.bloomStrength = v; applyImageParams(); });
+panel.segmented(imgSec, 'Tone mapping', [{ value: 'agx', label: 'AgX' }, { value: 'aces', label: 'ACES' }, { value: 'neutral', label: 'Neutral' }] as const,
+  () => state.image.tone, (v) => { state.image.tone = v; applyTone(); });
+
 const wets = panel.section('Surface : buée et eau', 'carte en espace UV · verres avec UV (plaque, vitre, boule, cube)');
 const wetSet = (k: keyof typeof state.wet) => (v: number | boolean) => { (state.wet as Record<string, number | boolean>)[k] = v; applyWet(); };
 panel.toggle(wets, 'Surface mouillée', () => state.wet.on, (v) => wetSet('on')(v));
@@ -930,6 +1002,8 @@ const panelEl = document.getElementById('panel') as HTMLElement;
 
 // ============================================================================ démarrage
 applyLight();
+applyTone();
+applyImageParams();
 buildScene(state.scene);
 updateVisibilityOfSections();
 updateSplitUI();
@@ -955,6 +1029,9 @@ async function readTargetFloats(rt: RenderTarget): Promise<Float32Array> {
 }
 
 const linearRT = new RenderTarget(1, 1, { type: HalfFloatType, format: RGBAFormat, depthBuffer: true });
+
+/** Émetteur de test (setTestEmitter), null quand absent. */
+let testEmitter: Mesh | null = null;
 
 const lab = {
   state, renderer, scene, camera, manager, PRESETS,
@@ -1015,19 +1092,49 @@ const lab = {
     scene.environment = on ? null : labEnvironment();
   },
   /** Rend la vue courante (mode natif ou custom) dans une cible HalfFloat, AVANT tone mapping. */
-  async renderLinear(mode: 'native' | 'custom'): Promise<{ w: number; h: number; data: Float32Array }> {
+  async renderLinear(mode: 'native' | 'custom' | 'pipeline'): Promise<{ w: number; h: number; data: Float32Array }> {
     const s = renderer.getDrawingBufferSize(new Vector2());
     if (linearRT.width !== s.x || linearRT.height !== s.y) linearRT.setSize(s.x, s.y);
     key.shadow.needsUpdate = true;
     updateCaustics();
-    if (mode === 'native') showNative(); else { showCustom(); manager.capture(scene, camera); }
-    renderer.setRenderTarget(linearRT);
-    renderer.render(scene, camera);
+    if (mode === 'native') { image.reset(); showNative(); } else { showCustom(); manager.capture(scene, camera); }
+    if (mode === 'pipeline') {
+      // Pipeline avec les étages de l'état (sans tone mapping : sortie linéaire comparable au rendu direct).
+      // Compilation attendue avant le rendu : sinon frames noires (voir ImagePipeline.configure).
+      image.configure(imageFlags()); image.jitter = state.image.jitter;
+      updateDofFocus();
+      image.setOutputTransform(false);
+      await image.prepare();
+      renderer.setRenderTarget(linearRT);
+      image.render();
+      renderer.setRenderTarget(null);
+      image.setOutputTransform(true);
+    } else {
+      renderer.setRenderTarget(linearRT);
+      image.reset();
+      renderer.render(scene, camera);
+    }
     renderer.setRenderTarget(null);
     applyModeVisibility();
     return { w: linearRT.width, h: linearRT.height, data: await readTargetFloats(linearRT) };
   },
-  caustics, gi, scheduler,
+  caustics, gi, scheduler, image,
+  /**
+   * Tests (T59) : petit émetteur ponctuel de luminance k, en (x, y, z) monde, ajouté à la scène ou retiré. Sert de
+   * pixel très lumineux isolé pour mesurer le bloom (le rétroéclairage est trop sombre après le verre).
+   */
+  setTestEmitter(on: boolean, k = 40, pos: [number, number, number] = [-1.2, 2.4, -0.4]): void {
+    testEmitter?.removeFromParent();
+    testEmitter = null;
+    if (!on) return;
+    testEmitter = new Mesh(new SphereGeometry(0.01, 12, 8), new MeshBasicNodeMaterial({ color: new Color(k, k, k) }));
+    testEmitter.position.set(...pos);
+    scene.add(testEmitter);
+  },
+  /** Pipeline d'image (C16) : étages et paramètres (applique le tone mapping et les uniforms). */
+  /** Construit le graphe des étages courants et attend sa compilation (avant tout rendu « pipeline » présenté). */
+  async prepareImage(): Promise<void> { image.configure(imageFlags()); image.jitter = state.image.jitter; updateDofFocus(); await image.prepare(); },
+  setImage(o: Partial<typeof state.image>) { Object.assign(state.image, o); state.image.on = state.image.on && aaOn; applyTone(); applyImageParams(); panel.refreshAll(); },
   /** Bouteille de la scène « bouteille » (null ailleurs) : profil, métrique UV, dimensions. */
   get bottle(): Bottle | null { return bottle; },
   /** Surface mouillée : options (fusionnées) et application ; auto = mise à jour par la boucle. */
@@ -1077,6 +1184,11 @@ const lab = {
     caustics.debugQuads.forEach((q, i) => out.push({ name: `caustiques.accumulation${i}`, mesh: q, camera: q.camera }));
     caustics.debugSplatMeshes.forEach((m, i) => out.push({ name: `caustiques.splat${i}`, mesh: m, camera }));
     objects.forEach((o, i) => o.wet?.debugQuads.forEach((q, k) => out.push({ name: `surface${i}.passe${k}`, mesh: q, camera: q.camera })));
+    // Quad de sortie du pipeline d'image (son WGSL contient le SSR, le DoF et le bloom en entrée de sortie).
+    if (state.image.on) {
+      const q = (image.pipeline as unknown as { _quadMesh: Mesh & { camera: Camera } })._quadMesh;
+      out.push({ name: 'image.sortie', mesh: q, camera: q.camera });
+    }
     return out;
   },
   /** WGSL des nœuds de calcul des caustiques : lu dans le cache de nœuds du renderer (API interne, non publique). */

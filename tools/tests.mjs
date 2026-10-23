@@ -965,6 +965,138 @@ const MEDIUM_SETUP = `() => {
     r.a.actives === 0 && r.a.compteDessin === 0 && bOk && sousLigneOk && cOk && dOk, { ...r, verdicts: { zeroActif: r.a.actives === 0, dansRayonInterieur: bOk, libresSousLigne: r.b.libresSousLigne === r.b.libresTotal, sitesAirZone: sousLigneOk, vitesseCroissante: cOk, couche30: dOk } });
 }
 
+// ------------------------------------------------------------------ Pipeline d'image (C16, scène « bouteille »)
+// Page dédiée sans MSAA du canevas (aa=off) : la TRAA exige un MSAA coupé (ses copies de profondeur). Caustiques, GI
+// et mouillage coupés. Étages du pipeline réglés par setImage() ; tone mapping ACES.
+const p57 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low&aa=off' });
+// T57 : pipeline à étages coupés ≡ rendu direct (linéaire, puis affichage 8 bits).
+{
+  const r = await p57.page.evaluate(async () => {
+    const L = window.__lab;
+    const maxAbs = (a, b) => { let m = 0; for (let i = 0; i < a.data.length; i++) m = Math.max(m, Math.abs(a.data[i] - b.data[i])); return m; };
+    const readBytes = async () => {
+      const { b64 } = await window.__readCanvas(); const s = atob(b64); const a = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+      return a;
+    };
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false }); L.setGI(false);
+    L.applyPreset('clair'); L.setScene('bouteille'); L.setMedium({ on: true });
+    L.setImage({ on: false, ssr: false, traa: false, dof: false, bloom: false, jitter: true, tone: 'aces' });
+    const direct = await L.renderLinear('custom');
+    const pipe = await L.renderLinear('pipeline');
+    let nf = 0; for (const v of pipe.data) if (!Number.isFinite(v)) nf++;
+    const lin = { maxAbs: maxAbs(direct, pipe), nonFinite: nf };
+    // Affichage (ACES + sRGB, 8 bits) : rendu direct sur le canevas contre pipeline sans étages sur le canevas.
+    L.setImage({ on: false }); L.renderOnce(); await L.renderer.backend.device.queue.onSubmittedWorkDone(); const dA = await readBytes();
+    L.setImage({ on: true }); await L.prepareImage(); L.renderOnce(); await L.renderer.backend.device.queue.onSubmittedWorkDone(); const pA = await readBytes();
+    let m8 = 0, diffRgb = 0;
+    for (let i = 0; i < dA.length; i++) { if ((i & 3) === 3) continue; const d = Math.abs(dA[i] - pA[i]); if (d) diffRgb++; if (d > m8) m8 = d; }
+    L.setImage({ on: false });
+    return { lineaire: lin, affichage8bits: { maxAbs: m8, canauxDifferents: diffRgb } };
+  });
+  const ok = r.lineaire.maxAbs < 2e-3 && r.lineaire.nonFinite === 0 && r.affichage8bits.maxAbs <= 1;
+  rec('T57', 'Pipeline à étages coupés (TRAA, bloom, DoF, SSR coupés ; ACES) ≡ rendu direct : écart max < 2e-3 en linéaire ; affichage 8 bits à ±1 près',
+    ok, r);
+}
+
+// T58 : alignement du verre sur le décor (option C, PLAN_v2.5 §3.2). Verre d'ior 1 : ni déviation ni réflexion
+// (F = 0), ni dispersion, atténuation ni rugosité, transmission 1, un échantillon : sa lumière transmise est le décor
+// lui-même. Scène « boule » (mur à damier et grille), caméra fixe, TRAA active, décor capturé à pleine résolution.
+// Référence : même image sans verre (matériau masqué). Mesure : écart moyen |verre − référence| (luminance linéaire)
+// dans le disque intérieur du verre (rayon 0,7 du rayon projeté), moyenne des 16 dernières frames après 32
+// d'échauffement, compensation du décalage active puis forcée à 0. Critère : erreur(compensation) < 0,5 × erreur(forcée à 0).
+{
+  const r = await p57.page.evaluate(async (args) => {
+    const L = window.__lab;
+    const proj = eval(args.project);
+    const lum = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false }); L.setGI(false); L.setMedium({ on: false });
+    L.applyPreset('clair'); L.setScene('boule'); L.setCamera([0, 1.03, 4.0], [0, 1.03, 0]);
+    L.set({ ior: 1, dispersion: 0, roughness: 0, clearcoat: 0, iridescence: 0, attenuationInfinite: true, transmission: 1,
+      internalBlur: 0, samples: 1, backside: false, thicknessMode: 'uniform', distortion: 0, backdropScale: 1 });
+    const obj = L.objects[0].custom, mat = obj.material;
+    const R = (obj.geometry.parameters?.radius ?? 1) * obj.scale.x;
+    // Moyenne de luminance par pixel sur `n` frames après `warm` frames d'échauffement.
+    const converged = async (visible, jitter, warm, n) => {
+      mat.visible = visible;
+      L.setImage({ on: true, traa: true, jitter, ssr: false, dof: false, bloom: false, tone: 'aces' });
+      let acc = null, w = 0, h = 0;
+      for (let f = 0; f < warm + n; f++) {
+        const img = await L.renderLinear('pipeline');
+        w = img.w; h = img.h;
+        if (f >= warm) {
+          if (!acc) acc = new Float64Array(w * h);
+          for (let p = 0; p < w * h; p++) acc[p] += lum(img.data, p * 4);
+        }
+      }
+      for (let p = 0; p < acc.length; p++) acc[p] /= n;
+      return { acc, w, h };
+    };
+    const ref = await converged(false, true, 32, 16);
+    const comp = await converged(true, true, 32, 16);
+    const sans = await converged(true, false, 32, 16);
+    mat.visible = true;
+    // Disque intérieur : rayon 0,7 du rayon projeté (le bord de silhouette est exclu).
+    const c = proj(obj.position.x, obj.position.y, obj.position.z, ref.w, ref.h);
+    const e = proj(obj.position.x + R, obj.position.y, obj.position.z, ref.w, ref.h);
+    const rPx = Math.hypot(e[0] - c[0], e[1] - c[1]);
+    const idx = [];
+    for (let y = 0; y < ref.h; y++) for (let x = 0; x < ref.w; x++) {
+      if (Math.hypot(x + 0.5 - c[0], y + 0.5 - c[1]) <= 0.7 * rPx) idx.push(y * ref.w + x);
+    }
+    const err = (img) => { let s = 0, m = 0; for (const p of idx) { s += Math.abs(img.acc[p] - ref.acc[p]); m += ref.acc[p]; } return { absMoyen: s / idx.length, pctLuminance: (100 * s) / m }; };
+    const eComp = err(comp), eSans = err(sans);
+    L.setImage({ jitter: true });
+    return { pixels: idx.length, rayonPx: +rPx.toFixed(1), luminanceMoyenneRef: +(idx.reduce((s, p) => s + ref.acc[p], 0) / idx.length).toFixed(5),
+      compensationActive: { absMoyen: +eComp.absMoyen.toFixed(6), pct: +eComp.pctLuminance.toFixed(4) },
+      compensationForcee0: { absMoyen: +eSans.absMoyen.toFixed(6), pct: +eSans.pctLuminance.toFixed(4) },
+      rapport: +(eComp.absMoyen / eSans.absMoyen).toFixed(3) };
+  }, { project: PROJECT_JS });
+  const ok = r.rapport < 0.5;
+  rec('T58', 'Alignement du verre (ior 1, décor à damier, TRAA convergée, 16 frames après 32 d’échauffement) : écart moyen verre − sans verre dans le disque intérieur, compensation active < 0,5 × compensation forcée à 0',
+    ok, r);
+}
+
+// T59 : bloom. Émetteur ponctuel isolé (luminance 40, sphère de 1 cm à (0,8 ; 1,1 ; −0,4) m, pixel (520 ; 101)) : le
+// bloom doit déborder sur ses voisins. Mesure sur le pic (bloom coupé) : moyenne des anneaux à 4–7 px et 9–13 px.
+{
+  const r = await p57.page.evaluate(async (args) => {
+    const L = window.__lab;
+    const proj = eval(args.project);
+    const lum = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false }); L.setGI(false);
+    L.applyPreset('clair'); L.setScene('bouteille'); L.setMedium({ on: true }); L.setStudio({ backlight: 1 });
+    L.setTestEmitter(true, 40, [0.8, 1.1, -0.4]);
+    L.setImage({ on: true, traa: false, dof: false, ssr: false, bloom: false, bloomStrength: 0.35, bloomThreshold: 0.9, tone: 'aces' });
+    const off = await L.renderLinear('pipeline');
+    L.setImage({ bloom: true });
+    for (let k = 0; k < 5; k++) await L.renderLinear('pipeline');
+    const on = await L.renderLinear('pipeline');
+    L.setTestEmitter(false);
+    L.setImage({ on: false, bloom: false });
+    const c = proj(0.8, 1.1, -0.4, off.w, off.h);
+    let px = Math.round(c[0]), py = Math.round(c[1]), bv = -1;
+    for (let y = py - 12; y <= py + 12; y++) for (let x = px - 12; x <= px + 12; x++) {
+      const v = lum(off.data, (y * off.w + x) * 4); if (v > bv) { bv = v; px = x; py = y; }
+    }
+    const ring = (img, rmin, rmax) => {
+      let s = 0, n = 0;
+      for (let y = py - rmax; y <= py + rmax; y++) for (let x = px - rmax; x <= px + rmax; x++) {
+        const d = Math.hypot(x - px, y - py);
+        if (d >= rmin && d <= rmax) { s += lum(img.data, (y * img.w + x) * 4); n++; }
+      }
+      return s / n;
+    };
+    return { pic: +bv.toFixed(3), pixelPic: [px, py],
+      anneau4_7: { coupe: +ring(off, 4, 7).toFixed(6), active: +ring(on, 4, 7).toFixed(6) },
+      anneau9_13: { coupe: +ring(off, 9, 13).toFixed(6), active: +ring(on, 9, 13).toFixed(6) } };
+  }, { project: PROJECT_JS });
+  const gain = r.anneau4_7.active / r.anneau4_7.coupe;
+  rec('T59', 'Bloom : pic isolé (luminance 40) ; l’anneau à 4–7 px augmente d’au moins 5 % avec le bloom (et le halo s’étend à 9–13 px)',
+    r.pic > 1 && gain >= 1.05 && r.anneau9_13.active > r.anneau9_13.coupe, { ...r, gainAnneau4_7: +gain.toFixed(3) });
+}
+await p57.browser.close();
+
 // ------------------------------------------------------------------ T42 lint WGSL (piège TSL, voir tools/wgsl-lint.mjs)
 // WGSL vertex + fragment de chaque mesh visible (mode custom puis natif), passes plein écran et splat des caustiques,
 // nœuds de calcul des caustiques ; caustiques et GI actives, surface mouillée sur « vitre » et « bouteille » (C12).
@@ -1020,6 +1152,22 @@ const MEDIUM_SETUP = `() => {
     const calcul = got.items.filter((s) => s.stage === 'compute').length;
     parScene[sc] = { meshesVisibles: got.meshes, passesPleinEcran: got.passes, shadersAnalyses: got.items.length, dont_calcul: calcul, signalements: n, erreursCompilation: got.erreurs.length };
   }
+  // Quad de sortie du pipeline d'image (C16) : entrée du SSR, de la profondeur de champ, du bloom et de la TRAA.
+  const pipe = await p42.page.evaluate(async () => {
+    const L = window.__lab, uniq = new Map(), erreurs = [];
+    L.setMode('custom'); L.setScene('bouteille'); L.setCaustics(true); L.setGI(true);
+    L.setImage({ on: true, traa: true, dof: true, bloom: true, ssr: true });
+    L.renderOnce();
+    for (const d of L.debugMeshes().filter((x) => x.name === 'image.sortie')) {
+      try { const s = await L.renderer.debug.getShaderAsync(L.scene, d.camera, d.mesh); uniq.set(s.fragmentShader, 'fragment'); }
+      catch (e) { erreurs.push(String((e && e.message) || e)); }
+    }
+    L.setImage({ on: false, traa: true, dof: false, bloom: false, ssr: false });
+    return { codes: [...uniq.keys()], erreurs };
+  });
+  for (const code of pipe.codes) for (const iss of lintWGSL(code)) signalements.push({ scene: 'bouteille (pipeline)', shader: 'image.sortie', stage: 'fragment', ...iss });
+  for (const e of pipe.erreurs) signalements.push({ scene: 'bouteille (pipeline)', erreur: `compilation impossible : image.sortie : ${e}` });
+  parScene['pipeline'] = { shadersAnalyses: pipe.codes.length, erreurs: pipe.erreurs.length };
   await p42.browser.close();
   rec('T42', 'Lint WGSL (piège TSL : variable assignée dans un bloc puis lue après) : 0 signalement sur les 6 scènes', signalements.length === 0,
     { parScene, signalements });

@@ -13,16 +13,18 @@ import { FrameScheduler } from '../render/FrameScheduler.js';
 import { createBottle } from '../studio/bottle.js';
 import { Bubbles } from '../studio/bubbles.js';
 import { installPCSS } from '../render/pcssShadow.js';
+import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
 import { TorusKnotGeometry } from 'three/webgpu';
 import { Vector3 } from 'three/webgpu';
 
-interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean }
+interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; image?: Partial<ImageFlags> }
 
 let W = 2560, H = 1440;
 // v2 : pas de timestamp queries (elles ignorent copies de framebuffer et mips, et l'attente par frame laisse
 // le GPU baisser sa fréquence). On mesure le débit en lots saturés : N frames soumises d'affilée, puis
 // onSubmittedWorkDone → coût total par frame (toutes passes, copies et mips compris).
-const renderer = new WebGPURenderer({ antialias: true });
+// ?aa=off : canvas sans MSAA. TRAA exige un MSAA coupé : comparer les lignes « pipeline » à une exécution en aa=off.
+const renderer = new WebGPURenderer({ antialias: new URLSearchParams(location.search).get('aa') !== 'off' });
 await renderer.init();
 renderer.setPixelRatio(1);
 renderer.setSize(W, H, false);
@@ -63,6 +65,7 @@ const geo = new SphereGeometry(1, 128, 96);
 const bottle = createBottle({ scale: 4 });
 let bubbles: Bubbles | null = null;
 const manager = new BackdropManager(renderer);
+const image = new ImagePipeline(renderer, scene, camera);
 let meshes: Mesh[] = [];
 
 function setup(c: Cfg): void {
@@ -113,6 +116,15 @@ function frame(c: Cfg): void {
   scheduler.forceAll = !c.static;
   scheduler.run();
   bubbles?.update(1 / 60);
+  if (c.image) {
+    // Pipeline d'image : captures puis pipeline (étages de la configuration ; le reste coupé).
+    image.configure({ ...IMAGE_FLAGS_OFF, ...c.image });
+    image.jitter = true;
+    if (c.mode === 'custom') manager.capture(scene, camera);
+    image.render();
+    return;
+  }
+  image.reset();
   if (c.mode === 'custom') manager.capture(scene, camera);
   renderer.render(scene, camera);
 }
@@ -185,6 +197,11 @@ const CFGS: Cfg[] = [
   { ...base, name: 'custom G1 + nœud + ombres PCSS 1°', knot: true, shadows: true },
   { ...base, name: 'custom bouteille G1 (sans bulles)', bottle: true, radius: 0.12 },
   { ...base, name: 'custom bouteille G1 + bulles CO₂', bottle: true, bubbles: true, radius: 0.12 },
+  // Pipeline d'image (C16) : à comparer à « custom G1 v2.2 » mesuré dans la même exécution (?aa=off recommandé).
+  { ...base, name: 'custom G1 v2.2 + pipeline seul', image: {} },
+  { ...base, name: 'custom G1 v2.2 + pipeline + TRAA', image: { traa: true } },
+  { ...base, name: 'custom G1 v2.2 + pipeline + TRAA + bloom + DoF', image: { traa: true, bloom: true, dof: true } },
+  { ...base, name: 'custom G1 v2.2 + pipeline + TRAA + bloom + DoF + SSR', image: { traa: true, bloom: true, dof: true, ssr: true } },
 ];
 
 type Row = ReturnType<typeof summarize>;

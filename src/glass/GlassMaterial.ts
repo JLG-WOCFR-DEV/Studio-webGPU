@@ -232,6 +232,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         u: this.glass,
         thicknessNode: this.thicknessInput,
         backdrop: this.backdropTextureNode,
+        // Compensation TRAA : faces avant seulement (la passe arrière et la capture sont non décalées).
+        jitterUV: this.role === 'front' ? this.glass.jitterUV : null,
         texSize: this.backdropSize,
         mipCount: this.backdropMipCount,
         refSize: this.backdropRefSize,

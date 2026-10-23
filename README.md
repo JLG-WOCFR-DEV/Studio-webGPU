@@ -21,6 +21,7 @@ src/studio/bottle.ts       bouteille (volume plein, UV) et capsule crantée, pro
 src/studio/                décor « studio » : cyclorama, socle, environnement PMREM, RectAreaLight, rétroéclairage (createStage)
   bubbles.ts               bulles de CO₂ : sites collés et bulles libres, couche BACKDROP_ONLY (C14)
 src/bench/                 banc de mesure GPU (lots saturés)
+src/render/                ordonnanceur, ombres PCSS, pipeline d'image (C16 : MRT, SSR, TRAA, DoF, bloom, sortie)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
 tools/                     build (esbuild), harnais Chromium headless, tests, captures
 shots/test-results.json    dernier résultat de la suite (20/20)
@@ -520,3 +521,105 @@ et laisse le GPU baisser sa fréquence entre deux frames.
   En scène statique, ne recalculer que si la lumière ou un verre bouge ramène ce coût à zéro.
 - GI DDGI (2040 sondes × 96 rayons) : +0.43 ms, identique en 1440p et en 4K (coût en compute, pas en pixels).
 - Pile complète (verre G1 + caustiques RGB + GI) : +1.54 ms (1440p), +1.86 ms (4K) sur la référence sans verre.
+
+## Pipeline d'image (C16, `src/render/pipeline.ts`, scène « bouteille »)
+
+Chaîne : passe de scène en MRT (`output`, `normal`, `velocity`, `metalrough`) → réflexions d'écran sur les métaux
+(`ssr`) → TRAA (`traa`) → profondeur de champ (`dof`) → bloom (`bloom`) → sortie `RenderPipeline` (tone mapping de
+`renderer.toneMapping` : AgX, ACES ou Neutral). Coupé par défaut ; le rendu direct est inchangé. Mode « Comparer »
+(split) : chemin direct, sans TRAA.
+
+API three r186 (imports exacts) : `RenderPipeline` depuis `three/webgpu` ; `pass`, `mrt`, `output`, `velocity`,
+`normalView`, `materialMetalness`, `materialRoughness`, `vec4`, `uniform`, `convertToTexture`, `renderGroup` depuis
+`three/tsl` ; `traa` (`three/addons/tsl/display/TRAANode.js`), `bloom` (`BloomNode.js`), `dof`
+(`DepthOfFieldNode.js`), `ssr` (`SSRNode.js`) ; `AgXToneMapping`, `NeutralToneMapping` depuis `three/webgpu`.
+
+**Décalage TRAA et verre (option C, PLAN_v2.5 §3.2).** TRAA décale la projection de la caméra pendant
+`pipeline.render()` (rappel `OnBeforeRenderPipeline`) ; la capture du décor (`BackdropManager.capture`, appelée avant)
+reste non décalée. Décalage de la frame : `_jitterIndex` de `TRAANode` (champ interne, lu avant le rendu) et la
+séquence de Halton (2, 3) à 32 termes, recalculée (identique à `computeHaltonOffsets`, dont le module n'est pas typé).
+En UV (y vers le bas) : Δ = ((0,5 − jx)/W ; (0,5 − jy)/H), W × H le drawing buffer. Vérifié contre
+`camera.setViewOffset` de three : écart nul sur quatre décalages et trois points. Les faces avant du verre soustraient
+Δ à leurs lectures du décor (`projectUV`, repli `edgeFade`, lecture de profondeur arrière, vue de debug 1) : la passe
+arrière et la capture n'ont pas de compensation. Uniform partagé `glassJitterUV` (`setGroup(renderGroup)`), écrit par
+`ImagePipeline.render()`, à zéro en rendu direct et quand `jitter` est coupé.
+
+**Graphe du verre inchangé à décalage nul.** Empreintes FNV des rendus linéaires `custom` (boule, bouteille, plaque,
+ambre avec flou 8, bouteille avec et sans milieu), même machine : identiques à `master` (9/9), avant et après le
+changement. T6, T14, T38, T44 : PASS. T57 : pipeline à étages coupés − rendu direct = 0 en linéaire, 0 en affichage 8 bits.
+
+**Mise au point.** Par défaut, la distance de mise au point est la distance caméra → cible de l'orbite, mise à jour à
+chaque rendu (`updateDofFocus`, uniform `renderGroup`) ; régler le curseur coupe ce mode. Ouverture par défaut 4
+(disque de flou = ouverture × CoC × taille d'un texel).
+
+**Compilation et frames noires.** Mesuré : après reconfiguration du pipeline (étage, tone mapping, sortie linéaire), les
+frames rendues avant la fin de la compilation asynchrone sont noires (écart-type nul). Attendre la compilation
+(`compileAsync` du quad de sortie, `ImagePipeline.prepare()`) ou laisser 400 ms supprime le transitoire ; une rafale
+de rendus synchrones ne le supprime pas. Le lab rend en direct tant que `ready` est faux ; les tests et captures
+attendent `prepareImage()`.
+
+**MSAA.** Le renderer garde `antialias: true` par défaut (canevas). Le pipeline exige le MSAA coupé (la copie de
+profondeur de TRAA échoue avec MSAA) : `?aa=off`. Sans `aa=off`, le panneau affiche « indisponible » et désactive
+l'interrupteur ; `setImage({ on: true })` est ignoré.
+
+Réglages (panneau « Image ») : disponibilité, pipeline on/off, TRAA, compensation du décalage dans le verre, réflexions
+d'écran, profondeur de champ, mise au point automatique, mise au point, ouverture, bloom (seuil, intensité), tone mapping.
+Changer un étage reconstruit le graphe (une compilation) ; les nombres sont des uniforms.
+
+| Test | Résultat |
+|---|---|
+| T57 : pipeline à étages coupés (ACES) ≡ rendu direct | PASS, écart max 0 en linéaire ; affichage 8 bits 0 |
+| T58 : alignement du verre (ior 1, décor à damier, TRAA convergée, disque intérieur) | **FAIL** (critère non atteint, seuil inchangé). Compensation active 2,10 % ; forcée à 0 : 1,33 % ; rapport 1,58 (critère < 0,5). Autre passage : 1,68 / 1,85 %, rapport 0,91 |
+| T59 : bloom autour d'un émetteur isolé (luminance 40, pixel 520 ; 101) | PASS, anneau 4–7 px ×1,34 (3,13 → 4,20) ; anneau 9–13 px 0,061 → 0,349 |
+| T42 : lint WGSL, sortie du pipeline ajoutée (SSR, DoF, bloom, TRAA en entrée) | PASS, 0 signalement |
+
+**T58 : analyse (ce qui ne discrimine pas).** Trois mesures de la même zone (disque à 0,7 du rayon, scène « boule »,
+TRAA convergée, 16 frames après 32) :
+- Bruit de référence (sans verre, deux passages) : 0,63 %. Une image TRAA convergée n'est pas reproductible à mieux que
+  cela d'un passage à l'autre.
+- Sans TRAA (aucun décalage, donc aucune compensation nécessaire), verre contre référence : 1,05 %. Le verre à ior 1
+  n'est donc pas transparent au pixel près : environ 1 % d'écart de shading, indépendant de l'alignement.
+- Balayage du facteur de compensation f (f = 1 : compensation exacte) : f = −1 : 1,64 % ; −0,5 : 1,57 % ; 0 : 1,54 % ;
+  0,5 : 1,46 % ; 1 : 1,58 % ; 2 : 1,85 %. Le minimum n'est pas en f = 1 : un décalage de ±½ pixel ne change pas
+  l'erreur au-delà du bruit (0,6 %) et du plancher de shading (1 %).
+Conclusion : ce test ne peut pas établir l'alignement sur cette scène. Pour le faire, il faut réduire le plancher de
+shading (verre sans lumière transmise altérée) ou comparer des contours nets au sous-pixel, pas des moyennes sur un disque.
+Le contrôle mathématique du décalage (ci-dessus) reste la seule preuve directe de la compensation.
+
+**Profondeur de champ (mesure, `dofcheck`).** Netteté locale (écart-type après retrait d'un flou 5 × 5), zone socle :
+0,0060 (coupé) → 0,0021 (ouverture 4) → 0,0011 (ouverture 8). Zone bouteille (corps) : 0,0775 → 0,0606 (ouverture 8),
+ce qui est **inattendu** : le corps devrait rester net. Cause non identifiée (le profil de profondeur des faces avant
+du verre, ou le bruit de l'échantillonnage du bokeh). Le fond (mur lisse) n'est pas mesurable avec cette métrique.
+
+**Points à connaître.**
+- Transitoire : voir « Compilation et frames noires » ; cause identifiée (compilation asynchrone), corrigée par `prepare()`.
+- SSR : `reflectNonMetals = false` (défaut de `SSRNode`) : seuls les métaux (metalness > 0) sont tracés ; le verre
+  (diélectrique) est masqué, le socle aussi (pas de réflexion d'écran). La composition `couleur + reflet` est une
+  approximation (le reflet de repli sur l'environnement s'ajoute à l'éclairage déjà présent, non validé physiquement).
+  Le SSR ne compile pas avec le FXC du Chromium de Playwright sous Windows (le lab reste sur le chemin direct avec
+  `npm test` si l'étage est demandé) ; Chrome (DXC) le compile.
+- Normales en HalfFloat (format par défaut de `PassNode`), sans encodage RG16. Vignettage et grain non faits.
+- AgX éclaircit et désature le liquide (capture) : le choix de tone mapping ne doit pas être figé par défaut sans
+  comparaison à l'image de référence (ACES donne un liquide plus saturé).
+- Mode « Comparer » : chemin direct (sans TRAA), décalage nul.
+- Non vérifié : traînées TRAA en mouvement de caméra (T27 non fait).
+
+**Captures** (`tools/pipeline-shot.mjs`, Chrome DXC, scène « bouteille », givre 0,6, CO₂ 0,4, rétroéclairage 1,5) :
+`shots/pipeline-avant.png` (direct, ACES) et `shots/pipeline-apres.png` (TRAA, bloom, DoF auto, SSR, AgX). L'après :
+capsule et goulot nets, socle plus flou, liquide plus pâle (AgX). Par rapport à l'image 1 de la planche, il manque le
+rouge-brun saturé du liquide, le dégradé rose du fond et le givre texturé ; le halo des hautes lumières reste discret.
+Les écarts de rendu sont à la charge des tickets C13 (étiquette), et du réglage du tone mapping, pas du pipeline.
+
+**Banc** (`src/bench/bench.ts`, lignes « pipeline »), même exécution et `?aa=off`, une passe de 2 lots de 20 frames
+(indicatif, bruit ≈ 0,1–0,2 ms, canevas 2560 × 1440) :
+
+| Configuration | Exécution 1 | Exécution 2 (après rebase) |
+|---|---|---|
+| custom G1 v2.2 (référence) | 0,72 ms | 0,70 ms |
+| + pipeline seul | 0,81 ms | 0,60 ms (sous la référence : bruit) |
+| + TRAA | 0,82 ms | 0,67 ms |
+| + bloom + DoF | 1,63 ms | 1,69 ms |
+| + SSR | 1,60 ms | 1,96 ms |
+
+Coût incrémental indicatif de TRAA + bloom + DoF + SSR : 0,9 à 1,3 ms ; budget de la feuille de route : 2,5 ms.
+La mesure de référence est celle de Claude, dans Chrome.

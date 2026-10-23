@@ -72,12 +72,17 @@ export class Panel {
     }));
   }
 
-  toggle(parent: HTMLElement, label: string, get: Getter<boolean>, set: Setter<boolean>): Control {
+  /** `disabled` (optionnel) : interrupteur grisé et inopérant quand il renvoie vrai. */
+  toggle(parent: HTMLElement, label: string, get: Getter<boolean>, set: Setter<boolean>, disabled?: Getter<boolean>): Control {
     const row = h('label', 'row row-toggle');
     const input = h('input', 'tgl'); input.type = 'checkbox'; input.id = nextId('tgl');
     input.addEventListener('change', () => { set(input.checked); this.refreshAll(); });
     row.append(h('span', 'lbl', label), input);
-    return this.add(parent, wrap(row, () => { input.checked = get(); }));
+    return this.add(parent, wrap(row, () => {
+      input.checked = get();
+      input.disabled = disabled?.() ?? false;
+      row.classList.toggle('off', input.disabled);
+    }));
   }
 
   color(parent: HTMLElement, label: string, get: Getter<string>, set: Setter<string>): Control {

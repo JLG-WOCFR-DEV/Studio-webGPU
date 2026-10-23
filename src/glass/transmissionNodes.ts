@@ -36,6 +36,12 @@ export interface BackdropInputs {
     /** 1 = cible arrière rendue pour ce groupe. */
     enabled: UniformNode<'float', number>;
   } | null;
+  /**
+   * Décalage TRAA de la frame (UV, C16 option C) : null = pas de compensation (passe arrière, graphe v2.6).
+   * Non nul (faces avant) : les lectures du décor capturé (non décalé) sont décalées de −jitter. Avec jitter = 0,
+   * x − 0 = x : résultat identique au bit près.
+   */
+  jitterUV: Node<'vec2'> | null;
   /** Couche de surface (eau, buée) : null = graphe v2.4 inchangé. */
   surface?: { fog: Node<'float'>; lens: Node<'vec3'>; fogRoughness: Node<'float'> } | null;
   /**
@@ -59,6 +65,10 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
 
   return Fn(() => {
     const v = cameraPosition.sub(positionWorld).normalize().toVar('glassV');
+    // UV écran du fragment dans la capture NON décalée : écran − décalage TRAA (0 hors pipeline). Déclaré avant les
+    // branches (piège 1). Sert au fond de repli, à la lecture de profondeur arrière et à la vue de debug 1.
+    const jit = inp.jitterUV;
+    const screenUVTrue = (jit ? vec2(screenUV).sub(jit) : vec2(screenUV)).toVar('glassScreenUVTrue');
 
     // --- Normale de réfraction (distorsion optionnelle, branche sur uniform) -----------------
     const n = vec3(normalWorld).toVar('glassN');
@@ -87,7 +97,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const thickS = float(thickUniformS).toVar('glassThickS');
     const measuredUsed = float(0.0).toVar('glassThickMeasured');
     if (backDepth) {
-      const px = ivec2(clamp(floor(vec2(screenUV).mul(backDepth.size)), vec2(0.0), backDepth.size.sub(1.0)));
+      const px = ivec2(clamp(floor(screenUVTrue.mul(backDepth.size)), vec2(0.0), backDepth.size.sub(1.0)));
       const dBack = backDepth.texture.load(px).r;
       const tm = min(max(dBack.sub(length(positionView)), 0.0), thickUniformS.mul(4.0));
       const on = u.thicknessMode.greaterThan(0.5).and(backDepth.enabled.greaterThan(0.5)).and(dBack.greaterThan(0.0));
@@ -110,14 +120,16 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       const clip = cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(exit, 1.0)));
       const ndc = clip.xy.div(clip.w);
       const uv = ndc.mul(0.5).add(0.5);
-      return vec2(uv.x, uv.y.oneMinus()); // convention WebGPU (y vers le bas), identique au natif
+      const uvRaw = vec2(uv.x, uv.y.oneMinus()); // convention WebGPU (y vers le bas), identique au natif
+      // Projection décalée (TRAA) → UV de la capture non décalée. Sans décalage : uvRaw − 0 = uvRaw (bit à bit).
+      return jit ? uvRaw.sub(jit) : uvRaw;
     };
 
     // Fondu vers l'UV écran (toujours dans l'image) quand le rayon réfracté approche du bord.
     const edgeFade = (uvR: Node<'vec2'>): Node<'vec2'> => {
       const e = min(min(uvR.x, uvR.y), min(uvR.x.oneMinus(), uvR.y.oneMinus()));
       const w = clamp(e.div(max(u.uvMargin, 1e-4)), 0.0, 1.0);
-      return clamp(mix(vec2(screenUV), uvR, w), vec2(0.0), vec2(1.0));
+      return clamp(mix(screenUVTrue, uvR, w), vec2(0.0), vec2(1.0));
     };
 
     // --- Milieu composite (C10), faces avant seulement -----------------------------------------
@@ -263,7 +275,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     }
 
     // --- Vues de debug (lab) ---------------------------------------------------------------
-    If(u.debugView.equal(1), () => { out.assign(vec4(abs(uvG.sub(screenUV)).mul(50.0), 0.0, 1.0)); });
+    If(u.debugView.equal(1), () => { out.assign(vec4(abs(uvG.sub(screenUVTrue)).mul(50.0), 0.0, 1.0)); });
     If(u.debugView.equal(2), () => { out.assign(vec4(vec3(lod.div(max(mipCount.sub(1.0), 1.0))), 1.0)); });
     If(u.debugView.equal(3), () => { out.assign(vec4(T, 1.0)); });
     If(u.debugView.equal(4), () => { out.assign(vec4(acc, 1.0)); });
