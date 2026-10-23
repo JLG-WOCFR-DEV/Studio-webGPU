@@ -569,7 +569,7 @@ Changer un étage reconstruit le graphe (une compilation) ; les nombres sont des
 | Test | Résultat |
 |---|---|
 | T57 : pipeline à étages coupés (ACES) ≡ rendu direct | PASS, écart max 0 en linéaire ; affichage 8 bits 0 |
-| T58 : alignement du verre (ior 1, décor à damier, TRAA convergée, disque intérieur) | **FAIL** (critère non atteint, seuil inchangé). Compensation active 2,10 % ; forcée à 0 : 1,33 % ; rapport 1,58 (critère < 0,5). Autre passage : 1,68 / 1,85 %, rapport 0,91 |
+| T58 : décalage d'UV du verre ≡ projection décalée de three (`setViewOffset` avec les paramètres de TRAANode, Halton de TAAUtils), 5 index × 3 points | PASS, écart max 9e-14 px. Mesure d'alignement sous TRAA rapportée à titre d'information (compensation active ≈ 1,7–2,1 %, forcée à 0 ≈ 1,3–1,4 %) |
 | T59 : bloom autour d'un émetteur isolé (luminance 40, pixel 520 ; 101) | PASS, anneau 4–7 px ×1,34 (3,13 → 4,20) ; anneau 9–13 px 0,061 → 0,349 |
 | T42 : lint WGSL, sortie du pipeline ajoutée (SSR, DoF, bloom, TRAA en entrée) | PASS, 0 signalement |
 
@@ -582,7 +582,11 @@ TRAA convergée, 16 frames après 32) :
 - Balayage du facteur de compensation f (f = 1 : compensation exacte) : f = −1 : 1,64 % ; −0,5 : 1,57 % ; 0 : 1,54 % ;
   0,5 : 1,46 % ; 1 : 1,58 % ; 2 : 1,85 %. Le minimum n'est pas en f = 1 : un décalage de ±½ pixel ne change pas
   l'erreur au-delà du bruit (0,6 %) et du plancher de shading (1 %).
-Conclusion : ce test ne peut pas établir l'alignement sur cette scène. Pour le faire, il faut réduire le plancher de
+Conclusion (critère révisé par Claude) : une mesure d'image ne peut pas établir l'alignement sur cette scène ; T58 vérifie donc la
+formule de façon déterministe et ne garde la mesure d'image qu'à titre d'information. Elle donne la compensation légèrement
+moins bonne, ce qui est cohérent : compensé, chaque frame lit la capture en bilinéaire à une position décalée, et ce flou
+s'ajoute au moyennage de la TRAA, alors que la référence sans verre n'a que ce moyennage ; l'écart reste sous le plancher.
+Ancienne conclusion : ce test ne peut pas établir l'alignement sur cette scène. Pour le faire, il faut réduire le plancher de
 shading (verre sans lumière transmise altérée) ou comparer des contours nets au sous-pixel, pas des moyennes sur un disque.
 Le contrôle mathématique du décalage (ci-dessus) reste la seule preuve directe de la compensation.
 

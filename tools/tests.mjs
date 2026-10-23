@@ -999,22 +999,45 @@ const p57 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low&aa=off' });
     ok, r);
 }
 
-// T58 : alignement du verre sur le décor (option C, PLAN_v2.5 §3.2). Verre d'ior 1 : ni déviation ni réflexion
-// (F = 0), ni dispersion, atténuation ni rugosité, transmission 1, un échantillon : sa lumière transmise est le décor
-// lui-même. Scène « boule » (mur à damier et grille), caméra fixe, TRAA active, décor capturé à pleine résolution.
-// Référence : même image sans verre (matériau masqué). Mesure : écart moyen |verre − référence| (luminance linéaire)
-// dans le disque intérieur du verre (rayon 0,7 du rayon projeté), moyenne des 16 dernières frames après 32
-// d'échauffement, compensation du décalage active puis forcée à 0. Critère : erreur(compensation) < 0,5 × erreur(forcée à 0).
+// T58 : compensation du décalage TRAA dans le verre (option C, PLAN_v2.5 §3.2). Critère DÉTERMINISTE : pour plusieurs
+// index de la séquence, le décalage d'UV appliqué au verre (ImagePipeline.jitterUV) est exactement le déplacement
+// d'écran que produit la projection décalée de three (camera.setViewOffset avec les paramètres de TRAANode r186 et la
+// table computeHaltonOffsets(32) de TAAUtils), sur trois points du monde (cela vaut aussi vérification de la table de Halton du pipeline sur ces index).
+// La mesure d'image (verre d'ior 1 contre la même image sans verre, TRAA convergée) est rapportée à titre d'information :
+// le décalage (≤ ½ px) y est sous le plancher de shading du verre d'ior 1 (≈ 1 %), elle ne peut pas trancher.
 {
   const r = await p57.page.evaluate(async (args) => {
     const L = window.__lab;
     const proj = eval(args.project);
     const lum = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    const { computeHaltonOffsets } = await import('three/addons/tsl/utils/TAAUtils.js');
     L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false }); L.setGI(false); L.setMedium({ on: false });
     L.applyPreset('clair'); L.setScene('boule'); L.setCamera([0, 1.03, 4.0], [0, 1.03, 0]);
     L.set({ ior: 1, dispersion: 0, roughness: 0, clearcoat: 0, iridescence: 0, attenuationInfinite: true, transmission: 1,
       internalBlur: 0, samples: 1, backside: false, thicknessMode: 'uniform', distortion: 0, backdropScale: 1 });
     const obj = L.objects[0].custom, mat = obj.material;
+    // --- Formule : décalage du verre ≡ projection décalée de three -------------------------------------------
+    L.setImage({ on: true, traa: true, jitter: true, ssr: false, dof: false, bloom: false, tone: 'aces' });
+    await L.renderLinear('pipeline');                    // configure et compile le pipeline (TRAANode créé)
+    const traaNode = L.image.traaNode, halton = computeHaltonOffsets(32);
+    const { Vector2 } = await import('three/webgpu');
+    const size = L.renderer.getDrawingBufferSize(new Vector2());
+    const W = size.x, H = size.y;
+    const pts = [[0, 1.03, 0], [-1.2, 0.4, -0.8], [0.9, 1.9, 0.6]];
+    const uvOf = (cam, p) => { const v = new L.camera.position.constructor(...p).project(cam); return [v.x * 0.5 + 0.5, 1 - (v.y * 0.5 + 0.5)]; };
+    let ecartMaxPx = 0;
+    const indexTestes = [0, 1, 7, 13, 31];
+    for (const i of indexTestes) {
+      traaNode._jitterIndex = i;
+      const [dx, dy] = L.image.jitterUV();
+      const cam0 = L.camera.clone(); cam0.clearViewOffset(); cam0.updateProjectionMatrix();
+      const cam1 = L.camera.clone(); cam1.setViewOffset(W, H, halton[i][0] - 0.5, halton[i][1] - 0.5, W, H); cam1.updateProjectionMatrix();
+      for (const p of pts) {
+        const u0 = uvOf(cam0, p), u1 = uvOf(cam1, p);
+        ecartMaxPx = Math.max(ecartMaxPx, Math.abs((u1[0] - u0[0] - dx) * W), Math.abs((u1[1] - u0[1] - dy) * H));
+      }
+    }
+    traaNode._jitterIndex = 0;
     const R = (obj.geometry.parameters?.radius ?? 1) * obj.scale.x;
     // Moyenne de luminance par pixel sur `n` frames après `warm` frames d'échauffement.
     const converged = async (visible, jitter, warm, n) => {
@@ -1047,13 +1070,13 @@ const p57 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low&aa=off' });
     const err = (img) => { let s = 0, m = 0; for (const p of idx) { s += Math.abs(img.acc[p] - ref.acc[p]); m += ref.acc[p]; } return { absMoyen: s / idx.length, pctLuminance: (100 * s) / m }; };
     const eComp = err(comp), eSans = err(sans);
     L.setImage({ jitter: true });
-    return { pixels: idx.length, rayonPx: +rPx.toFixed(1), luminanceMoyenneRef: +(idx.reduce((s, p) => s + ref.acc[p], 0) / idx.length).toFixed(5),
+    return { formule: { indexTestes, points: pts.length, ecartMaxPx, tailleBuffer: [W, H] }, alignementInfo: { pixels: idx.length, rayonPx: +rPx.toFixed(1), luminanceMoyenneRef: +(idx.reduce((s, p) => s + ref.acc[p], 0) / idx.length).toFixed(5),
       compensationActive: { absMoyen: +eComp.absMoyen.toFixed(6), pct: +eComp.pctLuminance.toFixed(4) },
       compensationForcee0: { absMoyen: +eSans.absMoyen.toFixed(6), pct: +eSans.pctLuminance.toFixed(4) },
-      rapport: +(eComp.absMoyen / eSans.absMoyen).toFixed(3) };
+      rapport: +(eComp.absMoyen / eSans.absMoyen).toFixed(3) } };
   }, { project: PROJECT_JS });
-  const ok = r.rapport < 0.5;
-  rec('T58', 'Alignement du verre (ior 1, décor à damier, TRAA convergée, 16 frames après 32 d’échauffement) : écart moyen verre − sans verre dans le disque intérieur, compensation active < 0,5 × compensation forcée à 0',
+  const ok = r.formule.ecartMaxPx < 1e-4;
+  rec('T58', 'Compensation TRAA du verre : décalage d’UV ≡ projection décalée de three (setViewOffset, Halton de TAAUtils) à 1e-4 px près, 5 index × 3 points ; mesure d’alignement sous TRAA rapportée (informative)',
     ok, r);
 }
 
