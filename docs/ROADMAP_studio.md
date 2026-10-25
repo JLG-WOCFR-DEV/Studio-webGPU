@@ -96,7 +96,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C15 | Flaque et socle mouillé | M3 | S | fusionné après une retouche (lueur du rétroéclairage, vraies coulures jusqu'au socle) ; T56, T56b |
 | C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | fusionné après une retouche (mise au point auto, préchauffage) ; T58 repris par Claude (formule) ; frame complète < 0,9 ms en 1440p (Chrome 155) |
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
-| C18 | Page démo « Studio » | M5 | M | après tout |
+| C18 | Page démo « Studio » | M5 | M | fusionné après une retouche ; reprise par Claude (cyclorama élargi, S5 réel) ; 52/52 ; page 0,9–1,5 ms en 1440p, 1,5–2,1 ms en 4K (Chrome 155) |
 | C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | ticket rédigé ; à lancer après la fusion de C18 (mêmes `build.mjs`, `bench.ts`, `README.md`) |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
@@ -147,3 +147,20 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   de la référence ; elle sature vite (beaucoup de coulures sous givre 0,6).
 - Un quatrième critère de ticket corrigé (T61) : l'ordre bas > milieu > haut porte sur la lueur ajoutée.
 - Reste : C18 (page démo, réglages d'ensemble : teinte du liquide, givre plus rosé, densité des bulles, flaque, tone mapping).
+
+### Revue C18 : M5 atteint
+- Page `dist/studio.html` : panneau « LIVE STUDIO » (givre, CO₂, rétroéclairage), boucle de 8 plans en 30 s, démarrage
+  « sortie du frigo », ombre du soleil réactivée (l'avertissement venait d'un redimensionnement pendant la compilation).
+- Retouche demandée : givre trop laiteux et rose, liquide trop clair, lueur de la mousse, cadrages hors décor, flaque, S1
+  sous FXC. Reprise par Claude : le S5 de la retouche cherchait la couleur exacte du fond, qui n'apparaît jamais après
+  tone mapping (test vide) ; avec un fond vert, le fond était visible sur 17 échantillons de la boucle. Cyclorama élargi à
+  60 m pour la page (option `cycloramaWidth`, 16 m par défaut) : 0 pixel en 640×360, 1280×560 et 390×844.
+- Perf (Chrome 155, lots en temps simulé) : 0,9 à 1,5 ms par image en 1440p, 1,5 à 2,1 ms en 4K : 60 i/s tenus largement.
+- Écarts restants à la référence : gouttes et coulures moins présentes, verre plus mat ; surface du liquide encore orange
+  vue de dessus (plan 5) ; flaque en anneau mince ; encre un peu grise.
+- Environnement de test (préexistant, hors C18) : T52 échoue avec Chrome 155 (DXC et SwiftShader), passe avec le Chromium
+  de Playwright (empreinte « décalque posé désactivé » ≠ « absent » après une première pose : état qui fuit d'un rendu à
+  l'autre) ; le Chromium de Playwright ne trouve plus d'adaptateur SwiftShader (« No available adapters ») : la suite
+  SwiftShader se lance avec `PW_CHROMIUM` (Chrome 155). Suites : FXC 52/52, Chrome 155 GPU 51/52, Chrome 155
+  SwiftShader 51/52 (T52 seul).
+- Suite : C19 (typographie en cartes) peut partir.
