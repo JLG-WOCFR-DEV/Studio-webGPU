@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Studio : bouteille givrée</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+  /* Page Studio : la scène occupe tout le cadre, le panneau LIVE STUDIO est discret, en bas. */
+  :root {
+    color-scheme: dark;
+    --bg: #b67971;             /* fond de repli : le cyclorama rose du studio */
+    --ink: #f4eeea;
+    --muted: #c9b3ad;
+    --accent: #e0303a;         /* rouge du voyant et des curseurs */
+    --glass: rgba(24, 16, 16, .58);
+    --line: rgba(255, 255, 255, .14);
+    --font-ui: "Archivo", "Helvetica Neue", Arial, system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font-ui); overflow: hidden; }
+  #canvas-host, #canvas-host canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(460px, calc(100% - 32px)); text-align: center;
+            font: 400 14px/1.5 var(--font-ui); color: var(--ink); background: rgba(24, 16, 16, .85); border: 1px solid var(--line); padding: 16px 18px; border-radius: 4px; }
+
+  /* Panneau LIVE STUDIO : bande translucide en bas, trois colonnes (libellé à gauche, valeur à droite, curseur dessous). */
+  .live { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+          width: min(560px, calc(100% - 32px)); box-sizing: border-box; padding: 10px 16px 12px; border-radius: 6px;
+          background: var(--glass); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line);
+          display: grid; gap: 8px; user-select: none; }
+  .live-head { display: flex; align-items: center; gap: 8px; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .ctls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .ctl { display: grid; gap: 6px; min-width: 0; }
+  .ctl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .ctl label { font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctl output { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+  .rng { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; background: transparent; margin: 0; cursor: pointer; --t: 0; }
+  .rng::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: linear-gradient(to right, var(--accent) calc(var(--t) * 100%), rgba(255, 255, 255, .28) calc(var(--t) * 100%)); }
+  .rng::-moz-range-track { height: 2px; background: rgba(255, 255, 255, .28); }
+  .rng::-moz-range-progress { height: 2px; background: var(--accent); }
+  .rng::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: none; margin-top: -4px; }
+  .rng::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: none; }
+  .rng:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
+
+  @media (max-width: 560px) {
+    .live { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 8px 12px 10px; gap: 6px; width: calc(100% - 20px); }
+    .ctls { gap: 10px; }
+    .ctl-top { flex-direction: column; align-items: flex-start; gap: 3px; }
+    .ctl label { font-size: 9.5px; letter-spacing: .04em; }
+    .ctl output { font-size: 10.5px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .rec { box-shadow: none; } }
+</style>
+<!--IMPORTMAP-->
+<main id="viewport">
+  <div id="canvas-host" aria-label="Bouteille givrée, vue 3D"></div>
+  <div class="status" id="status">Initialisation WebGPU…</div>
+  <section class="live" aria-label="Réglages en direct">
+    <div class="live-head"><span class="rec" aria-hidden="true"></span><span>LIVE STUDIO</span></div>
+    <div class="ctls">
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-frost">Givre</label><output id="v-frost" for="c-frost">40 %</output></div>
+        <input class="rng" id="c-frost" type="range" min="0" max="1" step="0.01" value="0.4">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-co2">CO₂</label><output id="v-co2" for="c-co2">80 %</output></div>
+        <input class="rng" id="c-co2" type="range" min="0" max="1" step="0.01" value="0.8">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-backlight">Rétroéclairage</label><output id="v-backlight" for="c-backlight">1.00</output></div>
+        <input class="rng" id="c-backlight" type="range" min="0" max="2" step="0.01" value="1">
+      </div>
+    </div>
+  </section>
+</main>
+<!--SCRIPT-->
+</body>
+</html>

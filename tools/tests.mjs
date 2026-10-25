@@ -1573,6 +1573,84 @@ await p57.browser.close();
     { parScene, signalements });
 }
 
+// ------------------------------------------------------------------ Page Studio (C18)
+// Page dist/studio.html (src/studio/main.ts). Temps simulé : advance/seek/wheel de __studio, sans horloge murale.
+// Comparaisons dans la même page (jamais une empreinte figée).
+{
+  const pS = await open({ w: 640, h: 360, qs: '?nots&noloop', file: 'studio.html' });
+  const sl = pS.page;
+  // S1 : chargement sans erreur WebGPU, rendu non plat.
+  const s1 = await sl.evaluate(async () => {
+    const S = window.__studio;
+    const status = document.getElementById('status');
+    // Deux frames : la première lecture après le chargement est plate (mesuré ; cause non trouvée, voir README).
+    S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone();
+    S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone();
+    const img = await window.__readCanvas(); const bin = atob(img.b64);
+    const cols = new Set(); for (let i = 0; i < bin.length; i += 4 * 97) cols.add(bin.slice(i, i + 3));
+    return {
+      pret: document.documentElement.dataset.ready === '1', statutCache: status.hidden, webgpu: !!S.renderer.backend.isWebGPUBackend,
+      couleursDistinctes: cols.size, pipeline: S.bs.image.ready,
+    };
+  });
+  const erreursS1 = pS.logs.filter((l) => /pageerror|\[error\]/.test(l));
+  rec('S1', 'Page Studio : se charge sans erreur WebGPU (backend WebGPU, pipeline prêt, aucune erreur de page), rendu non plat',
+    s1.pret && s1.statutCache && s1.webgpu && s1.pipeline && s1.couleursDistinctes > 8 && erreursS1.length === 0, { ...s1, erreurs: erreursS1.slice(0, 3) });
+
+  // S2 : les trois curseurs pilotent leurs uniforms (valeur et affichage ; givre : uniform de la surface et paramètre).
+  const s2 = await sl.evaluate(async () => {
+    const S = window.__studio, B = S.bs;
+    S.seek(5);                                  // après le givre à la sortie du frigo (3 s)
+    const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
+    const out = {};
+    set('c-frost', 0.9); S.advance(0.1, 0.1);
+    out.givre = { params: B.wet.params.frost, uniform: B.wet['frostU'].value, texte: document.getElementById('v-frost').textContent };
+    set('c-co2', 0.2);
+    out.co2 = { bulles: B.bubbles.CO2, texte: document.getElementById('v-co2').textContent };
+    set('c-backlight', 0.5);
+    out.retroeclairage = { intensite: B.stage.backlight.intensity, texte: document.getElementById('v-backlight').textContent };
+    return out;
+  });
+  rec('S2', 'Trois curseurs (givre, CO₂, rétroéclairage) : la valeur atteint l’uniform ou le paramètre correspondant et son affichage',
+    Math.abs(s2.givre.params - 0.9) < 1e-6 && Math.abs(s2.givre.uniform - 0.9) < 1e-6 && s2.givre.texte === '90 %'
+    && Math.abs(s2.co2.bulles - 0.2) < 1e-6 && s2.co2.texte === '20 %'
+    && Math.abs(s2.retroeclairage.intensite - 0.5) < 1e-6 && s2.retroeclairage.texte === '0.50', s2);
+
+  // S3 : chorégraphie en temps simulé : pose différente à t = 0 et t = 15 s ; l'avance réelle (pas de 0,1 s) suit la spline.
+  const s3 = await sl.evaluate(async () => {
+    const S = window.__studio;
+    const p0 = S.seek(0).p, p15 = S.seek(15).p;
+    const ecart = Math.hypot(p0[0] - p15[0], p0[1] - p15[1], p0[2] - p15[2]);
+    S.seek(0); S.advance(15, 0.1);
+    const suivi = S.camera.position.toArray(), attendu = S.poseAt(15).p;
+    const erreur = Math.hypot(suivi[0] - attendu[0], suivi[1] - attendu[1], suivi[2] - attendu[2]);
+    return { t0: p0, t15: p15, ecart, erreurSuivi: erreur };
+  });
+  rec('S3', 'Chorégraphie : position de caméra différente à t = 0 et t = 15 s simulées ; après 15 s d’avance simulée, la caméra suit la spline',
+    s3.ecart > 1 && s3.erreurSuivi < 1e-3, s3);
+
+  // S4 : une interaction (molette, comme l'orbite) suspend la chorégraphie 10 s simulées, puis elle reprend (fondu).
+  const s4 = await sl.evaluate(async () => {
+    const S = window.__studio;
+    S.seek(5); S.wheel(120);
+    const fin = S.suspendedUntil;
+    S.advance(1, 0.1);
+    const a = S.camera.position.toArray();
+    S.advance(4, 0.1);                          // t = 10 s, suspension jusqu'à 15 s
+    const b = S.camera.position.toArray();
+    const suivant = S.poseAt(S.simT).p;
+    const immobile = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const ecartChoregraphie = Math.hypot(b[0] - suivant[0], b[1] - suivant[1], b[2] - suivant[2]);
+    S.advance(8, 0.1);                          // t = 18 s : reprise terminée
+    const repris = S.camera.position.toArray(), attendu = S.poseAt(S.simT).p;
+    const erreurReprise = Math.hypot(repris[0] - attendu[0], repris[1] - attendu[1], repris[2] - attendu[2]);
+    return { fin, immobile, ecartChoregraphie, erreurReprise };
+  });
+  rec('S4', 'Une interaction suspend la chorégraphie 10 s (caméra immobile pendant la suspension, la spline ne la déplace pas), puis elle reprend',
+    Math.abs(s4.fin - 15) < 1e-9 && s4.immobile < 1e-3 && s4.ecartChoregraphie > 0.3 && s4.erreurReprise < 1e-3, s4);
+  await pS.browser.close();
+}
+
 const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);

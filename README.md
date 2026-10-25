@@ -775,3 +775,27 @@ La pente de l'eau utilise la métrique du plus grand parallèle (0,779 m, C12) e
 le texte devient flou ; les petits caractères ne se lisent qu'en gros plan. La couleur de l'encre (lumière studio) est
 grise (Y ≈ 0,15 linéaire) : le blanc de la référence est plus franc. Le repli de police change selon la machine (Segoe Script
 sous Windows). Décalque limité à la scène « bouteille ».
+
+## Page Studio (C18, `src/studio/`)
+
+Page plein cadre de la bouteille givrée : décor, verre, liquide, givre, étiquette, bulles, flaque et pipeline d'image
+(TRAA, profondeur de champ, bloom, réflexions d'écran). Panneau « LIVE STUDIO » : Givre, CO₂ et Rétroéclairage. La caméra
+suit une chorégraphie de 30 s (8 plans, splines de Catmull-Rom) ; une interaction la suspend 10 s simulées.
+
+- **Construire** : `node tools/build.mjs` produit `dist/studio.html` (three local) et `dist/studio-artifact.html` (CDN).
+- **Ouvrir** : `dist/studio.html` servi par `node tools/serve.mjs . 5181` (puis `http://localhost:5181/dist/studio.html`).
+  Ajouter `?noloop` pour figer la page (les tests et la capture avancent le temps simulé eux-mêmes).
+- **Mesurer** : banc `dist/bench-local.html?aa=off`, configuration « studio complet (tout actif, scène animée) », en
+  2560×1440 puis 3840×2160 (menu de résolution). `?aa=off` est requis : le pipeline exige le MSAA du canevas coupé.
+- **Capturer** : `node tools/studio-demo-shot.mjs` (son propre serveur, port 5181 par défaut, arrêté à la fin) écrit
+  `shots/dbg-studio-30s.webm` (30 s simulées à 30 i/s, non versionné) et `shots/studio-plans.png` (les 8 plans).
+- **Tests** : `tools/tests.mjs`, S1–S4 (chargement sans erreur WebGPU, curseurs → uniforms, caméra à t = 0 et 15 s,
+  suspension par interaction). Comparaisons dans la même page.
+
+Réglages d'ensemble : `STUDIO_DEFAULTS` dans `src/studio/assemble.ts` (liquide plus ambré, verre à teinte rosée pour un
+givre rosé, bulles à CO₂ 0,8, encre à 1,35, flaque initiale 0). Ils ne changent aucun défaut du lab ni du graphe du verre.
+
+Limites : pas d'ombre portée du soleil (la carte d'ombre provoque « ShadowDepthTexture détruite » à la compilation du
+pipeline sur la page, absent du lab : cause non trouvée) ; les deux premières frames après une reconfiguration du
+pipeline sont plates (mesuré), d'où le préchauffage de trois frames. Une profondeur de champ d'ouverture 4 (défaut du
+lab) rendait l'image plate à 1 à 2 m de la cible : l'ouverture de la page est 1,5.

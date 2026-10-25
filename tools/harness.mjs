@@ -92,7 +92,8 @@ export function writePNG(path, w, h, rgba) {
   fs.writeFileSync(path, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
-export async function open({ w = 960, h = 540, qs = '?nots&noloop' } = {}) {
+/** `file` : page de dist/ (local.html par défaut ; studio.html pour la page Studio). */
+export async function open({ w = 960, h = 540, qs = '?nots&noloop', file = 'local.html' } = {}) {
   const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   await page.addInitScript(initScript);
@@ -100,7 +101,7 @@ export async function open({ w = 960, h = 540, qs = '?nots&noloop' } = {}) {
   const t0 = Date.now();
   page.on('console', (m) => { const t = m.text(); if (!/TUNNEL|404|experimental/.test(t)) logs.push(`${((Date.now() - t0) / 1000).toFixed(1)}s [${m.type()}] ${t.slice(0, 400)}`); });
   page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
-  await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/local.html` + qs);
+  await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/${file}` + qs);
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 300000 });
   return { browser, page, logs };
 }

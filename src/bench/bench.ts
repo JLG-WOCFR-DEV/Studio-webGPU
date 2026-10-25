@@ -14,10 +14,11 @@ import { createBottle } from '../studio/bottle.js';
 import { Bubbles } from '../studio/bubbles.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
+import { buildBottleScene, type BottleScene } from '../studio/assemble.js';
 import { TorusKnotGeometry } from 'three/webgpu';
 import { Vector3 } from 'three/webgpu';
 
-interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; medium?: boolean; scatter?: boolean; image?: Partial<ImageFlags> }
+interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; medium?: boolean; scatter?: boolean; image?: Partial<ImageFlags>; studio?: boolean }
 
 let W = 2560, H = 1440;
 // v2 : pas de timestamp queries (elles ignorent copies de framebuffer et mips, et l'attente par frame laisse
@@ -67,8 +68,20 @@ let bubbles: Bubbles | null = null;
 const manager = new BackdropManager(renderer);
 const image = new ImagePipeline(renderer, scene, camera);
 let meshes: Mesh[] = [];
+// Studio complet (C18) : la scène de la page Studio (décor, verre, givre, étiquette, bulles, flaque, pipeline) dans sa propre
+// scène et caméra (le reste du banc n'en dépend pas). Construite à la première configuration « studio ».
+const studioScene = new Scene();
+const studioCam = new PerspectiveCamera(30, W / H, 0.1, 100);
+studioCam.position.set(1.5, 1.1, 2.1); studioCam.lookAt(0, 0.5, 0);
+let studio: BottleScene | null = null;
+const STUDIO_TARGET = new Vector3(0, 0.5, 0);
 
 function setup(c: Cfg): void {
+  if (c.studio) {
+    studio ??= buildBottleScene(renderer, studioScene, studioCam, { wetSize: 1024 });
+    studioCam.aspect = W / H; studioCam.updateProjectionMatrix();
+    return;
+  }
   manager.options.shareClean = c.share;
   manager.options.maxMipLevels = c.maxMip;
   for (const g of [...manager.groups]) manager.removeGroup(g);
@@ -122,6 +135,13 @@ scheduler.add('ombres', { enabled: () => !!cur?.shadows, run: () => { key.shadow
 scheduler.add('gi', { enabled: () => !!cur?.gi, converged: () => gi.converged, run: () => gi.update(scene, key) });
 scheduler.add('caustiques', { enabled: () => !!cur?.caustics, converged: () => (caustics as unknown as { converged?: boolean }).converged ?? true, run: () => caustics.update(scene, key) });
 function frame(c: Cfg): void {
+  if (c.studio && studio) {
+    // Scène animée : surface mouillée, coulures, flaque et bulles avancent d'une frame de 1/60 s à chaque rendu.
+    studio.simulate(1 / 60, studioCam, renderer.domElement.height);
+    studio.image.dofFocus.value = studioCam.position.distanceTo(STUDIO_TARGET);
+    studio.render(studioScene, studioCam);
+    return;
+  }
   cur = c;
   scheduler.forceAll = !c.static;
   scheduler.run();
@@ -142,6 +162,12 @@ function frame(c: Cfg): void {
 /** Couverture écran réelle (fraction de pixels couverts par le verre), estimée par projection des sphères. */
 function coverage(c: Cfg): number {
   if (c.mode === 'none') return 0;
+  if (c.studio && studio) {
+    // Silhouette de la bouteille (rayon × hauteur en pixels) : la scène studio n'a pas de sphère de référence.
+    const d = studioCam.position.distanceTo(STUDIO_TARGET);
+    const k = (H / 2) / (d * Math.tan((studioCam.fov * Math.PI / 180) / 2));
+    return Math.min(1, (2 * studio.bottle.radius * k) * (studio.bottle.height * k) / (W * H));
+  }
   const d = camera.position.distanceTo(meshes[0]!.position);
   const rPx = c.radius / (d * Math.tan((camera.fov * Math.PI / 180) / 2)) * (H / 2);
   return Math.min(1, (c.G * Math.PI * rPx * rPx) / (W * H));
@@ -157,6 +183,7 @@ async function sample(acc: Acc, batches = 3, n = 60): Promise<void> {
   setup(c);
   acc.coverage = coverage(c); // calculée sur la scène de CETTE configuration
   await renderer.compileAsync(scene, camera);
+  if (c.studio) await studio?.prepare();
   const t0 = performance.now();
   while (performance.now() - t0 < (n >= 20 ? 400 : 0)) { for (let i = 0; i < 10; i++) frame(c); await queue.onSubmittedWorkDone(); }
   for (let b = 0; b < batches; b++) {
@@ -215,6 +242,9 @@ const CFGS: Cfg[] = [
   { ...base, name: 'custom G1 v2.2 + pipeline + TRAA', image: { traa: true } },
   { ...base, name: 'custom G1 v2.2 + pipeline + TRAA + bloom + DoF', image: { traa: true, bloom: true, dof: true } },
   { ...base, name: 'custom G1 v2.2 + pipeline + TRAA + bloom + DoF + SSR', image: { traa: true, bloom: true, dof: true, ssr: true } },
+  // Studio complet (C18) : page Studio entière (décor, verre, givre, étiquette, bulles, flaque, TRAA, DoF, bloom, SSR), scène
+  // animée. À mesurer en ?aa=off (le pipeline exige le MSAA coupé), en 2560×1440 puis en 3840×2160.
+  { ...base, name: 'studio complet (tout actif, scène animée)', mode: 'custom', studio: true },
 ];
 
 type Row = ReturnType<typeof summarize>;
