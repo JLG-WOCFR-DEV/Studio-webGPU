@@ -52,3 +52,18 @@ const spage = (base) => stpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!-
 fs.writeFileSync('dist/studio.html', spage('/node_modules/three'));
 fs.writeFileSync('dist/studio-artifact.html', spage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
 console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');
+
+// Page typographie en cartes volantes (C19) → dist/type.html (three local, tests et captures) et dist/type-artifact.html (CDN).
+// Polices Google chargées à l'exécution (balise <link> du modèle) : aucun fichier de police dans le dépôt.
+await build({
+  entryPoints: ['src/type/main.ts'],
+  bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/type.js',
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*'],
+  minify: process.argv.includes('--min'), legalComments: 'none', logLevel: 'warning',
+});
+const tjs = fs.readFileSync('dist/type.js', 'utf8');
+const ttpl = fs.readFileSync('src/type/index.template.html', 'utf8');
+const tpage = (base) => ttpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${tjs}\n</script>`);
+fs.writeFileSync('dist/type.html', tpage('/node_modules/three'));
+fs.writeFileSync('dist/type-artifact.html', tpage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
+console.log('type', (tjs.length / 1024).toFixed(1), 'KiB');

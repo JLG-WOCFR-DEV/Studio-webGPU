@@ -2,6 +2,7 @@
 // Toutes les mesures numériques sont faites en LINÉAIRE (cible HalfFloat, avant tone mapping).
 import { open, FXC_FALLBACK } from './harness.mjs';
 import { lintWGSL } from './wgsl-lint.mjs';
+import { runTypeTests } from './tests-type.mjs';
 import fs from 'node:fs';
 
 const { browser, page, logs } = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
@@ -1679,7 +1680,11 @@ await p57.browser.close();
   await pS.browser.close();
 }
 
-const pageErrors = logs.filter((l) => /pageerror|\[error\]/.test(l));
+// ------------------------------------------------------------------ Typographie en cartes volantes (C19)
+// Tests T70–T75 et lint T42b : tools/tests-type.mjs (pages dist/type.html, comparaisons dans la même page).
+const typoLogs = await runTypeTests((id, name, pass, detail) => rec(id, name, pass, detail));
+
+const pageErrors = [...logs, ...typoLogs].filter((l) => /pageerror|\[error\]/.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);
 if (results.some((r) => !r.pass)) process.exitCode = 1;
