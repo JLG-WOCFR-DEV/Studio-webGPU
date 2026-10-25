@@ -66,6 +66,27 @@ export interface StageOptions {
   background?: ColorRepresentation;
   /** Largeur du cyclorama (m), ouvert sur les côtés : à élargir pour les plans de biais. Défaut 16. */
   cycloramaWidth?: number;
+  /** Aspect du film d'eau de la flaque (C20). Absent ou valeurs par défaut : celui de C15, au bit près. */
+  puddle?: PuddleLook;
+}
+
+/**
+ * Aspect du film d'eau (C20). Chaque champ absent garde la valeur de C15 : bord net (demi-largeur 6 mm), rugosité 0,04,
+ * albédo 0,6, liseré du ménisque 12 mm de large à gain 1 ; `specular` (absent) ne touche pas au socle.
+ */
+export interface PuddleLook {
+  /** Demi-largeur (m) de la transition du bord mouillé : plus grande, bord plus doux. Défaut 0,006. */
+  edge?: number;
+  /** Rugosité du film (0–1). Défaut 0,04. */
+  roughness?: number;
+  /** Albédo du film (facteur sur la couleur du socle). Défaut 0,6. */
+  albedo?: number;
+  /** Demi-largeur (m) du liseré lumineux du ménisque et de la lueur du rétroéclairage. Défaut 0,012. */
+  rimWidth?: number;
+  /** Gain du liseré (1 : valeur de C15). */
+  rimGain?: number;
+  /** Intensité spéculaire du film (0–1 et plus) : reflets du socle et des boîtes. Absent : pas de changement. */
+  specular?: number;
 }
 
 export interface Backlight {
@@ -204,7 +225,13 @@ const cellHash = (c: Node<'vec2'>, k: number) => fract(sin(dot(c, vec2(127.1 + k
  * Flaque et socle mouillé (C15) : uniformes de groupe de rendu (rayon, présence, densité des gouttelettes), matériau
  * du socle et quad de lecture. Le volume est la seule variable d'état ; tout le reste se déduit de lui.
  */
-function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>): { puddle: Puddle; dispose(): void } {
+function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>, look: PuddleLook): { puddle: Puddle; dispose(): void } {
+  // Aspect (C20) : valeurs de C15 par défaut ; les nombres sont ceux des expressions d'origine (même graphe, au bit près).
+  const edgeW = look.edge ?? 0.006;
+  const rimW = look.rimWidth ?? 0.012;
+  const rimGain = look.rimGain ?? 1;
+  const wetRough = look.roughness ?? WET_ROUGHNESS;
+  const wetAlbedo = look.albedo ?? WET_ALBEDO;
   const noiseTex = new DataTexture(puddleNoiseData(PUDDLE_MASK_SIZE), PUDDLE_MASK_SIZE, PUDDLE_MASK_SIZE);
   noiseTex.magFilter = LinearFilter; noiseTex.minFilter = LinearFilter; noiseTex.generateMipmaps = false;
   noiseTex.needsUpdate = true;
@@ -223,7 +250,7 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
     const gate = onU.mul(capIn).toVar('puddleGate');
     const nz = texture(noiseTex, uvIn).level(float(0)).r;
     const Re = radiusU.mul(float(1).add(nz.sub(0.5).mul(0.25))).toVar('puddleEdge');
-    const wetPool = float(1).sub(smoothstep(Re.sub(0.006), Re.add(0.006), r)).mul(gate).toVar('puddlePool');
+    const wetPool = float(1).sub(smoothstep(Re.sub(edgeW), Re.add(edgeW), r)).mul(gate).toVar('puddlePool');
     // bourrelet de bord : h = H·e^(−x²), x = (r − Re)/w ; pente radiale dh/dr = −2x/w · h
     const xr = r.sub(Re).div(PUDDLE_RIM_W).toVar('puddleRimX');
     const dhdr = xr.mul(-2).div(PUDDLE_RIM_W).mul(PUDDLE_RIM_H).mul(exp(xr.mul(xr).negate())).mul(gate).toVar('puddleRimSlope');
@@ -263,8 +290,9 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
     const W = clamp(max(wetPool, cover), 0, 1).toVar('puddleWet');
     // lueur (C15, retouche) : pied et ménisque (décroissance radiale) sur l'eau, un peu sur les gouttelettes
     const foot = exp(max(r.sub(PUDDLE_FOOT_R), 0).div(0.05).negate()).toVar('puddleFoot');
-    const rimQ = r.sub(Re).div(0.012).toVar('puddleRimQ');
-    const radial = max(foot, exp(rimQ.mul(rimQ).negate())).toVar('puddleRadial');
+    const rimQ = r.sub(Re).div(rimW).toVar('puddleRimQ');
+    const rimTerm = rimGain === 1 ? exp(rimQ.mul(rimQ).negate()) : exp(rimQ.mul(rimQ).negate()).mul(rimGain);
+    const radial = max(foot, rimTerm).toVar('puddleRadial');
     const S = wetPool.mul(radial).add(cover.mul(0.3)).toVar('puddleGlow');
     return vec4(W, gC.x, gC.y, S);
   });
@@ -272,8 +300,10 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   // Socle : seule la face supérieure est mouillée (normale +y en objet). Sorties : x = W, y/z = pente, w = lueur.
   const F = fields(uv(), step(0.5, normalLocal.y)).toVar('socleFields');
   const slope = vec2(F.y, F.z);
-  socleMat.roughnessNode = mix(materialRoughness, float(WET_ROUGHNESS), F.x);
-  socleMat.colorNode = vec3(materialColor).mul(mix(float(1), float(WET_ALBEDO), F.x));
+  socleMat.roughnessNode = mix(materialRoughness, float(wetRough), F.x);
+  socleMat.colorNode = vec3(materialColor).mul(mix(float(1), float(wetAlbedo), F.x));
+  // Reflets du film (C20, option) : intensité spéculaire mélangée sur la zone mouillée. Absente par défaut.
+  if (look.specular !== undefined) socleMat.specularIntensityNode = mix(float(1), float(look.specular), F.x);
   // Normale : pente réelle de l'eau (comme src/glass/surface.ts), hors zone mouillée la normale géométrique d'origine.
   // mix et non select : select émet une branche, et `normalView` (variable du sous-bloc NORMAL) y serait assignée
   // dans un seul chemin puis lue après (piège 1, lint T42). Poids 0 : mix(a, b, 0) = a au bit près.
@@ -417,7 +447,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   const backlightRGB = uniform(new Vector3(...new Color(BACKLIGHT_COLOR).toArray())).setGroup(renderGroup);
   // Flaque et socle mouillé (C15) : roughnessNode, colorNode, normalNode du socle ; lueur du rétroéclairage dans l'eau.
   // Flaque vide = rendu inchangé.
-  const puddleKit = createPuddle(socleMat, backlightRGB);
+  const puddleKit = createPuddle(socleMat, backlightRGB, opts.puddle ?? {});
   const diskMat = new MeshBasicNodeMaterial({ colorNode: backlightColor });
   const disk = new Mesh(new CircleGeometry(backlightRadius, 96), diskMat);
   disk.name = 'backlight';

@@ -811,6 +811,33 @@ non vérifiée dans un navigateur réel), d'où les deux rendus de S1 avant lect
 du pipeline sont plates (mesuré), d'où le préchauffage de trois frames. Une profondeur de champ d'ouverture 4 (défaut du
 lab) rendait l'image plate à 1 à 2 m de la cible : l'ouverture de la page est 1,5.
 
+### Rendu Studio (C20 : gouttes, mousse vue de dessus, flaque en film d'eau)
+
+Réglages de la page (`STUDIO_DEFAULTS`) : `wet` = `nucleation` 6 (2,5 avant), `scale` 3 (2,5), `lens` 0,4 (0,25),
+`glint` 2,5 (nouveau : gain du reflet des gouttes, 1 = valeur de v2.6) ; `medium.foamTop*` (mousse vue de dessus) ;
+`puddleLook` (aspect du film d'eau). **Variante « avant »** : `STUDIO_DEFAULTS_C18` (copie des réglages de master),
+utilisée par la page avec `?c18` (tests T76–T78 et planche avant/après) ; le rendu avec `?c18` est celui de master.
+
+- **Gouttes et coulures** (T76, Givre 40 %, 20 s simulées) : plus de gouttes et des gouttes plus grosses (rayon jusqu'à
+  15 mm à l'échelle de la bouteille), reflet plus marqué, coulures qui atteignent le pied (elles alimentent la flaque).
+  Le reste de la population (givre fin) reste.
+- **Mousse vue de dessus** (`src/glass/transmissionNodes.ts`, option `foamTop`, graphe seulement si demandé) : pondération
+  par l'angle de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : pas de lueur propre (`foamTopGain` 0),
+  densité optique `foamTopDensity` 1, diffusion du rétroéclairage masquée (`foamTopScatter` 0), couche opaque et mate.
+  De côté (bande jaune-orangé), la pondération est nulle : teinte inchangée (contrôle de T77).
+- **Flaque en film d'eau** (`createStage({ puddle })`, options absentes = valeurs de C15) : bord doux (demi-largeur 24 mm
+  au lieu de 6 mm), rugosité 0,02, liseré du ménisque plus large et à mi-gain, reflets du film (intensité spéculaire 3).
+- **Neutralité** : `foamTop` est une variante de compilation ; à `foamTopAmount` 0 le graphe rend au bit près comme sans le
+  terme (T79). `glint` vaut 1 par défaut (`WET_DEFAULTS`) : la v2.6 est inchangée. Les options de `createStage` ont pour
+  défauts les constantes de C15 (même graphe).
+
+**Écarts mesurés (suites du 26/10, trois configurations : 61/63).** T77 échoue : la luminance moyenne du disque de la
+surface du liquide baisse de 34 %, mais la saturation de 13 % seulement (30 % attendus) ; la saturation résiduelle vient
+de la lumière transmise à travers le liquide, que la mousse vue de dessus ne masque pas. T78 échoue : le bord mouillé
+ne s'élargit pas de × 3 par rapport à master (68 px contre 73 px, mesure 10 → 90 % sur la ligne centrale, plan 6, même
+volume) ; la variance intérieure, elle, passe (349 contre 260). Le premier relevé de T78 (×5) venait d'une image lue
+avant stabilisation du pipeline : les tests et la planche attendent désormais huit rendus espacés avant lecture.
+
 ## Typographie en cartes volantes (C19, `src/type/`)
 
 Page `dist/type.html` (CDN : `dist/type-artifact.html`) : trois séquences en boucle, inspirées de la référence sans la

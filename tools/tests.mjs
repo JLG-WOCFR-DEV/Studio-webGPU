@@ -1680,6 +1680,201 @@ await p57.browser.close();
   await pS.browser.close();
 }
 
+// ------------------------------------------------------------------ Rendu Studio C20 (T76–T79)
+// Avant : la même page avec `?c18` (réglages de master, STUDIO_DEFAULTS_C18) ; après : réglages par défaut. Pages
+// distinctes (une par réglage), temps simulé, comparaisons entre les deux pages (jamais une empreinte figée).
+const C20_QS = '?nots&noloop' + (FXC_FALLBACK ? '&nossr' : '');
+// Mesures dans la page : luminance (8 bits) et saturation moyennes sur un masque, ellipse de la surface du liquide.
+const c20Helpers = () => {
+  // Rendus espacés et attendus sur la file GPU : sous Chrome 155 (DXC), deux rendus ne suffisent pas à une image valide.
+  window.settle = async (S) => { for (let k = 0; k < 8; k++) { S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone(); } };
+  window.__c20 = {
+    project(S, x, y, z) {
+      const cam = S.camera; cam.updateMatrixWorld();
+      const e = cam.matrixWorldInverse.elements, p = cam.projectionMatrix.elements;
+      const vx = e[0] * x + e[4] * y + e[8] * z + e[12], vy = e[1] * x + e[5] * y + e[9] * z + e[13];
+      const vz = e[2] * x + e[6] * y + e[10] * z + e[14], vw = e[3] * x + e[7] * y + e[11] * z + e[15];
+      const cx = p[0] * vx + p[4] * vy + p[8] * vz + p[12] * vw, cy = p[1] * vx + p[5] * vy + p[9] * vz + p[13] * vw;
+      const cw = p[3] * vx + p[7] * vy + p[11] * vz + p[15] * vw;
+      return [(cx / cw * 0.5 + 0.5) * S.drawing()[0], (1 - (cy / cw * 0.5 + 0.5)) * S.drawing()[1]];
+    },
+    // Ellipse de la surface du liquide (cercle du goulot à la ligne de remplissage), en pixels.
+    ellipseLiquide(S, B) {
+      const fill = B.stage.socleTop + B.bottle.liquid.fillHeight;
+      let rN = 0, best = 1e9;
+      for (const q of B.bottle.profile) { const d = Math.abs(q.y - B.bottle.liquid.fillHeight); if (d < best) { best = d; rN = q.x; } }
+      const [cx, cy] = this.project(S, 0, fill, 0), [ax] = this.project(S, rN, fill, 0), [, ay] = this.project(S, 0, fill, rN);
+      return { cx, cy, ax: Math.abs(ax - cx), ay: Math.abs(ay - cy) };
+    },
+    // Moyenne de Y (8 bits, Rec. 709) et de la saturation HSV, sur les pixels à l'intérieur de 85 % de l'ellipse.
+    statDisque(img, el) {
+      const b = atob(img.b64); let ys = 0, ss = 0, n = 0;
+      for (let y = Math.floor(el.cy - el.ay); y <= Math.ceil(el.cy + el.ay); y++) for (let x = Math.floor(el.cx - el.ax); x <= Math.ceil(el.cx + el.ax); x++) {
+        if (x < 0 || y < 0 || x >= img.w || y >= img.h) continue;
+        if (((x + 0.5 - el.cx) / el.ax) ** 2 + ((y + 0.5 - el.cy) / el.ay) ** 2 > 0.85 * 0.85) continue;
+        const i = (y * img.w + x) * 4, R = b.charCodeAt(i), G = b.charCodeAt(i + 1), B2 = b.charCodeAt(i + 2);
+        const mx = Math.max(R, G, B2), mn = Math.min(R, G, B2);
+        ys += 0.2126 * R + 0.7152 * G + 0.0722 * B2; ss += mx > 0 ? (mx - mn) / mx : 0; n++;
+      }
+      return { n, Y: ys / n, S: ss / n };
+    },
+    // Teinte moyenne (degrés) d'une zone de la bande de mousse de côté (rectangle projeté sous la ligne de remplissage).
+    teinteBande(S, B, img) {
+      const fill = B.stage.socleTop + B.bottle.liquid.fillHeight, th = B.bottle.liquid.fillHeight;
+      const [cx, yTop] = this.project(S, 0, fill - 0.004, 0.0);
+      const [, yBot] = this.project(S, 0, fill - 0.02, 0.0);
+      let rN = 0, best = 1e9;
+      for (const q of B.bottle.profile) { const d = Math.abs(q.y - th); if (d < best) { best = d; rN = q.x; } }
+      const [xL] = this.project(S, -rN * 0.6, fill, rN * 0.8), [xR] = this.project(S, rN * 0.6, fill, -rN * 0.8);
+      const b = atob(img.b64); let R = 0, G = 0, Bl = 0, n = 0;
+      for (let y = Math.floor(Math.min(yTop, yBot)); y <= Math.ceil(Math.max(yTop, yBot)); y++) for (let x = Math.floor(Math.min(xL, xR)); x <= Math.ceil(Math.max(xL, xR)); x++) {
+        if (x < 0 || y < 0 || x >= img.w || y >= img.h) continue;
+        const i = (y * img.w + x) * 4; R += b.charCodeAt(i); G += b.charCodeAt(i + 1); Bl += b.charCodeAt(i + 2); n++;
+      }
+      R /= n; G /= n; Bl /= n;
+      const mx = Math.max(R, G, Bl), mn = Math.min(R, G, Bl), d = mx - mn || 1;
+      let h = mx === R ? ((G - Bl) / d) % 6 : mx === G ? (Bl - R) / d + 2 : (R - G) / d + 4;
+      return { n, deg: (h * 60 + 360) % 360, R, G, B: Bl };
+    },
+  };
+};
+
+// T76 — gouttes et coulures : Givre 40 %, 20 s simulées depuis la sortie du frigo. Avant (?c18) et après.
+{
+  const mesure = async (extra) => {
+    const { browser, page } = await open({ w: 640, h: 360, qs: C20_QS + extra, file: 'studio.html' });
+    const r = await page.evaluate(() => {
+      const S = window.__studio, B = S.bs;
+      S.advance(20, 1 / 30);
+      const band = B.wet.drops.filter((d) => d.y >= 0.02 && d.y <= 0.98);
+      const gouttes1mm = band.filter((d) => d.r >= 0.001).length;
+      const rayons = B.wet.drops.map((d) => d.r * 1000).sort((a, b) => a - b);
+      return { gouttes1mm, coulures: B.wet.drips, rayonsMm: { min: +rayons[0]?.toFixed(2), max: +rayons.at(-1)?.toFixed(2) }, drops: B.wet.drops.length };
+    });
+    await browser.close();
+    return r;
+  };
+  const avant = await mesure('&c18');
+  const apres = await mesure('');
+  const ok = apres.gouttes1mm >= 2 * avant.gouttes1mm && apres.coulures >= 2 * avant.coulures && apres.coulures >= 4;
+  rec('T76', 'Gouttes (C20) : Givre 40 %, 20 s simulées ; dans la hauteur mouillée, gouttes de rayon ≥ 1 mm et coulures arrivées au pied, toutes deux ≥ × 2 par rapport aux réglages de master (page ?c18)',
+    ok, { avant, apres });
+}
+
+// T77 — mousse vue de dessus : plan 5 (capsule en plongée, t = 15 s), disque de la surface du liquide. Contrôle : plan 4 de côté.
+{
+  const mesure = async (extra) => {
+    const { browser, page } = await open({ w: 640, h: 360, qs: C20_QS + extra, file: 'studio.html' });
+    await page.evaluate(c20Helpers);
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs;
+      const C = window.__c20;
+      S.advance(15, 1 / 30); await settle(S);
+      await S.renderer.backend.device.queue.onSubmittedWorkDone();
+      const img = await window.__readCanvas();
+      const disque = C.statDisque(img, C.ellipseLiquide(S, B));
+      S.seek(11.25); await settle(S);
+      await S.renderer.backend.device.queue.onSubmittedWorkDone();
+      const img4 = await window.__readCanvas();
+      const bande = C.teinteBande(S, B, img4);
+      return { disque, Y: disque.Y, S: disque.S, bandeTeinteDeg: bande.deg, bandeRGB: [bande.R, bande.G, bande.B].map((v) => +v.toFixed(1)) };
+    });
+    await browser.close();
+    return r;
+  };
+  // Les helpers sont posés par la page avant mesure : le texte de la fonction est injecté ici (window.__c20).
+  const avant = await mesure('&c18');
+  const apres = await mesure('');
+  const pct = (a, b) => +((b - a) / a * 100).toFixed(1);
+  const ok = apres.Y <= 0.7 * avant.Y && apres.S <= 0.7 * avant.S && avant.bandeTeinteDeg >= 15 && avant.bandeTeinteDeg <= 60
+    && apres.bandeTeinteDeg >= 15 && apres.bandeTeinteDeg <= 60;
+  rec('T77', 'Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance moyenne et saturation moyenne baissent d’au moins 30 % par rapport à master ; contrôle de côté (plan 4, bande de mousse) : teinte jaune-orangé (15°–60°) avant et après',
+    ok, { avant, apres, variationPct: { Y: pct(avant.Y, apres.Y), S: pct(avant.S, apres.S) } });
+}
+
+// T78 — flaque en film d'eau : plan 6 (t = 18,75 s), volume de flaque égal dans les deux pages (6 coulures), profil radial.
+{
+  const mesure = async (extra) => {
+    const { browser, page } = await open({ w: 640, h: 360, qs: C20_QS + extra, file: 'studio.html' });
+    await page.evaluate(c20Helpers);
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs;
+      const C = window.__c20;
+      S.advance(18.75, 1 / 30);
+      B.stage.puddle.setVolume(6);
+      await settle(S);
+      await S.renderer.backend.device.queue.onSubmittedWorkDone();
+      const img = await window.__readCanvas();
+      const [cx, cy] = C.project(S, 0, B.stage.socleTop, 0);
+      const [rx] = C.project(S, B.stage.puddle.radius, B.stage.socleTop, 0);
+      const Rp = Math.abs(rx - cx);
+      const b = atob(img.b64);
+      const L = (x, y) => { const i = (Math.round(y) * img.w + Math.round(x)) * 4; return 0.2126 * b.charCodeAt(i) + 0.7152 * b.charCodeAt(i + 1) + 0.0722 * b.charCodeAt(i + 2); };
+      // Profil horizontal à droite du centre, de 0 à 1,8 R : 60 points.
+      const profil = [];
+      // Ligne du centre (le disque est aplati par la plongée de la caméra : les extrémités horizontales sont sur cette ligne).
+      for (let k = 0; k < 60; k++) { const x = cx + (k / 59) * 1.8 * Rp; profil.push(L(x, cy)); }
+      const mean = (a, b2) => { let s = 0, n = 0; for (let x = a; x <= b2; x++) { s += L(cx + x * Rp, cy); n++; } return s / n; };
+      const Pin = mean(0.3, 0.7), Pout = mean(1.5, 1.8);
+      // De l'extérieur vers l'intérieur : passages à 10 % et à 90 % de la chute de Pout à Pin (le liseré n'est franchi qu'une fois).
+      const D = Pin - Pout;
+      const premier = (level) => { for (let k = 59; k >= 0; k--) if (profil[k] >= level) return (k / 59) * 1.8 * Rp; return null; };
+      const x10 = premier(Pout + 0.1 * D), x90 = premier(Pout + 0.9 * D);
+      const largeur = x10 != null && x90 != null ? x10 - x90 : null;
+      // Variance de luminance à l'intérieur de la flaque (rayon < 0,8 R, bande centrale).
+      let s1 = 0, s2 = 0, n = 0;
+      for (let y = Math.floor(cy - 0.5 * Rp); y <= Math.ceil(cy + 0.5 * Rp); y++) for (let x = Math.floor(cx - 0.8 * Rp); x <= Math.ceil(cx + 0.8 * Rp); x++) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 > (0.8 * Rp) ** 2) continue;
+        const v = L(x, y); s1 += v; s2 += v * v; n++;
+      }
+      const variance = s2 / n - (s1 / n) ** 2;
+      return { Rp: +Rp.toFixed(2), Pin: +Pin.toFixed(2), Pout: +Pout.toFixed(2), largeurPx: largeur == null ? null : +largeur.toFixed(2), variance: +variance.toFixed(2), profil: profil.map((v) => +v.toFixed(1)), volume: B.stage.puddle.volume };
+    });
+    await browser.close();
+    return r;
+  };
+  const avant = await mesure('&c18');
+  const apres = await mesure('');
+  const ok = avant.largeurPx != null && apres.largeurPx != null && apres.largeurPx >= 3 * avant.largeurPx && apres.variance > avant.variance;
+  rec('T78', 'Flaque en film d’eau (C20) : plan 6, même volume (6) ; largeur de transition du bord (10 % → 90 %) ≥ × 3 par rapport à master ; variance de luminance à l’intérieur plus forte (reflets)',
+    ok, { avant, apres });
+}
+
+// T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près
+// (même page, même méthode que T52). Puis le terme actif modifie l'image et sa remise à zéro redonne le neutre.
+{
+  const { browser, page } = await open({ w: 640, h: 360, qs: '?nots&noloop&c18' + (FXC_FALLBACK ? '&nossr' : ''), file: 'studio.html' });
+  const r = await page.evaluate(async () => {
+    const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+    // Sans TRAA (historique temporel) : chaque lecture ne dépend que de son état, donc comparable au bit près.
+    B.image.configure({ ssr: false, traa: false, dof: false, bloom: false });
+    await B.prepare();
+    const lire = async () => { S.seek(15); for (let k = 0; k < 4; k++) S.render(); await q.onSubmittedWorkDone(); return atob((await window.__readCanvas()).b64); };
+    const diff = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) if (a.charCodeAt(i) !== b.charCodeAt(i)) n++; return n; };
+    // A : graphe sans le terme (page ?c18). B : terme présent, amount 0. Recompilation par le graphe seulement.
+    // Les caustiques s'accumulent sur plusieurs frames (scheduler) : on les laisse converger avant la première lecture.
+    // La caméra (amortissement de l'orbite) se stabilise sur quelques appels de seek : on les fait avant la lecture.
+    for (let k = 0; k < 30; k++) S.seek(15);
+    for (let k = 0; k < 40; k++) S.render();
+    await q.onSubmittedWorkDone();
+    const A = await lire();
+    const A2 = await lire();
+    B.glass.foamTopGraph = true;
+    await S.renderer.compileAsync(S.scene, S.camera);
+    B.glass.setMedium({ foamTopAmount: 0 });
+    const Bv = await lire();
+    const deuxFois = await lire();
+    B.glass.setMedium({ foamTopAmount: 1, foamTopGain: 0 });
+    const actif = await lire();
+    B.glass.setMedium({ foamTopAmount: 0, foamTopGain: 1 });
+    const retour = await lire();
+    return { octetsAbsentDeuxFois: diff(A, A2), octetsAbsentVsNeutre: diff(A, Bv), octetsDeuxRendus: diff(Bv, deuxFois), octetsActifVsNeutre: diff(A, actif), octetsRetourVsAbsent: diff(A, retour), longueur: A.length };
+  });
+  await browser.close();
+  rec('T79', 'Neutralité (C20) : terme de mousse vue de dessus présent à amount 0 ≡ graphe sans ce terme, au bit près (même page) ; deux rendus identiques ; terme actif modifie l’image ; retour au neutre ≡ absent',
+    r.octetsAbsentVsNeutre === 0 && r.octetsDeuxRendus === 0 && r.octetsActifVsNeutre > 0 && r.octetsRetourVsAbsent === 0, r);
+}
+
 // ------------------------------------------------------------------ Typographie en cartes volantes (C19)
 // Tests T70–T75 et lint T42b : tools/tests-type.mjs (pages dist/type.html, comparaisons dans la même page).
 const typoLogs = await runTypeTests((id, name, pass, detail) => rec(id, name, pass, detail));

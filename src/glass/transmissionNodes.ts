@@ -4,7 +4,7 @@ import {
   log, log2, exp, mix, select, sqrt, cos, sin, abs, dFdx, dFdy, mx_noise_vec3, time,
   interleavedGradientNoise, screenCoordinate, screenUV, cameraPosition, positionWorld, normalWorld,
   modelWorldMatrix, cameraViewMatrix, cameraProjectionMatrix, ior, roughness, materialRoughness,
-  specularF90, DFGLUT, pow,
+  specularF90, DFGLUT, pow, smoothstep,
 } from 'three/tsl';
 import { SCATTER_STEPS, type GlassUniforms } from './uniforms.js';
 
@@ -54,6 +54,12 @@ export interface BackdropInputs {
    * diffusion est demandé (`GlassMaterial.scatterGraph`). false : aucun nœud de diffusion n'est émis (variante T60).
    */
   scatter: boolean;
+  /**
+   * Mousse vue de dessus (C20) : true pour les faces avant du milieu seulement, et seulement si le graphe est demandé
+   * (`GlassMaterial.foamTopGraph`). La couleur et le gain de la lueur passent de la mousse de côté (foamColor) à
+   * `foamTopColor` × `foamTopGain` selon |v·y| (vue de dessus) et `foamTopAmount`. false : graphe inchangé.
+   */
+  foamTop: boolean;
 }
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -151,6 +157,11 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const Lair = float(0.0).toVar('glassLAir');
     const Lfoam = float(0.0).toVar('glassLFoam');
     const medOn = u.medium.enabled.greaterThan(0.5);
+    // Poids de la mousse vue de dessus (C20), déclaré ici : utilisé par la mousse et par la diffusion (piège 1).
+    // Absent (null) hors du terme : aucun nœud émis, graphe v2.6 / C17 inchangé.
+    const wTop = inp.foamTop && inp.medium
+      ? u.medium.foamTopAmount.mul(smoothstep(float(0.35), float(0.85), abs(v.y))).toVar('glassFoamTopW')
+      : null;
     // Diffusion (C17) : valeurs lues dans la marche (boucle) et dans la branche, déclarées ici (piège 1).
     // dy1 : sens du premier segment (la portion liquide est au début si il monte, à la fin sinon).
     // pW : position du fragment, ign : bruit de décalage des pas. Émis seulement si la diffusion est compilée.
@@ -275,9 +286,14 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       // Mousse : une couche de densité optique foamDensity × longueur dans la bande. Elle masque le fond traversé
       // (1 − α) et ajoute sa diffusion : couleur × (ambiant + luminance du fond traversé), sous le même Fresnel.
       If(medOn, () => {
-        const alphaF = float(1.0).sub(exp(u.medium.foamDensity.negate().mul(Lfoam))).toVar('glassFoamA');
+        // Mousse vue de dessus (C20) : sans le terme (graphe v2.6 / C17), expressions d'origine ; amount 0 : facteurs × 1 exacts.
+        const dens = wTop ? u.medium.foamDensity.mul(mix(float(1.0), u.medium.foamTopDensity, wTop)) : u.medium.foamDensity;
+        const alphaF = float(1.0).sub(exp(dens.negate().mul(Lfoam))).toVar('glassFoamA');
         const lumBg = dot(acc, vec3(0.2126, 0.7152, 0.0722));
-        const glow = u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient)).mul(F.oneMinus());
+        const glow = wTop
+          ? mix(u.medium.foamColor, u.medium.foamTopColor, wTop).mul(lumBg.add(u.medium.foamAmbient))
+            .mul(mix(float(1.0), u.medium.foamTopGain, wTop)).mul(F.oneMinus())
+          : u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient)).mul(F.oneMinus());
         out.assign(vec4(
           out.rgb.mul(alphaF.oneMinus()).add(glow.mul(alphaF)),
           out.a.oneMinus().mul(alphaF.oneMinus()).oneMinus(),
@@ -317,7 +333,9 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
           S.addAssign(tIn.mul(sigS).mul(ph).mul(lRecv).mul(ds));
         });
       });
-      out.assign(vec4(out.rgb.add(S.mul(F.oneMinus())), out.a));
+      // Mousse vue de dessus (C20) : la couche opaque masque la diffusion venue de dessous (amount 0 : × 1 exact).
+      const sTop = wTop ? mix(float(1.0), u.medium.foamTopScatter, wTop) : null;
+      out.assign(vec4(out.rgb.add(sTop ? S.mul(F.oneMinus()).mul(sTop) : S.mul(F.oneMinus())), out.a));
       If(u.debugView.equal(8), () => { out.assign(vec4(S, 1.0)); });
     }
 

@@ -101,6 +101,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   private _samples: GlassSamples;
   private _mediumGraph = true;
   private _scatterGraph = true;
+  private _foamTopGraph = false;
   private surfaceIn: GlassSurfaceInputs | null = null;
   private surfaceNodes: SurfaceNodes | null = null;
   private _decalGraph = true;
@@ -167,6 +168,16 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (on !== this._scatterGraph) { this._scatterGraph = on; this.needsUpdate = true; }
   }
 
+  get foamTopGraph(): boolean { return this._foamTopGraph; }
+  /**
+   * Variante de compilation (C20, page Studio) : true = terme de mousse vue de dessus dans le graphe (recompilation).
+   * Défaut false : graphe de v2.6 / C17 inchangé. Avec `foamTopAmount` = 0, le graphe rend au bit près comme sans ce
+   * terme (T79).
+   */
+  set foamTopGraph(on: boolean) {
+    if (on !== this._foamTopGraph) { this._foamTopGraph = on; this.needsUpdate = true; }
+  }
+
   /** Affectation validée des paramètres verre (uniforms — aucune recompilation). */
   setGlassParams(p: Partial<GlassParams>): this {
     const u = this.glass;
@@ -216,6 +227,14 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (m.airDistance !== undefined) { assertFinite('medium.airDistance', m.airDistance, Number.MIN_VALUE); md.airDistance.value = m.airDistance; }
     if (m.foamDensity !== undefined) { assertFinite('medium.foamDensity', m.foamDensity, 0); md.foamDensity.value = m.foamDensity; }
     if (m.foamAmbient !== undefined) { assertFinite('medium.foamAmbient', m.foamAmbient, 0); md.foamAmbient.value = m.foamAmbient; }
+    if (m.foamTopColor !== undefined) {
+      for (const k of ['r', 'g', 'b'] as const) assertFinite(`medium.foamTopColor.${k}`, m.foamTopColor[k], 0, 1);
+      (md.foamTopColor.value as Color).copy(m.foamTopColor);
+    }
+    if (m.foamTopGain !== undefined) { assertFinite('medium.foamTopGain', m.foamTopGain, 0); md.foamTopGain.value = m.foamTopGain; }
+    if (m.foamTopDensity !== undefined) { assertFinite('medium.foamTopDensity', m.foamTopDensity, 0); md.foamTopDensity.value = m.foamTopDensity; }
+    if (m.foamTopScatter !== undefined) { assertFinite('medium.foamTopScatter', m.foamTopScatter, 0); md.foamTopScatter.value = m.foamTopScatter; }
+    if (m.foamTopAmount !== undefined) { assertFinite('medium.foamTopAmount', m.foamTopAmount, 0, 1); md.foamTopAmount.value = m.foamTopAmount; }
     if (m.iorLiquid !== undefined) { assertFinite('medium.iorLiquid', m.iorLiquid, 1, 2.333); md.iorLiquid.value = m.iorLiquid; }
     if (m.iorAir !== undefined) { assertFinite('medium.iorAir', m.iorAir, 1, 2.333); md.iorAir.value = m.iorAir; }
     return this;
@@ -388,6 +407,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         samples,
         medium: this.role === 'front' && this._mediumGraph,
         scatter: this.role === 'front' && this._scatterGraph,
+        foamTop: this.role === 'front' && this._foamTopGraph,
       }),
     );
   }

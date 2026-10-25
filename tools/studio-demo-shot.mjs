@@ -10,7 +10,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { open, writePNG } from './harness.mjs';
+import { open, writePNG, FXC_FALLBACK } from './harness.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const W = Number(process.env.W ?? 960), H = Number(process.env.H ?? 540);
@@ -43,10 +43,60 @@ let port = Number(process.env.PORT ?? 5181);
 for (let k = 0; k < 10 && (await ping(port)); k++) port++;
 if (await ping(port)) { console.error('Aucun port libre à partir de ' + process.env.PORT); process.exit(1); }
 const server = spawn(process.execPath, [path.join(root, 'tools', 'serve.mjs'), root, String(port)], { stdio: 'ignore' });
+/**
+ * Planche avant/après (C20) : plans 3 (étiquette), 5 (capsule en plongée) et 6 (base et flaque), en temps simulé.
+ * Colonne de gauche : la page avec `?c18` (réglages de master, STUDIO_DEFAULTS_C18) ; à droite : les réglages courants.
+ * Écrit shots/studio-c20-avant-apres.png (3 lignes × 2 colonnes, demi-taille). Usage : AVANT=1 node tools/studio-demo-shot.mjs
+ */
+async function avantApres() {
+  const TEMPS = [7.5, 15, 18.75];                  // poses de la chorégraphie (nœuds des plans 3, 5 et 6)
+  const DELTAS = [7.5, 7.5, 3.75];
+  const captures = async (qs) => {
+    const { browser, page } = await open({ w: W, h: H, qs, file: 'studio.html' });
+    try {
+      const out = [];
+      for (const d of DELTAS) {
+        const px = await page.evaluate(async (d) => {
+          const S = window.__studio;
+          S.advance(d, 1 / 30);
+          // Rendus espacés et attendus : sous Chrome 155 (DXC), la première image lue après advance est sombre.
+          for (let k = 0; k < 8; k++) { S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone(); }
+          return (await window.__readCanvas()).b64;
+        }, d);
+        out.push(Buffer.from(px, 'base64'));
+      }
+      return out;
+    } finally {
+      await browser.close();
+    }
+  };
+  const avant = await captures('?nots&noloop&c18' + (FXC_FALLBACK ? '&nossr' : ''));
+  const apres = await captures('?nots&noloop' + (FXC_FALLBACK ? '&nossr' : ''));
+  // Planche : chaque vignette à demi-taille (moyenne 2 × 2), colonnes avant puis après.
+  const [tw, th] = PLATE_TILE;
+  const outW = tw * 2, outH = th * TEMPS.length;
+  const out = Buffer.alloc(outW * outH * 4);
+  const place = (src, ox, oy) => {
+    for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) for (let c = 0; c < 4; c++) {
+      let s = 0;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) s += src[((2 * y + dy) * W + (2 * x + dx)) * 4 + c];
+      out[((oy + y) * outW + (ox + x)) * 4 + c] = Math.round(s / 4);
+    }
+  };
+  for (let k = 0; k < TEMPS.length; k++) {
+    place(avant[k], 0, k * th);
+    place(apres[k], tw, k * th);
+  }
+  const planche = path.join(root, 'shots', 'studio-c20-avant-apres.png');
+  writePNG(planche, outW, outH, out);
+  console.log('planche avant/après :', planche, '(lignes : plans 3, 5, 6 ; gauche : master ?c18 ; droite : C20)');
+}
+
 let code = 0;
 try {
   for (let i = 0; i < 100 && !(await ping(port)); i++) await new Promise((r) => setTimeout(r, 100));
   process.env.PORT = String(port);
+  if (process.env.AVANT === '1') await avantApres(); else {
   const { browser, page, logs } = await open({ w: W, h: H, qs: '?nots&noloop', file: 'studio.html' });
   try {
     const ffmpeg = findFfmpeg();
@@ -110,6 +160,7 @@ try {
     console.log('erreurs de page :', logs.filter((l) => /pageerror|\[error\]/.test(l)).slice(0, 5).join('\n') || 'aucune');
   } finally {
     await browser.close();
+  }
   }
 } catch (e) {
   console.error(e);
