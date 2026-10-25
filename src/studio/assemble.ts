@@ -13,6 +13,7 @@ import { WetGlass } from '../surface/WetGlass.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
 import { ImagePipeline, type ImageFlags } from '../render/pipeline.js';
+import { installPCSS } from '../render/pcssShadow.js';
 import { createBottle, type Bottle } from './bottle.js';
 import { createStage, type Stage } from './stage.js';
 import { Bubbles } from './bubbles.js';
@@ -30,26 +31,39 @@ export const STUDIO_DEFAULTS = {
   backlight: 1,
   /** Fond du cyclorama (rose chaud, celui du lab). */
   background: '#b67971',
-  /** Milieu : liquide (couleur et distance d'absorption), air, mousse. */
+  /**
+   * Milieu : liquide rouge-brun sombre et translucide (distance d'absorption courte : la couleur vient du volume), air,
+   * mousse. Lueur ambiante de la mousse basse : la ligne de remplissage est une bande jaune-orangé, pas un anneau.
+   */
   medium: {
-    liquid: '#7a2c08', liquidDistance: 0.6, airColor: '#e6f2ea', airDistance: 2,
-    foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.8,
+    liquid: '#6a2410', liquidDistance: 0.4, airColor: '#e6f2ea', airDistance: 2,
+    foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.3,
   },
+  /** Bloom de la page : intensité et seuil (une bande de mousse sous le seuil ne déborde pas en halo). */
+  bloom: { strength: 0.15, threshold: 1.2 },
+  /** Lueur du rétroéclairage dans l'eau de la flaque : facteur sur la lueur du module (1 = défaut du module). */
+  puddleGlow: 0.35,
   /** Encre de l'étiquette : couleur linéaire (une valeur > 1 rend le blanc plus franc après tone mapping). */
   ink: [1.35, 1.35, 1.35] as const,
   /** Relief de l'encre (mm). */
   inkRelief: 0.05,
-  /** Givre : buée visée au plein givre (le givre la pilote aussi, ≥ 0,9 × givre). */
-  fog: 0.75,
+  /**
+   * Givre : buée visée au départ (le givre la pilote aussi, buée ≥ givre). Le voile laiteux vient de l'opacité et de la
+   * rugosité de la buée : voir `fogOpacity` et `fogRoughness` ci-dessous (verre translucide, gouttes nettes).
+   */
+  fog: 0.2,
+  /** Buée : opacité de base (le voile croît avec le givre, formule du module) et rugosité (dépoli). */
+  fogOpacity: 0.05,
+  fogRoughness: 0.15,
   /** Flaque : volume initial (coulures). 0 = aucune au démarrage ; les coulures la remplissent. */
   puddle: 0,
   /**
    * Verre (clair, comme le préréglage « clair » du lab). Teinte rosée : elle teinte aussi la lumière transmise à travers
    * le givre, qui devient rosé au lieu de blanc (la buée n'a pas d'autre couleur que la lumière qu'elle laisse passer).
    */
-  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#ffd9d0', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const },
+  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const },
   /** Diffusion dans le liquide (C17) : σs et couleurs. */
-  scatter: { liquid: 2.5, foam: 2000, g: 0.6 },
+  scatter: { liquid: 2.5, foam: 600, g: 0.6 },
   /** Lumière du studio : boîte gauche (direction du soleil de la scène). */
   sun: { az: -101, el: 28, intensity: 1.0 },
   /** Surface mouillée : condensation et gouttes (valeurs du lab). */
@@ -70,6 +84,8 @@ export interface BottleSceneOptions {
   wetSize?: number;
   /** Graine des gouttes (déterministe). */
   seed?: number;
+  /** Réflexions d'écran (SSR) : false pour les compilateurs qui n'acceptent pas le shader SSR (FXC, voir README). */
+  ssr?: boolean;
 }
 
 export interface BottleScene {
@@ -120,18 +136,26 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Soleil sans carte d'ombre : avec la carte, la page signale « ShadowDepthTexture détruite » à la compilation du
   // pipeline (absent du lab, cause non trouvée). L'ombre de la capsule est négligeable ; le sol et le socle gardent
   // les caustiques, qui portent l'ombre de la bouteille (E < 1). Réactiver : castShadow = true + installPCSS.
+  renderer.shadowMap.enabled = true;
   const key = new DirectionalLight(0xfff4e6, STUDIO_DEFAULTS.sun.intensity);
   const el = STUDIO_DEFAULTS.sun.el * Math.PI / 180, az = STUDIO_DEFAULTS.sun.az * Math.PI / 180;
   key.position.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(8);
-  key.castShadow = false;
+  key.castShadow = true;
+  key.shadow.autoUpdate = false;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -3.2; key.shadow.camera.right = 3.2; key.shadow.camera.top = 3.2; key.shadow.camera.bottom = -3.2;
+  key.shadow.camera.near = 1; key.shadow.camera.far = 20;
+  key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
   scene.add(key);
+  installPCSS(key, { halfAngleDeg: 0.27 });
+  key.shadow.needsUpdate = true;
 
   // Caustiques de la base et du cyclorama, lueur de la flaque dans l'eau (C15).
   const caustics = new CausticsManager(renderer, { extent: 2.6, center: new Vector3(0, 0.5, 0) });
   caustics.options.dispersion = true;
   caustics.options.softness = 0.27;
   caustics.options.accumulate = true;
-  stage.materials.socle.emissiveNode = add(caustics.receiverNode() as TslNode<'vec3'>, stage.puddle.glow);
+  stage.materials.socle.emissiveNode = add(caustics.receiverNode() as TslNode<'vec3'>, stage.puddle.glow.mul(STUDIO_DEFAULTS.puddleGlow));
   stage.materials.cyclorama.emissiveNode = caustics.receiverNode();
 
   // Bouteille (C9), capsule, verre custom avec UV périodiques (couture) pour la surface mouillée (C12).
@@ -195,6 +219,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   Object.assign(wet.params, {
     fogTarget: 0, frost: 0, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain,
     nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale,
+    fogOpacity: STUDIO_DEFAULTS.fogOpacity, fogRoughness: STUDIO_DEFAULTS.fogRoughness,
   });
   wet.clear();
   wet.onDripEnd(() => stage.puddle.addDrip());
@@ -211,7 +236,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
 
   // Pipeline d'image (C16) : scène en MRT, réflexions d'écran, TRAA, profondeur de champ, bloom, AgX/ACES.
   const image = new ImagePipeline(renderer, scene, camera);
-  image.configure(STUDIO_DEFAULTS.image);
+  image.configure({ ...STUDIO_DEFAULTS.image, ssr: opts.ssr ?? STUDIO_DEFAULTS.image.ssr });
+  image.bloomStrength.value = STUDIO_DEFAULTS.bloom.strength;
+  image.bloomThreshold.value = STUDIO_DEFAULTS.bloom.threshold;
   // Profondeur de champ : ouverture et transition modérées. À l'ouverture du lab (4) et à 1 à 2 m de la cible, le disque
   // de flou couvre toute l'image (mesuré : image plate).
   image.dofAperture.value = STUDIO_DEFAULTS.dof.aperture;

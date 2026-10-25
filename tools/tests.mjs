@@ -1,6 +1,6 @@
 // Suite de validation du plan v2.1 §11, exécutée dans Chromium headless (WebGPU SwiftShader).
 // Toutes les mesures numériques sont faites en LINÉAIRE (cible HalfFloat, avant tone mapping).
-import { open } from './harness.mjs';
+import { open, FXC_FALLBACK } from './harness.mjs';
 import { lintWGSL } from './wgsl-lint.mjs';
 import fs from 'node:fs';
 
@@ -1577,7 +1577,8 @@ await p57.browser.close();
 // Page dist/studio.html (src/studio/main.ts). Temps simulé : advance/seek/wheel de __studio, sans horloge murale.
 // Comparaisons dans la même page (jamais une empreinte figée).
 {
-  const pS = await open({ w: 640, h: 360, qs: '?nots&noloop', file: 'studio.html' });
+  // FXC (GPU Windows sans Chrome) : réflexions d'écran coupées, le shader SSR n'y compile pas (voir README).
+  const pS = await open({ w: 640, h: 360, qs: '?nots&noloop' + (FXC_FALLBACK ? '&nossr' : ''), file: 'studio.html' });
   const sl = pS.page;
   // S1 : chargement sans erreur WebGPU, rendu non plat.
   const s1 = await sl.evaluate(async () => {
@@ -1595,7 +1596,7 @@ await p57.browser.close();
   });
   const erreursS1 = pS.logs.filter((l) => /pageerror|\[error\]/.test(l));
   rec('S1', 'Page Studio : se charge sans erreur WebGPU (backend WebGPU, pipeline prêt, aucune erreur de page), rendu non plat',
-    s1.pret && s1.statutCache && s1.webgpu && s1.pipeline && s1.couleursDistinctes > 8 && erreursS1.length === 0, { ...s1, erreurs: erreursS1.slice(0, 3) });
+    s1.pret && s1.statutCache && s1.webgpu && s1.pipeline && s1.couleursDistinctes > 8 && erreursS1.length === 0, { ...s1, reflexionsEcran: !FXC_FALLBACK, erreurs: erreursS1.slice(0, 3) });
 
   // S2 : les trois curseurs pilotent leurs uniforms (valeur et affichage ; givre : uniform de la surface et paramètre).
   const s2 = await sl.evaluate(async () => {
@@ -1648,6 +1649,23 @@ await p57.browser.close();
   });
   rec('S4', 'Une interaction suspend la chorégraphie 10 s (caméra immobile pendant la suspension, la spline ne la déplace pas), puis elle reprend',
     Math.abs(s4.fin - 15) < 1e-9 && s4.immobile < 1e-3 && s4.ecartChoregraphie > 0.3 && s4.erreurReprise < 1e-3, s4);
+  // S5 : aucun pixel du fond du décor (0x1d1f24, couleur exacte de scene.background) dans les images de la boucle :
+  // échantillonnage toutes les 0,5 s sur 30 s simulées, en temps simulé (seek), même page.
+  const s5 = await sl.evaluate(async () => {
+    const S = window.__studio;
+    const parTemps = {}; let total = 0, echantillons = 0;
+    for (let k = 0; k < 60; k++) {
+      const t = k * 0.5;
+      S.seek(t);
+      S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone();
+      const img = await window.__readCanvas(); const bin = atob(img.b64); let n = 0;
+      for (let i = 0; i < bin.length; i += 4) if (bin.charCodeAt(i) === 29 && bin.charCodeAt(i + 1) === 31 && bin.charCodeAt(i + 2) === 36) n++;
+      echantillons++; total += n; if (n > 0) parTemps[t] = n;
+    }
+    return { echantillons, pixelsFond: total, parTemps };
+  });
+  rec('S5', 'Cadrage : aucun pixel du fond du décor (0x1d1f24) dans les images de la boucle (échantillons toutes les 0,5 s sur 30 s simulées)',
+    s5.echantillons === 60 && s5.pixelsFond === 0, s5);
   await pS.browser.close();
 }
 

@@ -13,6 +13,13 @@ import zlib from 'node:zlib';
 
 const LEGACY_CHROMIUM = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
 
+/**
+ * Vrai quand Dawn compile avec FXC : GPU Windows (PW_GPU=1) sans Chrome installé (PW_CHROMIUM), donc use_dxc coupé.
+ * FXC refuse le shader SSR (« FXC compile failed … SSRNode »). Les tests de la page Studio ouvrent alors la page sans SSR
+ * (`?nossr`) ; Chrome 155 (DXC) garde les réflexions d'écran.
+ */
+export const FXC_FALLBACK = process.platform === 'win32' && process.env.PW_GPU === '1' && !process.env.PW_CHROMIUM;
+
 /** Options de chromium.launch communes à tous les scripts (binaire, adaptateur WebGPU, headless). */
 export function launchOptions() {
   const executablePath = process.env.PW_CHROMIUM || (fs.existsSync(LEGACY_CHROMIUM) ? LEGACY_CHROMIUM : undefined);

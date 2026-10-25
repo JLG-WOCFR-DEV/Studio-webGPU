@@ -75,7 +75,8 @@ controls.maxDistance = 9;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.target.set(0, 0.5, 0);
 
-const bs: BottleScene = buildBottleScene(renderer, scene, camera);
+// ?nossr : réflexions d'écran coupées (compilateurs qui refusent le shader SSR, voir README : FXC sous Windows).
+const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr') });
 
 // ---------------------------------------------------------------- réglages en direct
 const S = { frost: STUDIO_DEFAULTS.frost, co2: STUDIO_DEFAULTS.co2, backlight: STUDIO_DEFAULTS.backlight };
@@ -129,7 +130,10 @@ function draw(): void { bs.render(scene, camera); }
 const size = { w: 1, h: 1 };
 function resize(): void {
   const r = host.getBoundingClientRect();
-  size.w = Math.max(1, Math.floor(r.width)); size.h = Math.max(1, Math.floor(r.height));
+  const w = Math.max(1, Math.floor(r.width)), h = Math.max(1, Math.floor(r.height));
+  // Même taille : rien à faire. Le premier rappel du ResizeObserver arrive après la compilation et recréerait les cibles.
+  if (w === size.w && h === size.h) return;
+  size.w = w; size.h = h;
   renderer.setSize(size.w, size.h, true);
   camera.aspect = size.w / size.h;
   // Champ horizontal d'un 16:10 (borné à 55° vertical) : l'objet reste entier en portrait.

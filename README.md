@@ -792,6 +792,11 @@ suit une chorégraphie de 30 s (8 plans, splines de Catmull-Rom) ; une interacti
 - **Tests** : `tools/tests.mjs`, S1–S4 (chargement sans erreur WebGPU, curseurs → uniforms, caméra à t = 0 et 15 s,
   suspension par interaction). Comparaisons dans la même page.
 
+**FXC (GPU Windows sans Chrome installé).** Avec `PW_GPU=1` et sans `PW_CHROMIUM`, le harnais coupe DXC (dxil.dll absent du
+Chromium de Playwright) et FXC refuse le shader SSR (« FXC compile failed … SSRNode »). `tools/harness.mjs` exporte alors
+`FXC_FALLBACK` = vrai, et les tests S1–S5 ouvrent la page avec `?nossr` (réflexions d'écran coupées, le reste du pipeline
+est actif). Avec Chrome 155 (DXC), la page garde les réflexions d'écran et aucun paramètre n'est ajouté.
+
 Réglages d'ensemble : `STUDIO_DEFAULTS` dans `src/studio/assemble.ts` (liquide plus ambré, verre à teinte rosée pour un
 givre rosé, bulles à CO₂ 0,8, encre à 1,35, flaque initiale 0). Ils ne changent aucun défaut du lab ni du graphe du verre.
 
