@@ -59,7 +59,9 @@ harnais désactive DXC (`--disable-dawn-features=use_dxc`, Dawn compile alors av
 (`PW_CHROMIUM="C:/Program Files/Google/Chrome/Application/chrome.exe"`) garde DXC.
 
 Sous Windows, SwiftShader passe par Chrome avec la seule option `--use-webgpu-adapter=swiftshader` (les options
-Vulkan/ANGLE de Linux y font disparaître l'adaptateur) : `PW_CHROMIUM="C:/Program Files/Google/Chrome/Application/chrome.exe" npm test`.
+Vulkan/ANGLE de Linux y font disparaître l'adaptateur ; le Chromium de Playwright n'en a aucun). Sans `PW_CHROMIUM`,
+le harnais prend le Chrome installé (Program Files, puis LOCALAPPDATA) ; sans Chrome, il s'arrête avec un message.
+Une page qui signale l'absence de WebGPU (repli WebGL) fait échouer `open()` tout de suite au lieu d'attendre 300 s.
 
 Windows 11, RTX 40 Ada : `npm test` 26/26 en 11 à 16 s sur GPU (Chromium 140 FXC ou Chrome 155 DXC), 26/26 en
 184 s sous SwiftShader (Chrome 155). `test:gi:19` passe (4 passages sur 5 ; sol libre à 1,044–1,051 pour une

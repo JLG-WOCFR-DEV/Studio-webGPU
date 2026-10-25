@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 
 const LEGACY_CHROMIUM = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
+/** Emplacements usuels de Chrome sous Windows (machine, puis utilisateur). */
+const WIN_CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', `${process.env.LOCALAPPDATA ?? ''}/Google/Chrome/Application/chrome.exe`];
 
 /**
  * Vrai quand Dawn compile avec FXC : GPU Windows (PW_GPU=1) sans Chrome installé (PW_CHROMIUM), donc use_dxc coupé.
@@ -22,7 +24,13 @@ export const FXC_FALLBACK = process.platform === 'win32' && process.env.PW_GPU =
 
 /** Options de chromium.launch communes à tous les scripts (binaire, adaptateur WebGPU, headless). */
 export function launchOptions() {
-  const executablePath = process.env.PW_CHROMIUM || (fs.existsSync(LEGACY_CHROMIUM) ? LEGACY_CHROMIUM : undefined);
+  let executablePath = process.env.PW_CHROMIUM || (fs.existsSync(LEGACY_CHROMIUM) ? LEGACY_CHROMIUM : undefined);
+  if (!executablePath && process.platform === 'win32' && process.env.PW_GPU !== '1') {
+    // SwiftShader sous Windows : le Chromium de Playwright n'a pas d'adaptateur (« No available adapters », la page
+    // retombe sur WebGL) ; on prend le Chrome installé. Sans Chrome, on s'arrête tout de suite plutôt qu'après 300 s.
+    executablePath = WIN_CHROME.find((p) => fs.existsSync(p));
+    if (!executablePath) throw new Error('SwiftShader sous Windows exige un Chrome installé : PW_CHROMIUM=<chemin de chrome.exe>, ou PW_GPU=1 (vrai GPU).');
+  }
   const args = ['--enable-unsafe-webgpu'];
   // Sans --enable-gpu, le headless shell de Playwright sous Windows n'expose aucun adaptateur WebGPU.
   // Le Chromium de Playwright pour Windows n'embarque pas dxil.dll : requestDevice échoue tant que Dawn
@@ -32,7 +40,7 @@ export function launchOptions() {
     if (process.platform === 'win32' && !process.env.PW_CHROMIUM) args.push('--disable-dawn-features=use_dxc');
   } else if (process.platform === 'win32') {
     // Sous Windows, les options Vulkan/ANGLE font disparaître l'adaptateur SwiftShader de Chrome ; le Chromium de
-    // Playwright n'en a aucun : SwiftShader exige PW_CHROMIUM (Chrome installé).
+    // Playwright n'en a aucun : SwiftShader passe par Chrome (PW_CHROMIUM, sinon le Chrome installé, voir plus haut).
     args.push('--use-webgpu-adapter=swiftshader');
   } else args.push('--enable-features=Vulkan', '--use-angle=swiftshader', '--use-webgpu-adapter=swiftshader');
   return { executablePath, args, headless: process.env.PW_HEADFUL !== '1' };
@@ -107,9 +115,15 @@ export async function open({ w = 960, h = 540, qs = '?nots&noloop', file = 'loca
   const logs = [];
   const t0 = Date.now();
   page.on('console', (m) => { const t = m.text(); if (!/TUNNEL|404|experimental/.test(t)) logs.push(`${((Date.now() - t0) / 1000).toFixed(1)}s [${m.type()}] ${t.slice(0, 400)}`); });
-  page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
+  // Une page sans WebGPU (repli WebGL, adaptateur absent) le signale par une erreur : échec immédiat, pas après 300 s.
+  let fatal = (_e) => {};
+  const noGpu = new Promise((_, reject) => { fatal = reject; });
+  noGpu.catch(() => {});   // une erreur après le chargement ne doit pas devenir un rejet non traité
+  page.on('pageerror', (e) => { logs.push(`[pageerror] ${e.message}`); if (/WebGL|WebGPU/i.test(e.message)) fatal(new Error(`${file} : ${e.message}`)); });
   await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/${file}` + qs);
-  await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 300000 });
+  try {
+    await Promise.race([page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 300000 }), noGpu]);
+  } catch (e) { await browser.close(); throw e; }
   return { browser, page, logs };
 }
 
