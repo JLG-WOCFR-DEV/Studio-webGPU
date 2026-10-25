@@ -97,6 +97,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | fusionné après une retouche (mise au point auto, préchauffage) ; T58 repris par Claude (formule) ; frame complète < 0,9 ms en 1440p (Chrome 155) |
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
 | C18 | Page démo « Studio » | M5 | M | après tout |
+| C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | ticket rédigé ; à lancer après la fusion de C18 (mêmes `build.mjs`, `bench.ts`, `README.md`) |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
