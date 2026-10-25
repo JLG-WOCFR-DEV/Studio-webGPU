@@ -97,7 +97,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | fusionné après une retouche (mise au point auto, préchauffage) ; T58 repris par Claude (formule) ; frame complète < 0,9 ms en 1440p (Chrome 155) |
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
 | C18 | Page démo « Studio » | M5 | M | fusionné après une retouche ; reprise par Claude (cyclorama élargi, S5 réel) ; 52/52 ; page 0,9–1,5 ms en 1440p, 1,5–2,1 ms en 4K (Chrome 155) |
-| C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | ticket rédigé ; à lancer après la fusion de C18 (mêmes `build.mjs`, `bench.ts`, `README.md`) |
+| C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | fusionné ; reprise par Claude (aberration écrasée par le bloom, liseré du fond, grands morceaux) ; 59/59 ; chaîne complète 0,36 ms en 1440p, 0,40 ms en 4K à 500 cartes |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
@@ -162,5 +162,22 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   de Playwright (empreinte « décalque posé désactivé » ≠ « absent » après une première pose : état qui fuit d'un rendu à
   l'autre) ; le Chromium de Playwright ne trouve plus d'adaptateur SwiftShader (« No available adapters ») : la suite
   SwiftShader se lance avec `PW_CHROMIUM` (Chrome 155). Suites : FXC 52/52, Chrome 155 GPU 51/52, Chrome 155
-  SwiftShader 51/52 (T52 seul).
+  SwiftShader 51/52 (T52 seul). Les deux points sont corrigés depuis (voir « Correctifs transverses »).
 - Suite : C19 (typographie en cartes) peut partir.
+
+### Revue C19 (typographie en cartes volantes)
+- Livré par Codex : module `src/type/` (texte en texture, découpage, cartes instanciées, trajectoire de Bézier avec
+  flexion et roulis, vitesse corrigée par `positionPrevious`), page `dist/type.html`, étages `motionBlur` et `chroma` du
+  pipeline (faux par défaut), T70–T75. Polices OFL chargées depuis Google Fonts à l'exécution (aucun fichier ajouté).
+- Reprise par Claude : (1) avec l'aberration et le bloom actifs, le bloom partait de l'image non aberrée et l'écrasait
+  (aberration sans effet sur la page) ; (2) une fois corrigé, le fond sans géométrie (CoC maximal) bordait de jaune et
+  de cyan le texte posé : il compte désormais comme net ; T74 mesure tous les pixels du texte posé (0 LSB) et les cartes
+  proches avec et sans bloom ; (3) 70, 28 et 48 cartes au lieu de 220 à 420 (le texte paraissait déchiqueté).
+- three r186 : `tsl/display/MotionBlur.js` échantillonne n + 1 fois et divise par n (+6 % de luminance à 16 échantillons,
+  même sans mouvement). Le pipeline utilise son propre flou de mouvement. Signalement amont à faire (à décider).
+
+### Correctifs transverses
+- T52 sous DXC (Chrome 155) : la normale de repli des couches était normalisée deux fois (3 texels à 3e-5) ; elle est
+  maintenant exactement celle de three. Les trois suites sont vertes avec Chrome 155.
+- Harnais : SwiftShader sous Windows prend le Chrome installé (le Chromium de Playwright n'a pas d'adaptateur) ; une page
+  sans WebGPU fait échouer `open()` tout de suite au lieu d'attendre 300 s.
