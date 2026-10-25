@@ -56,16 +56,16 @@ export interface SequenceSpec {
 
 export const SEQUENCES: readonly SequenceSpec[] = [
   {
-    id: 'A', title: 'Inscription', bg: '#f3e9dc', arrival: 'centerOut', start: 'center', bend: 0.45, roll: 0.5, flex: 1.2, cards: 220, seed: 11,
+    id: 'A', title: 'Inscription', bg: '#f3e9dc', arrival: 'centerOut', start: 'center', bend: 0.45, roll: 0.5, flex: 1.6, cards: 70, seed: 11,
     block: { lines: ['PRISCA LVCIA', 'DOMVM', 'SVIS SVMPTIBVS', 'FECIT'], face: 'Cinzel', weight: 600, sizePx: 150, lineHeight: 1.22,
       align: 'center', tracking: 0.04, ink: '#6b1424' },
   },
   {
-    id: 'B', title: 'Chiffres', bg: '#9fb0b6', arrival: 'leftToRight', start: 'camera', bend: 0.6, roll: 0.9, flex: 1.8, cards: 360, seed: 23,
+    id: 'B', title: 'Chiffres', bg: '#9fb0b6', arrival: 'leftToRight', start: 'camera', bend: 0.6, roll: 0.9, flex: 2.6, cards: 28, seed: 23,
     block: { lines: ['1848'], face: 'Anton', weight: 400, sizePx: 520, lineHeight: 1, align: 'center', tracking: 0.0, ink: '#101a2a' },
   },
   {
-    id: 'C', title: 'Mot en arcs', bg: '#000000', arrival: 'random', start: 'side', bend: 1.1, roll: 1.4, flex: 2.2, cards: 420, seed: 37,
+    id: 'C', title: 'Mot en arcs', bg: '#000000', arrival: 'random', start: 'side', bend: 1.1, roll: 1.4, flex: 3.0, cards: 48, seed: 37,
     block: { lines: ['MERIDIAN'], face: 'Anton', weight: 400, sizePx: 420, lineHeight: 1, align: 'center', tracking: 0.02, ink: '#ffffff' },
   },
 ];

@@ -815,7 +815,8 @@ Page `dist/type.html` (CDN : `dist/type-artifact.html`) : trois séquences en bo
 copier (textes, polices et couleurs inventés). A : inscription en capitales à empattements, cartes qui partent du centre.
 B : grand nombre en chiffres gras, cartes qui partent de près de la caméra. C : mot blanc sur noir, cartes sur des arcs.
 Chaque séquence : assemblage (2,6 s), tenue, dispersion sur la courbe inverse, fondu. Le texte est découpé en fenêtres à
-coupes droites ; chaque fenêtre est une carte plane à 8 × 8 mailles.
+coupes droites ; chaque fenêtre est une carte plane à 8 × 8 mailles. Peu de grands morceaux, comme la référence : 70, 28 et
+48 cartes par défaut (A, B, C), flexion 1,6 à 3,0 ; au-delà de quelques centaines, le texte paraît déchiqueté.
 
 - **Construction.** `glyphTexture.ts` rend le bloc dans un canevas 2D : la texture ne porte que la couverture (alpha), l'encre
   est un uniform (sinon le filtrage mêle du noir aux bords). `layout.ts` découpe (pur, graine déterministe). `sequences.ts`
@@ -829,7 +830,9 @@ coupes droites ; chaque fenêtre est une carte plane à 8 × 8 mailles.
   (uniform `prevTime`). Sans cette correction, la vitesse est fausse et énorme : T72 mesure les deux (`correct` = 0 la retire).
 - **Pipeline.** Deux étages optionnels de `pipeline.ts`, faux par défaut : `motionBlur` (après la TRAA) et `chroma` (après la
   profondeur de champ). L'aberration décale R vers l'extérieur et B vers le centre, proportionnellement au CoC recalculé avec
-  la formule et les uniforms de la profondeur de champ : nulle sur le net, forte sur les cartes hors plan. Le flou de mouvement
+  la formule et les uniforms de la profondeur de champ : nulle sur le net, forte sur les cartes hors plan. Le fond sans
+  géométrie (profondeur 1) compte comme net : sinon il bordait de jaune et de cyan le texte posé. Chaque étage lit la sortie
+  du précédent (le bloom part de l'image aberrée). Le flou de mouvement
   n'utilise pas `motionBlur` de three : cet étage échantillonne n + 1 fois puis divise par n (gain de (n + 1)/n sur toute
   l'image, +6 % à 16 échantillons, même sans mouvement) ; `motionBlurNode` moyenne exactement n échantillons.
 - **Polices.** Cinzel (empattements) et Anton (gras), licence OFL, chargées depuis Google Fonts à l'exécution (balise `<link>`,
@@ -839,11 +842,12 @@ coupes droites ; chaque fenêtre est une carte plane à 8 × 8 mailles.
 - **Ouvrir.** `dist/type.html` servi par `node tools/serve.mjs . 5182`. `?noloop` fige la page, `?seq=0|1|2` et `?t=…`
   choisissent le départ, `?nopipe` rend sans pipeline d'image.
 - **Mesurer.** Banc `dist/bench-local.html?aa=off`, configurations « typo : … » (séquence B en vol, cumulatives : cartes seules,
-  + DoF et TRAA, + flou de mouvement, + aberration et bloom), en 2560 × 1440 puis 3840 × 2160.
+  + DoF et TRAA, + flou de mouvement, + aberration et bloom), 500 cartes, en 2560 × 1440 puis 3840 × 2160. Mesuré
+  (Chrome 155, RTX 40) : 0,25 à 0,36 ms par image en 1440p, 0,26 à 0,47 ms en 4K.
 - **Capturer.** `node tools/type-shot.mjs` écrit `shots/type-planche.png` (les trois séquences à 25, 60 et 100 % de
   l'assemblage, puis les vues de mise au point de la séquence B) et `shots/dbg-type-20s.webm` (20 s simulées, non versionné).
 - **Tests.** `tools/tests-type.mjs`, appelé par `tools/tests.mjs` : T70 (découpage), T71 (texte assemblé ≡ plan unique),
-  T72 (vitesse, avec et sans correction), T73 (flexion), T74 (aberration liée au flou), T75 (étages coupés), T42b (lint WGSL).
+  T72 (vitesse, avec et sans correction), T73 (flexion), T74 (aberration liée au flou : texte posé sur tous les pixels, cartes proches avec et sans bloom), T75 (étages coupés), T42b (lint WGSL).
 - **Limites.** Pas de réflexions d'écran dans cette page (le texte n'a pas de métal, et FXC refuse le shader SSR). Pas d'ombres.
   Le texte est rendu une fois par séquence (4096 px au plus). Les vues de mise au point sont celles du panneau (couleur par
   carte, normales, fil de fer). Les tests T73 mesurent le miroir CPU de la trajectoire, pas les sommets lus sur le GPU.

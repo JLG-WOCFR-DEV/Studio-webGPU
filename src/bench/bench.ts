@@ -83,10 +83,12 @@ const STUDIO_TARGET = new Vector3(0, 0.5, 0);
 let typo: TypeStage | null = null;
 let typoT = 0.3;
 const TYPO_T0 = 0.3, TYPO_T1 = ASSEMBLY_S;
+const TYPO_CARDS = 500;
 function setupTypo(): void {
   typo ??= new TypeStage(renderer, false);
   typo.resize(W, H);
-  typo.load(SEQUENCES[1]!);
+  // 500 cartes : le cas chiffré par le budget de C19 (la page en montre beaucoup moins, 28 à 70 par séquence).
+  typo.load(SEQUENCES[1]!, TYPO_CARDS);
   typo.setFade(1);
   typoT = TYPO_T0;
 }

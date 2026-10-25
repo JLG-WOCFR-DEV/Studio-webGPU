@@ -199,8 +199,8 @@ export async function runTypeTests(rec, { quiet = false } = {}) {
       const T = window.__type, H = window.__typeHelpers;
       // Sans TRAA (qui mélange les frames) : profondeur de champ et aberration seules.
       await T.pipe({ ssr: false, traa: false, dof: true, bloom: false, motionBlur: false, chroma: true });
-      // Masque de l'encre intérieure : pixel et voisins (rayon 2) loin du fond. Le halo du fond autour du texte est hors
-      // plan (CoC = 1) et n'est pas le sujet : on mesure à l'intérieur des glyphes.
+      // `interieur` : masque de l'encre intérieure (pixel et voisins de rayon 2 loin du fond). Le texte posé est mesuré sur
+      // tous les pixels : le fond sans géométrie est traité comme net par l'étage, il ne doit pas border les glyphes.
       const ecartCanaux = async (tl, interieur) => {
         T.at(1, tl);
         T.set({ chroma: 0 }); T.renderPipe(); const off = await H.grab();
@@ -232,13 +232,17 @@ export async function runTypeTests(rec, { quiet = false } = {}) {
         }
         return { maxLSB: max, pixelsAu_dessus2LSB: n, pixelsMesures: pixels };
       };
-      const poseNet = await ecartCanaux(2.9, true);   // toutes les cartes posées : intérieur des glyphes, plan net
+      const poseNet = await ecartCanaux(2.9, false);  // toutes les cartes posées, plan net : tous les pixels (bords des glyphes compris)
       const procheFlou = await ecartCanaux(0.5, false); // cartes près de la caméra : tous les pixels touchés
-      return { posee_net_interieur: poseNet, proche_flou: procheFlou };
+      // Même mesure avec le bloom, comme sur la page : l'aberration doit survivre à l'étage suivant.
+      await T.pipe({ ssr: false, traa: false, dof: true, bloom: true, motionBlur: false, chroma: true });
+      const procheFlouBloom = await ecartCanaux(0.5, false);
+      return { posee_net: poseNet, proche_flou: procheFlou, proche_flou_avec_bloom: procheFlouBloom };
     });
     await p.browser.close();
-    rec('T74', 'Aberration liée au flou : sur le texte posé dans le plan net, l’écart R/B dû à l’aberration est ≤ 2/255 ; sur les cartes proches de la caméra (hors plan), il est fort (≥ 8/255)',
-      r.posee_net_interieur.pixelsMesures > 1000 && r.posee_net_interieur.maxLSB <= 2 && r.proche_flou.maxLSB >= 8, r);
+    rec('T74', 'Aberration liée au flou : sur le texte posé dans le plan net, l’écart R/B dû à l’aberration est ≤ 2/255 ; sur les cartes proches de la caméra (hors plan), il est fort (≥ 8/255), avec et sans bloom après lui',
+      r.posee_net.pixelsMesures > 1000 && r.posee_net.maxLSB <= 2 && r.proche_flou.maxLSB >= 8
+      && r.proche_flou_avec_bloom.maxLSB >= 8, r);
   }
 
   // ------------------------------------------------------------------ T75 étages coupés ≡ graphe sans ces étages

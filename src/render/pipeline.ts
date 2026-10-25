@@ -13,7 +13,7 @@
 import { RenderPipeline, Vector2, type WebGPURenderer, type Scene, type Camera, type Node, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
-  uv, vec2, float, int, smoothstep, abs, Fn, Loop,
+  uv, vec2, float, int, smoothstep, step, abs, Fn, Loop,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -199,11 +199,14 @@ export class ImagePipeline {
 
     // Aberration chromatique liée au flou (C19) : CoC recalculé comme la profondeur de champ (même formule, mêmes
     // uniforms), décalage radial de R (vers l'extérieur) et de B (vers le centre) proportionnel au CoC : nul sur le net.
-    const needSrc = f.chroma || f.bloom;
-    const src = needSrc ? convertToTexture(node) : null;
-    if (f.chroma && src) {
+    // Chaque étage lit la sortie du précédent : le bloom part de l'image aberrée (sinon il écraserait l'aberration).
+    if (f.chroma) {
+      const src = convertToTexture(node);
       const viewZ = sp.getViewZNode();
-      const coc = smoothstep(float(0), this.dofFocalLength, abs(viewZ.negate().sub(this.dofFocus)));
+      // Fond sans géométrie (profondeur 1) : traité comme net. Sinon ses pixels, au CoC maximal, iraient chercher l'encre
+      // voisine et borderaient de couleur le texte posé dans le plan net (mesuré : liseré jaune/cyan).
+      const geom = float(1).sub(step(float(0.999999), depth.sample(uv()).r));
+      const coc = smoothstep(float(0), this.dofFocalLength, abs(viewZ.negate().sub(this.dofFocus))).mul(geom);
       const offset = uv().sub(0.5).mul(this.chromaStrength).mul(coc);
       const r = src.sample(uv().add(offset)).r;
       const b = src.sample(uv().sub(offset)).b;
@@ -212,7 +215,8 @@ export class ImagePipeline {
       node = vec4(r, g, b, a) as unknown as Node<'vec4'>;
     }
 
-    if (f.bloom && src) {
+    if (f.bloom) {
+      const src = convertToTexture(node);
       const b = bloom(src, this.bloomStrength, this.bloomRadius, this.bloomThreshold);
       this.owned.push(b);
       node = src.add(b);
