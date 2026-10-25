@@ -1649,23 +1649,33 @@ await p57.browser.close();
   });
   rec('S4', 'Une interaction suspend la chorégraphie 10 s (caméra immobile pendant la suspension, la spline ne la déplace pas), puis elle reprend',
     Math.abs(s4.fin - 15) < 1e-9 && s4.immobile < 1e-3 && s4.ecartChoregraphie > 0.3 && s4.erreurReprise < 1e-3, s4);
-  // S5 : aucun pixel du fond du décor (0x1d1f24, couleur exacte de scene.background) dans les images de la boucle :
-  // échantillonnage toutes les 0,5 s sur 30 s simulées, en temps simulé (seek), même page.
+  // S5 : le cadrage ne sort jamais du décor. Le fond de scène est remplacé, le temps du test, par un vert pur (absent du
+  // studio rose) ; on compte les pixels où le vert domine (G > R + 60 et G > B + 60) toutes les 0,5 s sur 30 s simulées.
+  // La couleur exacte de scene.background ne convient pas : le tone mapping la modifie, elle n'apparaît jamais telle quelle.
+  // Contrôle : le même comptage sur le cyclorama du lab (16 m) trouve le fond (sinon le test serait vide).
   const s5 = await sl.evaluate(async () => {
-    const S = window.__studio;
+    const S = window.__studio, q = S.renderer.backend.device.queue;
+    const fond = S.scene.background; S.scene.background = fond.clone().setRGB(0, 1, 0);
+    const compte = async () => {
+      S.render(); await q.onSubmittedWorkDone();
+      const b = atob((await window.__readCanvas()).b64); let n = 0;
+      for (let i = 0; i < b.length; i += 4) { const r = b.charCodeAt(i), g = b.charCodeAt(i + 1), v = b.charCodeAt(i + 2); if (g > r + 60 && g > v + 60) n++; }
+      return n;
+    };
+    await compte();
     const parTemps = {}; let total = 0, echantillons = 0;
     for (let k = 0; k < 60; k++) {
-      const t = k * 0.5;
-      S.seek(t);
-      S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone();
-      const img = await window.__readCanvas(); const bin = atob(img.b64); let n = 0;
-      for (let i = 0; i < bin.length; i += 4) if (bin.charCodeAt(i) === 29 && bin.charCodeAt(i + 1) === 31 && bin.charCodeAt(i + 2) === 36) n++;
-      echantillons++; total += n; if (n > 0) parTemps[t] = n;
+      const t = k * 0.5; S.seek(t);
+      const n = await compte(); echantillons++; total += n; if (n > 0) parTemps[t] = n;
     }
-    return { echantillons, pixelsFond: total, parTemps };
+    // Contrôle : plan large (t = 0) avec un cyclorama de 16 m : le fond doit être visible.
+    S.bs.stage.cyclorama.scale.x = 16 / 60;
+    S.seek(0); const controle = await compte();
+    S.bs.stage.cyclorama.scale.x = 1; S.scene.background = fond;
+    return { echantillons, pixelsFond: total, parTemps, controleCyclorama16m: controle };
   });
-  rec('S5', 'Cadrage : aucun pixel du fond du décor (0x1d1f24) dans les images de la boucle (échantillons toutes les 0,5 s sur 30 s simulées)',
-    s5.echantillons === 60 && s5.pixelsFond === 0, s5);
+  rec('S5', 'Cadrage : le fond de scène (remplacé par du vert pur) n’apparaît dans aucune image de la boucle (0,5 s sur 30 s simulées) ; contrôle : visible avec le cyclorama de 16 m',
+    s5.echantillons === 60 && s5.pixelsFond === 0 && s5.controleCyclorama16m > 0, s5);
   await pS.browser.close();
 }
 

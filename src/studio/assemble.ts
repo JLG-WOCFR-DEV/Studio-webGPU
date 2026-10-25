@@ -21,8 +21,8 @@ import { createLabelTexture, labelLayout, type LabelLayoutFull } from './label.j
 
 /**
  * Réglages d'ensemble de la page Studio. Ce sont des valeurs de la scène studio uniquement : le lab garde ses défauts.
- * Écarts visés (docs/ROADMAP_studio.md, revues des vagues 4 et 5) : liquide plus ambré et moins sombre, givre moins
- * blanc et plus rosé, bulles plus denses, encre de l'étiquette plus blanche, flaque plus visible.
+ * Écarts visés (planche de référence, revue de C18) : liquide rouge-brun sombre et translucide, verre mouillé clair
+ * (voile léger, gouttes nettes), mousse sans lueur forte, bulles denses, encre plus blanche, cadrages dans le décor.
  */
 export const STUDIO_DEFAULTS = {
   /** Curseurs (0–1 pour le givre et le CO₂, multiplicateur pour le rétroéclairage). */
@@ -31,6 +31,8 @@ export const STUDIO_DEFAULTS = {
   backlight: 1,
   /** Fond du cyclorama (rose chaud, celui du lab). */
   background: '#b67971',
+  /** Largeur du cyclorama (m) : à 16 m (lab), les plans de biais voient au-delà de ses bords (mesuré sur la boucle). */
+  cycloramaWidth: 60,
   /**
    * Milieu : liquide rouge-brun sombre et translucide (distance d'absorption courte : la couleur vient du volume), air,
    * mousse. Lueur ambiante de la mousse basse : la ligne de remplissage est une bande jaune-orangé, pas un anneau.
@@ -126,16 +128,15 @@ export interface BottleScene {
  */
 export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, opts: BottleSceneOptions = {}): BottleScene {
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
-  const stage = createStage(renderer, { backlightRadius: 0.10, objectHeight: 1.0, background: STUDIO_DEFAULTS.background });
+  const stage = createStage(renderer, { backlightRadius: 0.10, objectHeight: 1.0, background: STUDIO_DEFAULTS.background, cycloramaWidth: STUDIO_DEFAULTS.cycloramaWidth });
   scene.add(stage.group);
   stage.backlight.setIntensity(STUDIO_DEFAULTS.backlight);
   scene.environment = stage.environment;
   scene.environmentIntensity = 1;
 
   // Soleil du studio : direction de la boîte gauche (source des caustiques et des ombres).
-  // Soleil sans carte d'ombre : avec la carte, la page signale « ShadowDepthTexture détruite » à la compilation du
-  // pipeline (absent du lab, cause non trouvée). L'ombre de la capsule est négligeable ; le sol et le socle gardent
-  // les caustiques, qui portent l'ombre de la bouteille (E < 1). Réactiver : castShadow = true + installPCSS.
+  // Carte d'ombre active. L'avertissement « ShadowDepthTexture détruite » venait du premier rappel du ResizeObserver de la
+  // page, qui recréait les cibles pendant la compilation (main.ts ignore désormais les redimensionnements de même taille).
   renderer.shadowMap.enabled = true;
   const key = new DirectionalLight(0xfff4e6, STUDIO_DEFAULTS.sun.intensity);
   const el = STUDIO_DEFAULTS.sun.el * Math.PI / 180, az = STUDIO_DEFAULTS.sun.az * Math.PI / 180;
