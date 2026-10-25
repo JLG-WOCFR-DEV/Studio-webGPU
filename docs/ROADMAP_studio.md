@@ -98,6 +98,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
 | C18 | Page démo « Studio » | M5 | M | fusionné après une retouche ; reprise par Claude (cyclorama élargi, S5 réel) ; 52/52 ; page 0,9–1,5 ms en 1440p, 1,5–2,1 ms en 4K (Chrome 155) |
 | C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | fusionné ; reprise par Claude (aberration écrasée par le bloom, liseré du fond, grands morceaux) ; 59/59 ; chaîne complète 0,36 ms en 1440p, 0,40 ms en 4K à 500 cartes |
+| C20 | Rendu Studio : gouttes et coulures, mousse vue de dessus, flaque en film d'eau | après M5 | M | ticket rédigé, lancé |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
