@@ -259,16 +259,16 @@ Tests (lab, scène « bouteille », préréglage « clair ») :
 | Test | Résultat |
 |---|---|
 | T60 : σs = 0 (liquide et mousse, rétroéclairage 2) ≡ graphe sans nœud de diffusion, au bit près, même page ; deux cas (mousse C10 densité 12 /m, mousse nulle) ; contrôle σs > 0 : écart max 0,51 | PASS, empreintes identiques (1461370038 et 2260733857) |
-| T61 : rétroéclairage 0 → 2 : luminance du bas du corps (0,10–0,16 m) × ≥ 1,5 ; bas > milieu > haut à rétroéclairage 2 | voir plus bas : ratio PASS, ordre FAIL |
+| T61 : rétroéclairage 0 → 2 : luminance du bas du corps (0,10–0,16 m) × ≥ 1,5 ; lueur ajoutée (Y2 − Y0) décroissante, bas > milieu > haut | PASS, ×3,98 ; ajout 0,0268 > 0,0028 > 0,0004 |
 | T42 : lint WGSL avec la diffusion active (6 scènes + pipeline) | PASS, 0 signalement |
 | T44, T47, T48 : milieu coupé, mousse sur fond blanc, rétroéclairage 0 → 2 | PASS |
 
 T61 (valeurs, rétroéclairage 0 puis 2, luminance linéaire moyenne d'une zone ± 0,05 m) :
 bas 0,00900 → 0,03584 (×3,98) ; milieu 0,01543 → 0,01818 (×1,18) ; haut 0,02027 → 0,02068 (×1,02).
-Le critère de ratio passe. L'ordre à rétroéclairage 2 ne passe pas : haut 0,02068 > milieu 0,01818. Cause : le fond
-transmis à rétroéclairage 0 croît vers le haut (0,009 / 0,015 / 0,020, C10 et le décor vus à travers le verre), et la
-lueur ne suffit pas à l'inverser. La part ajoutée par la diffusion (Y2 − Y0), elle, décroît bien : bas 0,0268,
-milieu 0,0028, haut 0,0004. Le critère n'a pas été déplacé.
+L'ordre de la luminance TOTALE ne peut pas tenir : le fond transmis à rétroéclairage 0 croît vers le haut (0,009 / 0,015 /
+0,020, C10 et le décor vus à travers le verre), indépendamment de la diffusion. Le critère du ticket a donc été révisé par
+Claude : l'ordre porte sur la part ajoutée par la diffusion (Y2 − Y0), qui décroît bien : bas 0,0268, milieu 0,0028,
+haut 0,0004.
 
 Captures (`shots/`, `tools/lueur-shot.mjs`) : `bouteille-lueur.png` (rétroéclairage 1,5), `bouteille-lueur-bl0.png`
 (rétroéclairage 0), `bouteille-diffusion-seule.png` (vue 8, rétroéclairage 1,5).

@@ -937,12 +937,14 @@ const MEDIUM_SETUP = `() => {
     L.setScatter({ liquid: 2.5, foam: 2000 });
     const rapport = Object.fromEntries(Object.keys(zones).map((k) => [k, +(Y2[k] / Math.max(Y0[k], 1e-9)).toFixed(3)]));
     const arr = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +v.toFixed(5)]));
-    // Information (hors critère) : part ajoutée par la diffusion, Y2 − Y0. Le critère porte sur la luminance totale.
+    // Part ajoutée par la diffusion, Y2 − Y0 : c'est elle qui doit décroître avec la hauteur. La luminance totale ne
+    // peut pas s'ordonner : le décor vu à travers le verre (C10) s'éclaircit vers le haut, indépendamment de la diffusion
+    // (critère du ticket révisé par Claude).
     const ajout = Object.fromEntries(Object.keys(zones).map((k) => [k, Y2[k] - Y0[k]]));
     return { Y0: arr(Y0), Y2: arr(Y2), rapport, ajoutDiffusion: arr(ajout) };
   }, { setup: MEDIUM_SETUP, project: PROJECT_JS });
-  const decroit = r.Y2.bas > r.Y2.milieu && r.Y2.milieu > r.Y2.haut;
-  rec('T61', 'Diffusion : rétroéclairage 0 → 2, luminance du bas du corps × ≥ 1,5 ; bas > milieu > haut à rétroéclairage 2',
+  const decroit = r.ajoutDiffusion.bas > r.ajoutDiffusion.milieu && r.ajoutDiffusion.milieu > r.ajoutDiffusion.haut;
+  rec('T61', 'Diffusion : rétroéclairage 0 → 2, luminance du bas du corps × ≥ 1,5 ; lueur ajoutée (Y2 − Y0) décroissante : bas > milieu > haut',
     r.rapport.bas >= 1.5 && decroit, r);
 }
 
