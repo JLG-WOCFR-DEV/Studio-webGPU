@@ -12,7 +12,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { GlassMaterial, BackdropManager, BACKDROP_ONLY_LAYER, type GlassGroup, type GlassSamples } from '../glass/index.js';
+import { GlassMaterial, BackdropManager, BACKDROP_ONLY_LAYER, applyGlassScatter, type GlassGroup, type GlassSamples } from '../glass/index.js';
 import { Panel, type Control } from './ui.js';
 import { DDGIVolume } from '../gi/DDGIVolume.js';
 import { loadDragon, DRAGON_CREDIT } from './dragon.js';
@@ -128,6 +128,11 @@ const state = {
   // donne un centre/bord de 0,60 en T46 (seuil 0,5) ; 0,45 m donne 0,43. Mousse #ffa124 : #ffc45a, en linéaire puis
   // tone mapping ACES, donne une bande crème plutôt que dorée. Densité 12 /m, lueur ambiante 0,8.
   medium: { on: true, fill: null as number | null, liquid: '#3a0a06', liquidDistance: 0.45, airColor: '#e6f2ea', airDistance: 2, foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.8 },
+  /**
+   * Diffusion dans le liquide (C17), scène « bouteille » avec le milieu : σs (1/m) du liquide et de la bande de mousse,
+   * couleurs, phase de Henyey-Greenstein g. La source est le rétroéclairage du studio (0 hors scène « bouteille »).
+   */
+  scatter: { liquid: 2.5, liquidColor: '#ffffff', foam: 2000, foamColor: '#ffffff', g: 0.6 },
   /** Bulles de CO₂ (C14), scène « bouteille » : 0 = aucune bulle (défaut, rendu inchangé). */
   bubbles: { co2: 0 },
   /**
@@ -538,6 +543,28 @@ function applyMedium(): void {
   }
   // Niveau du liquide en repère de la bouteille (les bulles n'ont pas le décalage du socle).
   bubbles?.setFillHeight(fill);
+  applyScatter();
+}
+
+/** Radiance du disque de rétroéclairage du studio : même couleur que `BACKLIGHT_COLOR` de src/studio/stage.ts (#ffd7a0). */
+const BACKLIGHT_RGB = 0xffd7a0;
+
+/**
+ * Diffusion (C17) : la lumière du rétroéclairage entre par la base du verre et diffuse dans le liquide, la mousse s'allume.
+ * Source = intensité du rétroéclairage du studio (`stage.backlight`) ; 0 hors scène « bouteille » (`bottle` null).
+ */
+function applyScatter(): void {
+  const S = state.scatter;
+  const backlight = new Color(BACKLIGHT_RGB).multiplyScalar(bottle ? stage.backlight.intensity : 0);
+  for (const o of objects) {
+    applyGlassScatter((o.custom.material as GlassMaterial).glass, {
+      liquid: new Color(S.liquidColor).multiplyScalar(S.liquid),
+      foam: new Color(S.foamColor).multiplyScalar(S.foam),
+      g: S.g,
+      backlight,
+      baseY: stage.socleTop,
+    });
+  }
 }
 
 function buildScene(name: SceneName): void {
@@ -867,7 +894,7 @@ panel.slider(studioSec, 'Environnement (boîtes)', 0, 3, 0.01, () => state.studi
   state.studio.env = v; if (state.scene === 'bouteille') scene.environmentIntensity = v;
 }, (v) => `×${v.toFixed(2)}`);
 panel.slider(studioSec, 'Rétroéclairage', 0, 2, 0.01, () => state.studio.backlight, (v) => {
-  state.studio.backlight = v; stage.backlight.setIntensity(v);
+  state.studio.backlight = v; stage.backlight.setIntensity(v); applyScatter();
 }, (v) => `×${v.toFixed(2)}`);
 panel.color(studioSec, 'Couleur du fond', () => state.studio.background, (v) => {
   state.studio.background = v; stage.setBackground(v);
@@ -883,6 +910,13 @@ panel.color(medSec, 'Couleur du liquide', () => state.medium.liquid, (v) => { st
 panel.slider(medSec, 'Densité de la mousse', 0, 20, 0.1, () => state.medium.foam, (v) => { state.medium.foam = v; applyMedium(); }, (v) => `${v.toFixed(1)} /m`);
 panel.slider(medSec, 'Épaisseur de la mousse', 0, 0.1, 0.001, () => state.medium.foamThickness, (v) => { state.medium.foamThickness = v; applyMedium(); }, (v) => `${(v * 100).toFixed(1)} cm`);
 panel.slider(medSec, 'Lueur ambiante de la mousse', 0, 1, 0.01, () => state.medium.foamAmbient, (v) => { state.medium.foamAmbient = v; applyMedium(); });
+
+const scatSec = panel.section('Diffusion dans le liquide', 'la lumière du rétroéclairage entre par la base et diffuse dans le liquide ; la mousse s’allume');
+panel.slider(scatSec, 'Diffusion du liquide (σs)', 0, 4, 0.01, () => state.scatter.liquid, (v) => { state.scatter.liquid = v; applyScatter(); }, (v) => `${v.toFixed(2)} /m`);
+panel.color(scatSec, 'Couleur de la diffusion', () => state.scatter.liquidColor, (v) => { state.scatter.liquidColor = v; applyScatter(); });
+panel.slider(scatSec, 'Diffusion de la mousse (σs)', 0, 4000, 10, () => state.scatter.foam, (v) => { state.scatter.foam = v; applyScatter(); }, (v) => `${v.toFixed(0)} /m`);
+panel.color(scatSec, 'Couleur de la mousse diffusante', () => state.scatter.foamColor, (v) => { state.scatter.foamColor = v; applyScatter(); });
+panel.slider(scatSec, 'Phase g (vers l’avant)', 0, 0.9, 0.01, () => state.scatter.g, (v) => { state.scatter.g = v; applyScatter(); });
 
 const bubSec = panel.section('Bulles de CO₂', 'montent dans le liquide · collées à la paroi, plus nombreuses au goulot et sous la ligne');
 panel.slider(bubSec, 'CO₂', 0, 1, 0.01, () => state.bubbles.co2, (v) => { state.bubbles.co2 = v; bubbles?.setCO2(v); }, (v) => `${Math.round(v * 100)} %`);
@@ -948,7 +982,7 @@ function updateVisibilityOfSections(): void {
 }
 const attDistControl: Control = attDist;
 const origRefresh = panel.refreshAll.bind(panel);
-panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; bubSec.hidden = state.scene !== 'bouteille'; };
+panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; scatSec.hidden = state.scene !== 'bouteille'; bubSec.hidden = state.scene !== 'bouteille'; };
 
 // ---------------------------------------------------------------- séparateur du mode Comparer
 const divider = document.getElementById('divider') as HTMLElement;
@@ -1046,13 +1080,15 @@ const lab = {
   /** Scène « studio » : intensité de l'environnement, rétroéclairage (× référence 1), couleur du cyclorama. */
   setStudio(o: { env?: number; backlight?: number; background?: string }) {
     if (o.env !== undefined) { state.studio.env = o.env; if (state.scene === 'bouteille') scene.environmentIntensity = o.env; }
-    if (o.backlight !== undefined) { state.studio.backlight = o.backlight; stage.backlight.setIntensity(o.backlight); }
+    if (o.backlight !== undefined) { state.studio.backlight = o.backlight; stage.backlight.setIntensity(o.backlight); applyScatter(); }
     if (o.background !== undefined) { state.studio.background = o.background; stage.setBackground(o.background); if (state.scene === 'bouteille') scene.environment = stage.environment; }
     scheduler.invalidate();
     panel.refreshAll();
   },
   /** Milieu composite de la bouteille (C10) : on, fill (m au-dessus de la base, null = C9), liquid, foam, … */
   setMedium(o: Partial<typeof state.medium>) { Object.assign(state.medium, o); applyMedium(); panel.refreshAll(); },
+  /** Diffusion dans le liquide (C17) : σs liquide et mousse (1/m), couleurs, phase g. Sans effet hors milieu actif. */
+  setScatter(o: Partial<typeof state.scatter>) { Object.assign(state.scatter, o); applyScatter(); panel.refreshAll(); },
   /** Bulles de CO₂ (C14) : niveau de 0 à 1 ; à 0, aucune instance. */
   setBubbles(o: { co2?: number }) { if (o.co2 !== undefined) { state.bubbles.co2 = o.co2; bubbles?.setCO2(o.co2); } panel.refreshAll(); },
   /** Avance les bulles de `seconds` secondes simulées, par pas `dt` (tests : indépendant du temps réel). */

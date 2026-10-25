@@ -4,9 +4,9 @@ import {
   log, log2, exp, mix, select, sqrt, cos, sin, abs, dFdx, dFdy, mx_noise_vec3, time,
   interleavedGradientNoise, screenCoordinate, screenUV, cameraPosition, positionWorld, normalWorld,
   modelWorldMatrix, cameraViewMatrix, cameraProjectionMatrix, ior, roughness, materialRoughness,
-  specularF90, DFGLUT,
+  specularF90, DFGLUT, pow,
 } from 'three/tsl';
-import type { GlassUniforms } from './uniforms.js';
+import { SCATTER_STEPS, type GlassUniforms } from './uniforms.js';
 
 // Propriétés internes de three (r185, r186) non ré-exportées par three/tsl (présentes dans le namespace TSL).
 const { diffuseContribution, specularColorBlended } = TSL;
@@ -49,6 +49,11 @@ export interface BackdropInputs {
    * segment sort de la paroi). false : aucun nœud du milieu n'est émis (graphe identique à v2.6 pour cette passe).
    */
   medium: boolean;
+  /**
+   * Diffusion dans le liquide (C17) : true pour les faces avant du milieu seulement, et seulement si le graphe de
+   * diffusion est demandé (`GlassMaterial.scatterGraph`). false : aucun nœud de diffusion n'est émis (variante T60).
+   */
+  scatter: boolean;
 }
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -146,6 +151,12 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const Lair = float(0.0).toVar('glassLAir');
     const Lfoam = float(0.0).toVar('glassLFoam');
     const medOn = u.medium.enabled.greaterThan(0.5);
+    // Diffusion (C17) : valeurs lues dans la marche (boucle) et dans la branche, déclarées ici (piège 1).
+    // dy1 : sens du premier segment (la portion liquide est au début si il monte, à la fin sinon).
+    // pW : position du fragment, ign : bruit de décalage des pas. Émis seulement si la diffusion est compilée.
+    const dy1 = inp.scatter && inp.medium ? float(offG.y).toVar('glassDy1') : null;
+    const pW = inp.scatter && inp.medium ? positionWorld.toVar('glassPW') : null;
+    const ign = inp.scatter && inp.medium ? interleavedGradientNoise(screenCoordinate).toVar('glassIGN') : null;
     if (inp.medium) {
       If(medOn, () => {
         const ya = positionWorld.y;
@@ -272,6 +283,42 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
           out.a.oneMinus().mul(alphaF.oneMinus()).oneMinus(),
         ));
       });
+    }
+
+    // --- Diffusion dans le liquide (C17) ----------------------------------------------------------
+    // Marche de SCATTER_STEPS pas sur la portion liquide du segment réfracté. Au point x, à la position t du segment :
+    //   σt = σa + σs(liquide), T = exp(−σt · s) (s : longueur depuis l'entrée du liquide),
+    //   L_reçue = backlight · exp(−σt · d), d = hauteur au-dessus de la face inférieure (source étendue sous le fond :
+    //   pas de rayon d'ombre), σs(x) = σs(mousse) dans la bande de mousse, sinon σs(liquide),
+    //   phase = Henyey-Greenstein normalisée (1 pour g = 0), cos θ = v · ŷ (la lumière monte).
+    //   Ajout : Σ T · σs · phase · L_reçue · Δs, sous le même (1 − F) que la transmission.
+    // Branche uniforme : σs = 0 ou rétroéclairage = 0 → aucun pas, sortie inchangée.
+    if (inp.scatter && inp.medium && dy1 && pW && ign) {
+      const S = vec3(0.0).toVar('glassScatter');
+      const sOn = dot(u.scatter.liquid.add(u.scatter.foam), vec3(1.0)).greaterThan(0.0)
+        .and(dot(u.scatter.backlight, vec3(1.0)).greaterThan(0.0));
+      If(medOn.and(sOn), () => {
+        const sigT = log(max(u.medium.liquidColor, vec3(1e-4))).negate().div(max(u.medium.liquidDistance, 1e-4))
+          .add(u.scatter.liquid).toVar('glassSigT');
+        const t0 = select(dy1.greaterThan(0.0), float(0.0), float(1.0).sub(fLiqV)).toVar('glassT0');
+        const Lout = length(offG).toVar('glassLOut');
+        const dt = fLiqV.div(float(SCATTER_STEPS)).toVar('glassDt');
+        const cosT = v.y.toVar('glassCosT');
+        const g = u.scatter.g.toVar('glassG');
+        const ph = float(1.0).sub(g.mul(g)).div(pow(float(1.0).add(g.mul(g)).sub(g.mul(2.0).mul(cosT)), 1.5)).toVar('glassPhase');
+        const ds = Lout.mul(dt).toVar('glassDs');
+        Loop({ start: int(0), end: int(SCATTER_STEPS), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+          const tk = t0.add(dt.mul(float(i).add(ign))).toVar('glassTk');
+          const yk = pW.y.add(offG.y.mul(tk)).toVar('glassYk');
+          const depth = max(yk.sub(u.scatter.baseY), 0.0);
+          const lRecv = u.scatter.backlight.mul(exp(sigT.negate().mul(depth)));
+          const tIn = exp(sigT.negate().mul(Lout.mul(tk.sub(t0))));
+          const sigS = select(yk.greaterThan(u.medium.fillHeight.sub(u.medium.foamThickness)), u.scatter.foam, u.scatter.liquid);
+          S.addAssign(tIn.mul(sigS).mul(ph).mul(lRecv).mul(ds));
+        });
+      });
+      out.assign(vec4(out.rgb.add(S.mul(F.oneMinus())), out.a));
+      If(u.debugView.equal(8), () => { out.assign(vec4(S, 1.0)); });
     }
 
     // --- Vues de debug (lab) ---------------------------------------------------------------

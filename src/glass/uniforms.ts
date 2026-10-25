@@ -1,4 +1,4 @@
-import { Color, Vector2 } from 'three/webgpu';
+import { Color, Vector2, Vector3 } from 'three/webgpu';
 import { uniform, renderGroup } from 'three/tsl';
 
 /**
@@ -62,6 +62,27 @@ export const GLASS_MEDIUM_DEFAULTS = {
   iorLiquid: 1.34,
   iorAir: 1.02,
 } as const;
+
+/**
+ * Diffusion de la lumière dans le liquide (C17) : σs (1/m, par canal) du liquide et de la bande de mousse, phase de
+ * Henyey-Greenstein g, et le rétroéclairage qui éclaire le liquide par le bas. N'agit que dans le milieu composite
+ * (C10), sur les faces avant. σs = 0 (défaut) : la marche n'ajoute rien (T60).
+ */
+export interface GlassScatter {
+  /** σs du liquide (1/m, ≥ 0 par canal). */
+  liquid: Color;
+  /** σs de la bande de mousse (1/m, ≥ 0 par canal). */
+  foam: Color;
+  /** Phase de Henyey-Greenstein, g ∈ (−1, 1) : 0 isotrope, > 0 vers l'avant. */
+  g: number;
+  /** Radiance linéaire du rétroéclairage (disque du studio × intensité), 0 hors scène « bouteille ». */
+  backlight: Color;
+  /** Hauteur monde de la face inférieure du verre (la lumière du fond y entre) : `stage.socleTop`. */
+  baseY: number;
+}
+
+/** Nombre de pas de la marche de diffusion (C17), sur la portion liquide du segment réfracté. */
+export const SCATTER_STEPS = 8;
 
 /** Paramètres optiques propres au verre (le reste vient de MeshPhysicalNodeMaterial). */
 export interface GlassParams {
@@ -150,6 +171,14 @@ export function createGlassUniforms() {
       iorLiquid: uniform(GLASS_MEDIUM_DEFAULTS.iorLiquid),
       iorAir: uniform(GLASS_MEDIUM_DEFAULTS.iorAir),
     },
+    /** Diffusion (C17) : σs à zéro et rétroéclairage à zéro par défaut ; la marche n'ajoute alors rien (branche uniforme). */
+    scatter: {
+      liquid: uniform(new Vector3(0, 0, 0)),
+      foam: uniform(new Vector3(0, 0, 0)),
+      g: uniform(0.6),
+      backlight: uniform(new Vector3(0, 0, 0)),
+      baseY: uniform(0),
+    },
     /** Lab : sélection de la vue de debug. */
     debugView: uniform(0),
     /** Lab : si ≥ 0, remplace la longueur optique L (test Beer-Lambert). */
@@ -158,3 +187,26 @@ export function createGlassUniforms() {
 }
 
 export type GlassUniforms = ReturnType<typeof createGlassUniforms>;
+
+/**
+ * Règle les paramètres de diffusion (C17) sur les uniforms d'un verre : aucune recompilation. Les valeurs hors domaine
+ * lèvent une erreur (même convention que GlassMaterial.setGlassParams).
+ */
+export function applyGlassScatter(u: GlassUniforms, s: Partial<GlassScatter>): void {
+  const checkColor = (name: string, c: Color): void => {
+    for (const k of ['r', 'g', 'b'] as const) {
+      if (!Number.isFinite(c[k]) || c[k] < 0) throw new RangeError(`scatter.${name}.${k} = ${c[k]} hors domaine [0, ∞)`);
+    }
+  };
+  if (s.liquid !== undefined) { checkColor('liquid', s.liquid); (u.scatter.liquid.value as Vector3).set(s.liquid.r, s.liquid.g, s.liquid.b); }
+  if (s.foam !== undefined) { checkColor('foam', s.foam); (u.scatter.foam.value as Vector3).set(s.foam.r, s.foam.g, s.foam.b); }
+  if (s.g !== undefined) {
+    if (!(Number.isFinite(s.g) && s.g > -1 && s.g < 1)) throw new RangeError(`scatter.g = ${s.g} hors domaine (-1, 1)`);
+    u.scatter.g.value = s.g;
+  }
+  if (s.backlight !== undefined) { checkColor('backlight', s.backlight); (u.scatter.backlight.value as Vector3).set(s.backlight.r, s.backlight.g, s.backlight.b); }
+  if (s.baseY !== undefined) {
+    if (!Number.isFinite(s.baseY)) throw new RangeError(`scatter.baseY = ${s.baseY} non fini`);
+    u.scatter.baseY.value = s.baseY;
+  }
+}

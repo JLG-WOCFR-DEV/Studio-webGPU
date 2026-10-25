@@ -6,7 +6,7 @@ import {
 } from 'three/webgpu';
 import { Fn, uv, vec2, vec3, floor, mod, mix } from 'three/tsl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { GlassMaterial, BackdropManager, type GlassSamples } from '../glass/index.js';
+import { GlassMaterial, BackdropManager, applyGlassScatter, type GlassSamples } from '../glass/index.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { DDGIVolume } from '../gi/DDGIVolume.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
@@ -17,7 +17,7 @@ import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipel
 import { TorusKnotGeometry } from 'three/webgpu';
 import { Vector3 } from 'three/webgpu';
 
-interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; image?: Partial<ImageFlags> }
+interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; medium?: boolean; scatter?: boolean; image?: Partial<ImageFlags> }
 
 let W = 2560, H = 1440;
 // v2 : pas de timestamp queries (elles ignorent copies de framebuffer et mips, et l'attente par frame laisse
@@ -89,6 +89,16 @@ function setup(c: Cfg): void {
     } else {
       const gm = new GlassMaterial({ physical: { roughness: c.roughness }, glass: { thickness: 0.7, dispersion: c.dispersion, internalBlur: c.blur }, samples: c.samples });
       gm.setIOR(1.5);
+      if (c.medium) {
+        // Milieu composite (C10) comme dans le lab : liquide sous 0,66 m au-dessus de la base (y = 0,5 m dans le banc).
+        gm.setMedium({ enabled: true, fillHeight: 0.5 + 0.66, foamThickness: 0.025, liquidColor: new Color('#3a0a06'), liquidDistance: 0.45,
+          airColor: new Color('#e6f2ea'), airDistance: 2, foamColor: new Color('#ffa124'), foamDensity: 12, foamAmbient: 0.8, iorLiquid: 1.34, iorAir: 1.02 });
+      }
+      if (c.scatter) {
+        // Diffusion (C17) : σs liquide 2,5 /m, mousse 2000 /m, rétroéclairage 1,5 (même réglage que le lab, scène « bouteille »).
+        applyGlassScatter(gm.glass, { liquid: new Color(1, 1, 1).multiplyScalar(2.5), foam: new Color(1, 1, 1).multiplyScalar(2000),
+          g: 0.6, backlight: new Color(0xffd7a0).multiplyScalar(1.5), baseY: 0.5 });
+      }
       m = new Mesh(c.bottle ? bottle.glass : geo, gm);
     }
     if (c.bottle) m.position.set(0, 0.5, 0);
@@ -197,6 +207,9 @@ const CFGS: Cfg[] = [
   { ...base, name: 'custom G1 + nœud + ombres PCSS 1°', knot: true, shadows: true },
   { ...base, name: 'custom bouteille G1 (sans bulles)', bottle: true, radius: 0.12 },
   { ...base, name: 'custom bouteille G1 + bulles CO₂', bottle: true, bubbles: true, radius: 0.12 },
+  // Diffusion dans le liquide (C17) : à comparer à « + milieu C10 » mesuré dans la même exécution (coût de la marche de 8 pas).
+  { ...base, name: 'custom bouteille G1 + milieu C10', bottle: true, medium: true, radius: 0.12 },
+  { ...base, name: 'custom bouteille G1 + milieu + diffusion', bottle: true, medium: true, scatter: true, radius: 0.12 },
   // Pipeline d'image (C16) : à comparer à « custom G1 v2.2 » mesuré dans la même exécution (?aa=off recommandé).
   { ...base, name: 'custom G1 v2.2 + pipeline seul', image: {} },
   { ...base, name: 'custom G1 v2.2 + pipeline + TRAA', image: { traa: true } },

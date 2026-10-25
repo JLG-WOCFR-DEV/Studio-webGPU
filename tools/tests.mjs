@@ -868,6 +868,84 @@ const MEDIUM_SETUP = `() => {
   rec('T47', 'Mousse : sur fond blanc, luminance de la bande (6 px autour de la ligne de remplissage) > 1,3 × celle du liquide 6 à 11 px plus bas', blanc && r.rapport > 1.3, { ...r, fondBlanc: blanc });
 }
 
+// T60 — diffusion dans le liquide (C17) : σs = 0 (liquide et mousse) ≡ graphe sans aucun nœud de diffusion
+// (`GlassMaterial.scatterGraph = false`), au bit près, même page (comme T44). Deux cas : mousse de C10 (densité 12 /m)
+// et mousse nulle (densité 0). Rétroéclairage 2 : la lumière est là, mais σs = 0 ne doit rien ajouter. Contrôle : σs > 0
+// change l'image (sinon le test serait vide). Page fraîche : scène « bouteille », caustiques et mouillage coupés.
+{
+  const p60 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  const r = await p60.page.evaluate(async () => {
+    const L = window.__lab;
+    const fnv = (f) => { const b = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let h = 0x811c9dc5; for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; };
+    const maxAbs = (a, b) => { let m = 0; for (let i = 0; i < a.data.length; i++) m = Math.max(m, Math.abs(a.data[i] - b.data[i])); return m; };
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false });
+    L.applyPreset('clair'); L.setScene('bouteille'); L.setMedium({ on: true });
+    L.setStudio({ backlight: 2 });
+    const mat = L.objects[0].custom.material;
+    const cas = {};
+    for (const [nom, densite] of [['mousse C10', 12], ['mousse nulle', 0]]) {
+      L.setMedium({ foam: densite });
+      L.setScatter({ liquid: 0, foam: 0 });
+      const a = await L.renderLinear('custom');
+      const a2 = await L.renderLinear('custom');
+      mat.scatterGraph = false;
+      const b = await L.renderLinear('custom');
+      mat.scatterGraph = true;
+      L.setScatter({ liquid: 2.5, foam: 2000 });
+      const c = await L.renderLinear('custom');
+      L.setScatter({ liquid: 0, foam: 0 });
+      let nf = 0; for (const v of a.data) if (!Number.isFinite(v)) nf++;
+      cas[nom] = { sigmaNulle: fnv(a.data), sigmaNulleBis: fnv(a2.data), sansNoeud: fnv(b.data), ecartControle: +maxAbs(a, c).toFixed(5), nonFini: nf };
+    }
+    L.setMedium({ foam: 12 }); L.setScatter({ liquid: 2.5, foam: 2000 }); L.setStudio({ backlight: 1 });
+    return { cas, scatterGraph: mat.scatterGraph };
+  });
+  await p60.browser.close();
+  const ok = Object.values(r.cas).every((c) => c.sigmaNulle === c.sansNoeud && c.sigmaNulleBis === c.sigmaNulle && c.nonFini === 0 && c.ecartControle > 1e-3) && r.scatterGraph === true;
+  rec('T60', 'Diffusion nulle (σs = 0, liquide et mousse, rétroéclairage 2) ≡ graphe sans nœud de diffusion au bit près (même page) ; deux rendus identiques ; σs > 0 change l’image',
+    ok, r);
+}
+
+// T61 — diffusion : rétroéclairage 0 → 2, luminance linéaire du liquide sur trois zones de hauteur (base du verre à socleTop,
+// les zones sont sous la ligne de remplissage de 0,66 m, hors mousse) : bas (0,10–0,16 m), milieu (0,30–0,36 m), haut
+// (0,48–0,54 m), dans la moitié centrale du corps (± 0,05 m). Critère : luminance du bas × ≥ 1,5 ; bas > milieu > haut
+// à rétroéclairage 2 (la lueur décroît en montant).
+{
+  const r = await ev(async (args) => {
+    const L = window.__lab;
+    eval(args.setup)();
+    L.setScatter({ liquid: 2.5, foam: 2000 });
+    const proj = eval(args.project);
+    const sy = L.stage.socleTop;
+    const zones = { bas: [sy + 0.10, sy + 0.16], milieu: [sy + 0.30, sy + 0.36], haut: [sy + 0.48, sy + 0.54] };
+    const lum = (img, [y0, y1]) => {
+      const a = proj(-0.05, y1, 0, img.w, img.h), b = proj(0.05, y0, 0, img.w, img.h);
+      const xs = [Math.floor(Math.min(a[0], b[0])), Math.ceil(Math.max(a[0], b[0]))], ys = [Math.floor(Math.min(a[1], b[1])), Math.ceil(Math.max(a[1], b[1]))];
+      let s = 0, n = 0;
+      for (let y = ys[0]; y <= ys[1]; y++) for (let x = xs[0]; x <= xs[1]; x++) {
+        const i = (y * img.w + x) * 4; s += 0.2126 * img.data[i] + 0.7152 * img.data[i + 1] + 0.0722 * img.data[i + 2]; n++;
+      }
+      return s / n;
+    };
+    L.setStudio({ backlight: 0 });
+    const img0 = await L.renderLinear('custom');
+    const Y0 = Object.fromEntries(Object.entries(zones).map(([k, z]) => [k, lum(img0, z)]));
+    L.setStudio({ backlight: 2 });
+    const img2 = await L.renderLinear('custom');
+    const Y2 = Object.fromEntries(Object.entries(zones).map(([k, z]) => [k, lum(img2, z)]));
+    L.setStudio({ backlight: 1 });
+    L.setScatter({ liquid: 2.5, foam: 2000 });
+    const rapport = Object.fromEntries(Object.keys(zones).map((k) => [k, +(Y2[k] / Math.max(Y0[k], 1e-9)).toFixed(3)]));
+    const arr = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +v.toFixed(5)]));
+    // Information (hors critère) : part ajoutée par la diffusion, Y2 − Y0. Le critère porte sur la luminance totale.
+    const ajout = Object.fromEntries(Object.keys(zones).map((k) => [k, Y2[k] - Y0[k]]));
+    return { Y0: arr(Y0), Y2: arr(Y2), rapport, ajoutDiffusion: arr(ajout) };
+  }, { setup: MEDIUM_SETUP, project: PROJECT_JS });
+  const decroit = r.Y2.bas > r.Y2.milieu && r.Y2.milieu > r.Y2.haut;
+  rec('T61', 'Diffusion : rétroéclairage 0 → 2, luminance du bas du corps × ≥ 1,5 ; bas > milieu > haut à rétroéclairage 2',
+    r.rapport.bas >= 1.5 && decroit, r);
+}
+
 // ------------------------------------------------------------------ T55 bulles de CO₂ (C14, src/studio/bubbles.ts)
 // Page dédiée, scène « bouteille », caustiques et mouillage coupés, préréglage « clair ». Pas de temps réel : la
 // simulation avance par pas de 1/60 s (stepBubbles). Profil relu ici depuis `L.bottle.profile` (indépendant du module).

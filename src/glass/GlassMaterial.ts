@@ -78,6 +78,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   private readonly thicknessInput: Node<'float'>;
   private _samples: GlassSamples;
   private _mediumGraph = true;
+  private _scatterGraph = true;
   private surfaceIn: GlassSurfaceInputs | null = null;
   private surfaceNodes: SurfaceNodes | null = null;
 
@@ -119,6 +120,15 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
    */
   set mediumGraph(on: boolean) {
     if (on !== this._mediumGraph) { this._mediumGraph = on; this.needsUpdate = true; }
+  }
+
+  get scatterGraph(): boolean { return this._scatterGraph; }
+  /**
+   * Variante de compilation (tests, C17) : false = aucun nœud de diffusion dans le graphe (recompilation). σs = 0
+   * doit rendre au bit près comme cette variante (T60).
+   */
+  set scatterGraph(on: boolean) {
+    if (on !== this._scatterGraph) { this._scatterGraph = on; this.needsUpdate = true; }
   }
 
   /** Affectation validée des paramètres verre (uniforms — aucune recompilation). */
@@ -245,6 +255,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
           : null,
         samples,
         medium: this.role === 'front' && this._mediumGraph,
+        scatter: this.role === 'front' && this._scatterGraph,
       }),
     );
   }

@@ -214,16 +214,71 @@ T44 compare, dans la même page, le verre au milieu coupé et la variante de com
 sur la machine de référence est rapportée à titre d'information seulement (elle dépend du GPU et du pilote).
 
 Limites :
-- La mousse n'est pas éclairée par le rétroéclairage : elle reçoit le fond derrière la bouteille, pas le disque, qui est
-  sous le verre. Mesure (rétroéclairage 1 contre 2, lignes 330 à 400 du cadre 740 px, corps et mousse) : écart de
-  luminance linéaire au plus 2·10⁻⁵. Hors de cette zone, 14 858 pixels du cadre changent (écart max 0,63, zone non
-  localisée). La diffusion depuis la base relève de C17.
+- La mousse ne recevait pas le rétroéclairage (elle lisait le fond derrière la bouteille, pas le disque sous le verre).
+  Mesure de C10 (rétroéclairage 1 contre 2, lignes 330 à 400 du cadre 740 px, corps et mousse) : écart de luminance
+  linéaire au plus 2·10⁻⁵. **Corrigé par C17** (section suivante) : la mousse est éclairée par le bas.
 - Les caustiques lisent l'ior et la teinte du verre seuls : le milieu n'y entre pas.
 - Le milieu remplace l'atténuation globale (`attenuation*`) et ne se compose pas avec elle.
 - Un seul point de sortie (pas de réfraction en sortie) ; l'ior effectif est un mélange linéaire par fraction.
 
 Captures (`shots/`) : `bouteille-liquide.png` (vue standard, caustiques, rétroéclairage 1),
 `bouteille-liquide-retro2.png` (rétroéclairage 2), `bouteille-liquide-goulot.png` (vue rapprochée, champ 14°).
+
+## Diffusion dans le liquide (C17, scène « bouteille »)
+
+La lumière du rétroéclairage entre par la base du verre et diffuse dans le liquide : la base rougeoie, la lueur décroît
+en montant, la bande de mousse s'allume. Bloc « Diffusion » de `src/glass/transmissionNodes.ts` (après la mousse de
+C10), uniforms `scatter` de `src/glass/uniforms.ts`, réglage `applyGlassScatter(glass, { liquid, foam, g, backlight,
+baseY })` (aucune recompilation). Panneau « Diffusion dans le liquide » (scène « bouteille »).
+
+Modèle (diffusion simple, source étendue sous le fond) :
+- σs (1/m, par canal) du liquide et de la bande de mousse, phase de Henyey-Greenstein g = 0,6 (normalisée : 1 pour
+  g = 0). σt = σa + σs(liquide), σa est l'absorption du liquide de C10.
+- Marche de **8 pas** (`SCATTER_STEPS`, décalage IGN) sur la portion liquide du segment réfracté, mêmes fractions que C10
+  (`fLiq` du premier segment ; segment de sortie avec l'ior effectif).
+- Au point x : lumière reçue `L = backlight · exp(−σt · d)`, d = hauteur au-dessus de la face inférieure
+  (`baseY` = `stage.socleTop`). Il n'y a pas de rayon d'ombre : la source est étendue sous le fond (approximation).
+- Ajout : `Σ T(entrée → x) · σs(x) · phase(cos θ) · L · Δs`, avec cos θ = v · ŷ, sous le même `(1 − F)` que la
+  transmission. σs(x) = σs de la mousse dans la bande [fillHeight − foamThickness, fillHeight], sinon σs du liquide.
+- **Piège 1** : `S`, `σt`, `t0`, `Lout`, `dt`, `ph`, `ds`, `tk`, `yk` sont des `toVar` déclarés avant les branches et la
+  boucle ; `dy1`, `pW` (position), `ign` (bruit) sont déclarés avant `If`.
+- **Branche uniforme** : aucun pas si σs = 0 (liquide et mousse) ou rétroéclairage = 0. Vue de debug 8 : la diffusion
+  seule (σs × lumière diffusée, avant transmission).
+- **σs = 0 ≡ C10 au bit près** : `GlassMaterial.scatterGraph = false` compile le graphe sans aucun nœud de diffusion
+  (même logique que `mediumGraph`). Le rétroéclairage est une source lue dans `stage.backlight.intensity` (lab : 0 hors
+  scène « bouteille »).
+
+Réglages du lab (défauts) : σs liquide 2,5 /m (blanc), σs mousse 2000 /m (blanc), g 0,6.
+Pourquoi la mousse a besoin de σs si grand : le segment qui traverse la bande est presque horizontal, donc la bande ne
+fournit que 2,5 cm de matière pour un chemin de 0,2 m, et la lumière qui l'atteint est déjà atténuée sur 0,62 m de
+liquide foncé (σa ≈ 7 /m dans le rouge, 13 /m dans le vert). Avec σs = 25 /m la mousse ne change pas (+1 %) ; à 2000 /m
+elle s'allume nettement. Le rouge domine donc la lueur : la lumière qui atteint le haut du liquide ne transporte que le rouge.
+
+Tests (lab, scène « bouteille », préréglage « clair ») :
+
+| Test | Résultat |
+|---|---|
+| T60 : σs = 0 (liquide et mousse, rétroéclairage 2) ≡ graphe sans nœud de diffusion, au bit près, même page ; deux cas (mousse C10 densité 12 /m, mousse nulle) ; contrôle σs > 0 : écart max 0,51 | PASS, empreintes identiques (1461370038 et 2260733857) |
+| T61 : rétroéclairage 0 → 2 : luminance du bas du corps (0,10–0,16 m) × ≥ 1,5 ; bas > milieu > haut à rétroéclairage 2 | voir plus bas : ratio PASS, ordre FAIL |
+| T42 : lint WGSL avec la diffusion active (6 scènes + pipeline) | PASS, 0 signalement |
+| T44, T47, T48 : milieu coupé, mousse sur fond blanc, rétroéclairage 0 → 2 | PASS |
+
+T61 (valeurs, rétroéclairage 0 puis 2, luminance linéaire moyenne d'une zone ± 0,05 m) :
+bas 0,00900 → 0,03584 (×3,98) ; milieu 0,01543 → 0,01818 (×1,18) ; haut 0,02027 → 0,02068 (×1,02).
+Le critère de ratio passe. L'ordre à rétroéclairage 2 ne passe pas : haut 0,02068 > milieu 0,01818. Cause : le fond
+transmis à rétroéclairage 0 croît vers le haut (0,009 / 0,015 / 0,020, C10 et le décor vus à travers le verre), et la
+lueur ne suffit pas à l'inverser. La part ajoutée par la diffusion (Y2 − Y0), elle, décroît bien : bas 0,0268,
+milieu 0,0028, haut 0,0004. Le critère n'a pas été déplacé.
+
+Captures (`shots/`, `tools/lueur-shot.mjs`) : `bouteille-lueur.png` (rétroéclairage 1,5), `bouteille-lueur-bl0.png`
+(rétroéclairage 0), `bouteille-diffusion-seule.png` (vue 8, rétroéclairage 1,5).
+
+Coût (banc, 1440p, lots saturés, GPU RTX 40 de la machine de développement, indicatif) : 3 configurations ajoutées,
+« custom bouteille G1 + milieu C10 » et « + milieu + diffusion ». Deux exécutions : 0,89 / 0,82 ms (2 tours × 2 lots × 40
+frames) puis 1,30 / 1,19 ms (4 tours × 3 lots × 60 frames). L'écart diffusion − milieu (−0,07 et −0,10 ms) est dans le
+bruit du banc (±0,3 ms) : le coût de la marche de 8 pas n'est pas mesurable ici. Limite : dans le banc, la bouteille ne
+couvre que 0,2 % du cadre (`coverage`), alors que la cible de la feuille de route est ≈ 40 % : la mesure réelle reste à
+faire sur la scène « bouteille » au cadre de la page démo.
 
 ## Bulles de CO₂ (C14, scène « bouteille »)
 
