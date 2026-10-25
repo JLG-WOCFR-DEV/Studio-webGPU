@@ -20,6 +20,7 @@ src/gi/                    illumination globale temps réel (DDGI), séparée
 src/studio/bottle.ts       bouteille (volume plein, UV) et capsule crantée, procédurales (C9)
 src/studio/                décor « studio » : cyclorama, socle, environnement PMREM, RectAreaLight, rétroéclairage (createStage)
   bubbles.ts               bulles de CO₂ : sites collés et bulles libres, couche BACKDROP_ONLY (C14)
+  label.ts                 étiquette imprimée (C13) : texture d'encre et placement en UV de la bouteille
 src/bench/                 banc de mesure GPU (lots saturés)
 src/render/                ordonnanceur, ombres PCSS, pipeline d'image (C16 : MRT, SSR, TRAA, DoF, bloom, sortie)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
@@ -682,3 +683,64 @@ Les écarts de rendu sont à la charge des tickets C13 (étiquette), et du régl
 
 Coût incrémental indicatif de TRAA + bloom + DoF + SSR : 0,9 à 1,3 ms ; budget de la feuille de route : 2,5 ms.
 La mesure de référence est celle de Claude, dans Chrome.
+
+## Étiquette imprimée (C13, scène « bouteille »)
+
+Marque **inventée** : « MORVELA », slogan « Pétillante, sans histoire », mentions factices (texte explicitement fictif),
+code-barres sans chiffres, pied « 330 ML · FICTIF ». Nom en police cursive système (repli : cursive générique). Aucun
+logo, typographie ou mise en page déposés. Le nom est un mot inventé, mais une recherche de marque reste à faire avant
+tout usage réel.
+
+**Placement.** `src/studio/label.ts` : `createLabelTexture({ seed })` (CanvasTexture 2048 × 1024, alpha = couverture de
+l'encre) et `labelLayout(profile, metersPerV, { centreU, widthM, heightM, yBottom })`. Étiquette de 30 × 15 cm, de 36 à
+51 cm au-dessus de la base du verre (sous la ligne de remplissage à 66 cm, au-dessus de la ceinture basse). Elle est
+centrée sur le point du corps qui regarde la caméra par défaut (u = 0,099). Le rectangle est replié modulo 1 en u
+(`fract`) : une étiquette à cheval sur la couture est dessinée une seule fois.
+*Écart avec le ticket :* u ∈ [0,30 ; 0,70] tombe sur la face arrière de la caméra par défaut ; le centre est donc calculé
+depuis la caméra (u0 = −0,097, du = 0,391, pli sur la couture). Hauteur choisie hors des zones de mesure de T45/T46
+(25–35 cm) et de T48 (4–16 cm), ce qui permet de la laisser visible par défaut.
+
+**API.** `GlassMaterial.setDecal(texture | null, { layout, inkColor?, relief?, enabled? })` ; `null` retire le décalque.
+`decalGraph` (variante de compilation sans nœud du décalque, tests) ; `debugTransmission` (sortie = transmission de la
+couche, tests). Lab : interrupteur « Étiquette » (section « Étiquette », scène « bouteille ») ; `setDecal({ on, ink,
+relief })`. Décalque absent quand l'interrupteur est coupé (graphe sans nœud du décalque).
+
+**Composition des couches** (`src/glass/surface.ts` : `buildDecalNodes`, `buildLayerNodes` ; `GlassMaterial.composeLayers`,
+une seule fonction pour l'eau, la buée et l'encre) :
+
+| Couche | Formule |
+|---|---|
+| couverture de l'encre | alpha(uv) × fenêtre du rectangle × `enabled` |
+| encre sous la buée | couverture × (1 − 0,15 × buée) |
+| transmission | base × (1 − buée × opacité) × (1 − encre) |
+| rugosité | max(base, buée × r_buée, encre × 0,45) |
+| couleur diffuse | mélange du matériau (bord sombre des gouttes) vers l'encre (bord sombre appliqué aussi à l'encre) |
+| normale | eau + relief d'encre : différence centrée de la couverture floutée (mip 3, ±1,5 mm) × 0,05 mm |
+| émissif | reflet des gouttes (eau seule) |
+
+La condensation passe au-dessus de l'encre (normale de l'eau partout, gouttes et givre la recouvrent). Décalque absent
+et pas d'eau : tous les nœuds reviennent à `null`, donc le graphe est celui de v2.6. Décalque posé mais désactivé
+(uniform) : sortie identique au bit près à l'absence (T52).
+
+**Tests** (`tools/tests.mjs`) :
+
+| Test | Résultat |
+|---|---|
+| T52 décalque absent ≡ v2.6 au bit près, même page : absent, présent désactivé, variante `decalGraph = false`, absent bis ; avec et sans givre 0,6 ; contrôle : actif ≠ absent | PASS. Empreintes FNV identiques (412992325 sans givre, 489526533 avec givre) ; actif : 1 587 px différents. Aucune empreinte comparée à une constante |
+| T53 encre opaque : transmission sur la sonde d'encre (filet supérieur) < 0,1 ; luminance de l'encre > verre voisin (4 mm au-dessus de l'étiquette) | PASS. Transmission encre 0,03, verre 1,00 ; Y encre 0,150, Y verre 0,00025 (le voisin est dans le liquide, sombre) |
+| T54 givre 0,8 (20 s simulées) : contraste encre/verre plus faible que sec, mais > 1,5 | PASS. Sec 605 (liquide sombre derrière le voisin), givre 0,8 : 2,19 ; transmission encre 0,07, verre 0,50 |
+| T42 lint WGSL, étiquette active et givre 0,6 sur la bouteille | PASS, 0 signalement sur 6 scènes + pipeline |
+
+T53 lit la sortie de test `debugTransmission` (variante de compilation), et non `debugView 3` : dans le lab, `debugView 3`
+affiche la transmission du milieu (T), pas le facteur de transmission de la couche.
+
+**Captures** (`tools/bouteille-etiquette-shot.mjs`, serveur lancé et arrêté par le script, caméra à 0,6 m, distance
+minimale d'orbite 0,2 m) : `shots/bouteille-etiquette.png` (corps, face caméra, sec), `shots/bouteille-etiquette-givre.png`
+(givre 0,6, 20 s simulées), `shots/bouteille-etiquette-ensemble.png` (vue d'ensemble, givre 0,6).
+
+**Limites.** Le relief de l'encre (0,05 mm) ne donne qu'une pente d'environ 0,02 : le relief reste invisible à l'écran.
+La pente de l'eau utilise la métrique du plus grand parallèle (0,779 m, C12) et celle de l'encre le rayon de l'étiquette
+(0,754 m) : écart d'environ 3 % entre les deux. À distance normale le canevas 2048 px est sous-échantillonné (mip) et
+le texte devient flou ; les petits caractères ne se lisent qu'en gros plan. La couleur de l'encre (lumière studio) est
+grise (Y ≈ 0,15 linéaire) : le blanc de la référence est plus franc. Le repli de police change selon la machine (Segoe Script
+sous Windows). Décalque limité à la scène « bouteille ».

@@ -1,6 +1,9 @@
 // Couche de surface optionnelle du verre (eau, buée…) : contrat entre GlassMaterial et un fournisseur
 // (src/surface/WetGlass.ts). Tout est en espace UV du mesh.
-import type { TextureNode } from 'three/webgpu';
+//
+// Décalque (C13) : une étiquette imprimée (encre opaque) sur la surface extérieure. Même repère UV, même repère
+// cotangent que l'eau : la relief de l'encre s'ajoute à la hauteur d'eau pour la normale (buildLayerNodes).
+import type { Texture, TextureNode } from 'three/webgpu';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type U = any;
@@ -28,16 +31,56 @@ export interface GlassSurfaceInputs {
   glint?: U;
 }
 
+/** Rectangle d'un décalque en UV : origine (u0, v0), taille (du, dv) ; largeur et hauteur réelles en mètres. */
+export interface DecalLayout {
+  u0: number;
+  v0: number;
+  du: number;
+  dv: number;
+  widthM: number;
+  heightM: number;
+}
+
+/** Uniforms du décalque (propriété du matériau) et texture d'encre (alpha = couverture). */
+export interface DecalNodeInputs {
+  tex: Texture;
+  /** Rectangle en UV (float uniforms) et sa taille en mètres. */
+  u0: U; v0: U; du: U; dv: U; wm: U; hm: U;
+  /** 0/1 : décalque actif (lu à chaque frame : bascule sans recompilation). */
+  enabled: U;
+  /** Couleur de l'encre (vec3 uniform, linéaire). */
+  inkColor: U;
+  /** Relief de l'encre (float uniform, mm) ; le relief est la couverture floutée × ce nombre. */
+  reliefMM: U;
+}
+
+/** Nœuds du décalque : couverture (0 hors étiquette ou désactivée), couleur, pentes du relief (m/m). */
+export interface DecalNodes {
+  enabled: U;
+  /** Couverture de l'encre [0, 1] au fragment. */
+  cover: U;
+  /** Couleur de l'encre (vec3). */
+  color: U;
+  /** Pentes du relief d'encre (m/m) dans les directions u et v. */
+  slopeU: U;
+  slopeV: U;
+}
+
 import * as TSLm from 'three/tsl';
 const {
-  Fn, uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, faceDirection,
-  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep,
+  uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, faceDirection,
+  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture,
 } = TSLm as U;
 
+/** Niveau de mip du relief : flou d'environ 8 texels (≈ 1,2 mm sur une étiquette de 30 cm, texture 2048 px). */
+const RELIEF_BLUR_LEVEL = 3;
+/** Demi-distance de la différence centrée du relief : 1,5 mm (en mètres). */
+const RELIEF_HALF_M = 0.0015;
+
 export interface SurfaceNodes {
-  /** Buée f ∈ [0, 1] au fragment (0 si la couche est inactive). */
+  /** Buée f ∈ [0, 1] au fragment (0 si la couche est inactive ou absente). */
   fog: U;
-  /** Normale perturbée par l'eau, espace vue (normalNode du matériau). */
+  /** Normale perturbée par l'eau et le relief d'encre, espace vue (normalNode du matériau). */
   normalView: U;
   /** Décalage monde du point de sortie dû à l'effet loupe des gouttes. */
   lens: U;
@@ -48,24 +91,55 @@ export interface SurfaceNodes {
 }
 
 /**
- * Nœuds de surface : normale perturbée par la hauteur d'eau (pentes réelles en m/m, repère cotangent
- * dérivé des dérivées écran de la position et des UV — pas d'attribut tangent nécessaire), buée, loupe.
+ * Nœuds du décalque (C13) : couverture de l'encre, couleur, pentes du relief. Le relief est la couverture floutée
+ * (mip RELIEF_BLUR_LEVEL) × reliefMM, dérivée par différence centrée de ±1,5 mm.
+ * Le rectangle est replié modulo 1 en u (fract) : une étiquette à cheval sur la couture n'est dessinée qu'une fois.
  */
-export function buildSurfaceNodes(s: GlassSurfaceInputs): SurfaceNodes {
+export function buildDecalNodes(d: DecalNodeInputs): DecalNodes {
   const p = uv();
-  const fogTex = s.fogNode(), hTex = s.heightNode();
-  const on = s.enabled.greaterThan(0.5);
+  const T = texture(d.tex);
+  // Coordonnées locales de l'étiquette (lu : fraction de la largeur, lv : fraction de la hauteur, v vers le haut).
+  const lu = fract(p.x.sub(d.u0)).toVar('decLu');
+  const lv = p.y.sub(d.v0).div(d.dv).toVar('decLv');
+  const inside = float(lu.lessThan(d.du)).mul(float(lv.greaterThanEqual(0.0))).mul(float(lv.lessThan(1.0))).toVar('decInside');
+  const gate = inside.mul(d.enabled).toVar('decGate');
+  // Canvas : y = 0 en haut, flipY : t = 1 en haut de l'étiquette.
+  const tc = vec2(lu.div(d.du), lv).toVar('decTc');
+  const cover = T.sample(tc).a.mul(gate).toVar('decCover');
+  // Relief : couverture floutée, différence centrée sur ±1,5 mm (en fraction de l'étiquette : 1,5 mm / taille).
+  const sx = float(RELIEF_HALF_M).div(d.wm).toVar('decSx');
+  const sy = float(RELIEF_HALF_M).div(d.hm).toVar('decSy');
+  const blur = (o: U): U => T.sample(tc.add(o)).level(float(RELIEF_BLUR_LEVEL)).a;
+  // mm → m (×0,001) et 1 / (2 × 1,5 mm) : facteur relief / 3.
+  const k = d.reliefMM.div(3.0).toVar('decK');
+  const slopeU = blur(vec2(sx, 0.0)).sub(blur(vec2(sx.negate(), 0.0))).mul(k).mul(gate).toVar('decSlopeU');
+  const slopeV = blur(vec2(0.0, sy)).sub(blur(vec2(0.0, sy.negate()))).mul(k).mul(gate).toVar('decSlopeV');
+  return { enabled: d.enabled, cover, color: d.inkColor, slopeU, slopeV };
+}
+
+/**
+ * Nœuds de la couche de surface : buée, normale (eau + relief d'encre), loupe, bord sombre, reflet.
+ * `s` nul (décalque seul) : pas de buée, pas de loupe, pas de reflet ; la normale ne reçoit que le relief.
+ * `dec` nul : graphe de la couche d'eau seule, opérations inchangées (T38).
+ */
+export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | null): SurfaceNodes {
+  const p = uv();
+  let fog: U = float(0.0), hc: U = float(0.0), su: U = float(0.0), sv: U = float(0.0), dark: U = float(0.0);
+  const on = s ? s.enabled.greaterThan(0.5) : null;
   // Tout ce qui sert dans plusieurs expressions est déclaré ici (piège 1, _COMMUN.md).
-  const fog = select(on, float(fogTex.sample(p).r), float(0.0)).toVar('surfFog');
-  const e = s.texel;
-  const h = (o: U): U => float(hTex.sample(p.add(o)).r);
-  const hc = h(vec2(0.0, 0.0)).toVar('surfH');   // hauteur d'eau au texel (mm)
-  // pentes (mm → m) par différences centrées, sur des mètres d'UV
-  const su = h(vec2(e.x, 0.0)).sub(h(vec2(e.x.negate(), 0.0))).div(e.x.mul(2.0).mul(s.metersPerUV.x)).mul(0.001).toVar('surfSu');
-  const sv = h(vec2(0.0, e.y)).sub(h(vec2(0.0, e.y.negate()))).div(e.y.mul(2.0).mul(s.metersPerUV.y)).mul(0.001).toVar('surfSv');
-  const slope = length(vec2(su, sv)).toVar('surfSlope');
-  // bord sombre (C12, D) : au-delà de ~45° la lumière ressort ailleurs, la transmission chute
-  const dark = smoothstep(float(0.8), float(1.5), slope).toVar('surfDark');
+  if (s) {
+    const fogTex = s.fogNode(), hTex = s.heightNode();
+    fog = select(on, float(fogTex.sample(p).r), float(0.0)).toVar('surfFog');
+    const e = s.texel;
+    const h = (o: U): U => float(hTex.sample(p.add(o)).r);
+    hc = h(vec2(0.0, 0.0)).toVar('surfH');   // hauteur d'eau au texel (mm)
+    // pentes (mm → m) par différences centrées, sur des mètres d'UV
+    su = h(vec2(e.x, 0.0)).sub(h(vec2(e.x.negate(), 0.0))).div(e.x.mul(2.0).mul(s.metersPerUV.x)).mul(0.001).toVar('surfSu');
+    sv = h(vec2(0.0, e.y)).sub(h(vec2(0.0, e.y.negate()))).div(e.y.mul(2.0).mul(s.metersPerUV.y)).mul(0.001).toVar('surfSv');
+    const slope = length(vec2(su, sv)).toVar('surfSlope');
+    // bord sombre (C12, D) : au-delà de ~45° la lumière ressort ailleurs, la transmission chute
+    dark = smoothstep(float(0.8), float(1.5), slope).toVar('surfDark');
+  }
   const N = normalize(normalViewGeometry).mul(faceDirection).toVar('surfN');
   // incidence rasante (C12, d) : la perturbation de normale s'éteint sur la silhouette (sinon contour dentelé)
   const att = smoothstep(float(0.15), float(0.6), clamp(dot(N, normalize(positionView.negate())), 0.0, 1.0)).toVar('surfAtt');
@@ -74,22 +148,28 @@ export function buildSurfaceNodes(s: GlassSurfaceInputs): SurfaceNodes {
   const dp2perp = cross(dp2, N), dp1perp = cross(N, dp1);
   const Tn = normalize(dp2perp.mul(duv1.x).add(dp1perp.mul(duv2.x)));
   const Bn = normalize(dp2perp.mul(duv1.y).add(dp1perp.mul(duv2.y)));
-  const nP = normalize(N.sub(Tn.mul(su.mul(att))).sub(Bn.mul(sv.mul(att)))).toVar('surfNP');
-  const normalViewNode = select(on, nP, N).toVar('surfNormal');
-  // loupe (C12, D) : décalage proportionnel à l'épaisseur locale d'eau (hauteur en m / 3 mm, borné à 2) et à la pente
-  const thick = clamp(hc.mul(0.001).div(0.003), 0.0, 2.0).toVar('surfThick');
-  const dView = normalViewNode.sub(N);
-  const lens = vec4(dView, 0.0).mul(cameraViewMatrix).xyz.mul(s.lensDepth.negate()).mul(thick).mul(att).toVar('surfLens');
-  // reflet (C12, D) : lobe spéculaire de la lumière principale, demi-vecteur décalé vers le bas de la goutte
-  const lightW = s.lightDir ?? vec3(0.0, 1.0, 0.0);
-  const Lv = normalize(vec4(lightW, 0.0).mul(cameraViewMatrix).xyz).toVar('surfLv');
-  const Vv = normalize(positionView.negate());
-  const Dn = normalize(vec4(0.0, -1.0, 0.0, 0.0).mul(cameraViewMatrix).xyz);
-  const Hh = normalize(Lv.add(Vv).add(Dn.mul(0.45))).toVar('surfHalf');
-  const lobe = pow(max(dot(nP, Hh), 0.0), float(160.0));
-  const mask = smoothstep(float(0.05), float(0.5), hc).mul(select(on, float(1.0), float(0.0)));
-  const glintK = s.glint ? float(s.glint) : float(0.0);
-  const glint = vec3(lobe.mul(mask).mul(glintK)).toVar('surfGlint');
-  void Fn; void max;
+  // pentes totales : eau + relief d'encre (décalque)
+  const suN = dec ? float(su).add(dec.slopeU).toVar('surfSuN') : su;
+  const svN = dec ? float(sv).add(dec.slopeV).toVar('surfSvN') : sv;
+  const nP = normalize(N.sub(Tn.mul(suN.mul(att))).sub(Bn.mul(svN.mul(att)))).toVar('surfNP');
+  const gate = dec ? (s ? max(s.enabled, dec.enabled).greaterThan(0.5) : dec.enabled.greaterThan(0.5)) : on;
+  const normalViewNode = select(gate, nP, N).toVar('surfNormal');
+  let lens: U = vec3(0.0), glint: U = vec3(0.0);
+  if (s) {
+    // loupe (C12, D) : décalage proportionnel à l'épaisseur locale d'eau (hauteur en m / 3 mm, borné à 2) et à la pente
+    const thick = clamp(hc.mul(0.001).div(0.003), 0.0, 2.0).toVar('surfThick');
+    const dView = normalViewNode.sub(N);
+    lens = vec4(dView, 0.0).mul(cameraViewMatrix).xyz.mul(s.lensDepth.negate()).mul(thick).mul(att).toVar('surfLens');
+    // reflet (C12, D) : lobe spéculaire de la lumière principale, demi-vecteur décalé vers le bas de la goutte
+    const lightW = s.lightDir ?? vec3(0.0, 1.0, 0.0);
+    const Lv = normalize(vec4(lightW, 0.0).mul(cameraViewMatrix).xyz).toVar('surfLv');
+    const Vv = normalize(positionView.negate());
+    const Dn = normalize(vec4(0.0, -1.0, 0.0, 0.0).mul(cameraViewMatrix).xyz);
+    const Hh = normalize(Lv.add(Vv).add(Dn.mul(0.45))).toVar('surfHalf');
+    const lobe = pow(max(dot(nP, Hh), 0.0), float(160.0));
+    const mask = smoothstep(float(0.05), float(0.5), hc).mul(select(on, float(1.0), float(0.0)));
+    const glintK = s.glint ? float(s.glint) : float(0.0);
+    glint = vec3(lobe.mul(mask).mul(glintK)).toVar('surfGlint');
+  }
   return { fog, normalView: normalViewNode, lens, dark, glint };
 }

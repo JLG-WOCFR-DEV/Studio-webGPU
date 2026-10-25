@@ -1,9 +1,11 @@
 import {
   MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Color,
-  type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side,
+  type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side, type Texture, type ColorRepresentation,
 } from 'three/webgpu';
-import { texture, uniform, mrt, vec4, length, positionView, max, materialRoughness, materialColor } from 'three/tsl';
-import { buildSurfaceNodes, type GlassSurfaceInputs, type SurfaceNodes } from './surface.js';
+import { texture, uniform, mrt, vec4, vec3, float, length, positionView, max, mix, materialRoughness, materialColor } from 'three/tsl';
+import {
+  buildDecalNodes, buildLayerNodes, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
+} from './surface.js';
 import { GlassLightingModel } from './GlassLightingModel.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassMedium, type GlassParams, type GlassUniforms } from './uniforms.js';
@@ -29,6 +31,26 @@ export interface GlassMaterialOptions {
 
 /** Nom de la 2e sortie MRT de la passe arrière (= nom de `backsideTarget.textures[1]`). */
 export const GLASS_DEPTH_OUTPUT = 'glassDepth';
+
+type ColorNode = NonNullable<MeshPhysicalNodeMaterial['colorNode']>;
+
+/** Sortie de test (T53) : la transmission de la couche, en gris. */
+function debugTransmissionOutput(t: Node): Node<'vec4'> {
+  return vec4(vec3(t as Node<'float'>), 1.0);
+}
+
+/**
+ * Options du décalque (C13) : `setDecal(texture, opts)`. `layout` : rectangle en UV et taille réelle
+ * (src/studio/label.ts). `enabled` : bascule sans recompilation (graphe présent, rendu identique au décalque absent
+ * au bit près : T52).
+ */
+export interface GlassDecalOptions {
+  layout: DecalLayout;
+  inkColor?: ColorRepresentation;
+  /** Relief de l'encre (mm). Défaut 0,05. */
+  relief?: number;
+  enabled?: boolean;
+}
 
 let placeholder: DataTexture | null = null;
 let placeholderDepth: DataTexture | null = null;
@@ -81,6 +103,20 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   private _scatterGraph = true;
   private surfaceIn: GlassSurfaceInputs | null = null;
   private surfaceNodes: SurfaceNodes | null = null;
+  private _decalGraph = true;
+  private decalIn: { texture: Texture; opts: GlassDecalOptions } | null = null;
+  private decalTex: Texture | null = null;
+  private decalNodes: DecalNodes | null = null;
+  /** Incrémenté à chaque reconstruction des nœuds du décalque (identité de la texture). */
+  private decalKey = 0;
+  /** Structure des couches du graphe courant (voir composeLayers). */
+  private composedKey = '--';
+  /** Uniforms du décalque (propres au matériau) : changer une valeur ne recompile pas. */
+  readonly decalU = {
+    u0: uniform(0), v0: uniform(0), du: uniform(0), dv: uniform(0), wm: uniform(1), hm: uniform(1),
+    enabled: uniform(0), inkColor: uniform(new Color('#ffffff')), reliefMM: uniform(0.05),
+  };
+  private _debugTransmission = false;
 
   constructor(options: GlassMaterialOptions = {}) {
     super(options.physical);
@@ -194,26 +230,122 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   setSurface(s: GlassSurfaceInputs | null): this {
     if (s === this.surfaceIn) return this;
     this.surfaceIn = s;
-    if (s && this.role === 'front') {
-      const sn = buildSurfaceNodes(s);
-      this.surfaceNodes = sn;
-      this.normalNode = sn.normalView;
-      this.roughnessNode = max(materialRoughness, sn.fog.mul(s.fogRoughness));
-      // buée : moins de transmission, donc plus du diffus éclairé du matériau (voile laiteux, C12) ;
-      // bord sombre des gouttes (pente > ~45°) : teinte du matériau assombrie (la lumière ressort ailleurs)
-      this.transmissionNode = this.glass.transmission.mul(sn.fog.mul(s.fogOpacity).oneMinus());
-      this.colorNode = materialColor.mul(sn.dark.mul(0.75).oneMinus());
-      this.emissiveNode = sn.glint;
-    } else {
+    this.composeLayers();
+    this.needsUpdate = true;
+    return this;
+  }
+
+  /**
+   * Décalque (C13) : étiquette d'encre opaque, ou null (absente : graphe v2.6 si aucune couche d'eau non plus).
+   * Une seule reconstruction des couches (`composeLayers`) ; la recompilation n'a lieu que si la présence du décalque
+   * ou sa texture change. Valeurs, couleur, relief et `enabled` sont des uniforms.
+   */
+  setDecal(texture: Texture | null, opts: GlassDecalOptions | null = null): this {
+    this.decalIn = texture && opts ? { texture, opts } : null;
+    if (texture && opts) {
+      const U = this.decalU, L = opts.layout;
+      U.u0.value = L.u0; U.v0.value = L.v0; U.du.value = L.du; U.dv.value = L.dv;
+      U.wm.value = L.widthM; U.hm.value = L.heightM;
+      U.enabled.value = opts.enabled === false ? 0 : 1;
+      (U.inkColor.value as Color).set(opts.inkColor ?? '#ffffff');
+      U.reliefMM.value = opts.relief ?? 0.05;
+      if (texture !== this.decalTex) { this.decalTex = texture; this.decalNodes = null; this.decalKey++; }
+    }
+    if (this.composeLayers()) this.needsUpdate = true;
+    return this;
+  }
+
+  /** Décalque posé (texture et options), ou null. */
+  get decal(): { texture: Texture; opts: GlassDecalOptions } | null { return this.decalIn; }
+
+  /**
+   * Variante de compilation (tests) : false = aucun nœud du décalque dans le graphe, quel que soit le décalque posé.
+   * Le décalque posé mais désactivé (`enabled: false`) doit rendre au bit près comme cette variante (T52).
+   */
+  get decalGraph(): boolean { return this._decalGraph; }
+  set decalGraph(on: boolean) {
+    if (on === this._decalGraph) return;
+    this._decalGraph = on;
+    if (this.composeLayers()) this.needsUpdate = true;
+  }
+
+  /**
+   * Test (T53) : sortie = transmission de la couche (1 = verre transparent, 0 = encre opaque). Variante de
+   * compilation : sortie remplacée par la transmission, recompilée à chaque bascule.
+   */
+  get debugTransmission(): boolean { return this._debugTransmission; }
+  set debugTransmission(on: boolean) {
+    if (on === this._debugTransmission) return;
+    this._debugTransmission = on;
+    this.outputNode = on ? debugTransmissionOutput(this.transmissionNode ?? this.glass.transmission) : null;
+    this.needsUpdate = true;
+  }
+
+  /**
+   * Compose, en une seule fonction, toutes les couches de la surface : buée, eau, relief et encre du décalque.
+   * - transmission = base × (1 − buée × opacité) × (1 − encre) ; rugosité = max(base, buée × r_buée, encre × 0,45) ;
+   * - couleur = matériau (bord sombre des gouttes) mélangé vers l'encre (bord sombre appliqué aussi à l'encre) ;
+   * - normale = eau + relief d'encre ; reflet des gouttes en émissif (eau seule).
+   * La condensation passe au-dessus de l'encre (normale d'eau partout) ; la buée voile l'encre (−15 % à buée 1).
+   * Sans décalque ni eau : tous les nœuds reviennent à null (graphe v2.6 au bit près).
+   */
+  private composeLayers(): boolean {
+    const front = this.role === 'front';
+    const s = front ? this.surfaceIn : null;
+    const wantDecal = front && this._decalGraph && this.decalIn !== null;
+    if (wantDecal && !this.decalNodes && this.decalTex) {
+      const U = this.decalU;
+      this.decalNodes = buildDecalNodes({
+        tex: this.decalTex, u0: U.u0, v0: U.v0, du: U.du, dv: U.dv, wm: U.wm, hm: U.hm,
+        enabled: U.enabled, inkColor: U.inkColor, reliefMM: U.reliefMM,
+      });
+    }
+    const dec = wantDecal ? this.decalNodes : null;
+    // Structure du graphe : présence de l'eau, présence du décalque et identité de sa texture.
+    const key = `${s ? 'w' : '-'}${dec ? `d${this.decalKey}` : '-'}`;
+    const changed = key !== this.composedKey;
+    this.composedKey = key;
+    if (!s && !dec) {
       this.surfaceNodes = null;
       this.normalNode = null;
       this.roughnessNode = null;
       this.transmissionNode = this.glass.transmission;
       this.colorNode = null;
       this.emissiveNode = null;
+      this.outputNode = this._debugTransmission ? debugTransmissionOutput(this.glass.transmission) : null;
+      return changed;
     }
-    this.needsUpdate = true;
-    return this;
+    const ln = buildLayerNodes(s, dec);
+    // Encre : couverture × (1 − 0,15 × buée) ; sans décalque, nœud absent (0).
+    const fog = ln.fog;
+    const ink = dec ? dec.cover.mul(float(1.0).sub(fog.mul(0.15))) : null;
+    // Transmission : buée (surface), puis encre opaque.
+    let tr: Node<'float'> = float(this.glass.transmission);
+    if (s) {
+      const veil: Node<'float'> = float(fog.mul(s.fogOpacity).oneMinus());
+      tr = float(this.glass.transmission).mul(veil);
+    }
+    if (ink) tr = tr.mul(float(ink.oneMinus()));
+    // Rugosité : buée, puis encre.
+    let rough: Node<'float'> | null = null;
+    if (s) rough = max(materialRoughness, fog.mul(s.fogRoughness));
+    if (ink) rough = max(rough ?? materialRoughness, ink.mul(0.45));
+    // Couleur : bord sombre des gouttes (pente > ~45°), puis mélange vers l'encre (teinte d'encre assombrie aussi).
+    let col: ColorNode | null = null;
+    if (s) col = materialColor.mul(ln.dark.mul(0.75).oneMinus());
+    if (dec && ink) {
+      const base: ColorNode = col ?? materialColor;
+      const inkCol = vec3(dec.color).mul(ln.dark.mul(0.75).oneMinus());
+      col = mix(base, inkCol, ink);
+    }
+    this.surfaceNodes = s ? ln : null;
+    this.normalNode = ln.normalView;
+    this.roughnessNode = rough;
+    this.transmissionNode = tr;
+    this.colorNode = col;
+    this.emissiveNode = s ? ln.glint : null;
+    this.outputNode = this._debugTransmission ? debugTransmissionOutput(tr) : null;
+    return changed;
   }
 
   get surface(): GlassSurfaceInputs | null { return this.surfaceIn; }
