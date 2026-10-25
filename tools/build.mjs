@@ -37,3 +37,18 @@ const bpage = (base) => btpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!-
 fs.writeFileSync('dist/bench-local.html', `<!doctype html><html><head><meta charset="utf-8"></head><body>${bpage('/node_modules/three')}</body></html>`);
 fs.writeFileSync('dist/bench-artifact.html', bpage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
 console.log('bench', (bjs.length / 1024).toFixed(1), 'KiB');
+
+// Page Studio (C18) → dist/studio.html (three local, tests et captures) et dist/studio-artifact.html (CDN).
+// Même bundle que le lab pour la partie three : externe, importmap ; la page est un document complet (son template).
+await build({
+  entryPoints: ['src/studio/main.ts'],
+  bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/studio.js',
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*'],
+  minify: process.argv.includes('--min'), legalComments: 'none', logLevel: 'warning',
+});
+const sjs = fs.readFileSync('dist/studio.js', 'utf8');
+const stpl = fs.readFileSync('src/studio/index.template.html', 'utf8');
+const spage = (base) => stpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${sjs}\n</script>`);
+fs.writeFileSync('dist/studio.html', spage('/node_modules/three'));
+fs.writeFileSync('dist/studio-artifact.html', spage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
+console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');

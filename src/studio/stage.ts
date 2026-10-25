@@ -64,6 +64,8 @@ export interface StageOptions {
   objectHeight?: number;
   /** Couleur du cyclorama (fond). Défaut #b46a63. */
   background?: ColorRepresentation;
+  /** Largeur du cyclorama (m), ouvert sur les côtés : à élargir pour les plans de biais. Défaut 16. */
+  cycloramaWidth?: number;
 }
 
 export interface Backlight {
@@ -327,10 +329,10 @@ function initLTC(): void {
 }
 
 /**
- * Cyclorama : profil (z, y) sol → quart de cercle → mur, extrudé en x sur ±WIDTH/2. Les normales du profil
+ * Cyclorama : profil (z, y) sol → quart de cercle → mur, extrudé en x sur ±width/2. Les normales du profil
  * pointent vers l'espace ouvert (centre du quart de cercle en (z = 0, y = COVE_RADIUS)).
  */
-function cycloramaGeometry(): BufferGeometry {
+function cycloramaGeometry(width = WIDTH): BufferGeometry {
   const prof: { z: number; y: number; nz: number; ny: number }[] = [];
   prof.push({ z: FRONT_Z, y: 0, nz: 0, ny: 1 }, { z: COVE_START_Z, y: 0, nz: 0, ny: 1 });
   const N = 32;
@@ -342,9 +344,9 @@ function cycloramaGeometry(): BufferGeometry {
 
   const pos: number[] = [], nrm: number[] = [], uv: number[] = [], idx: number[] = [];
   prof.forEach((p, i) => {
-    for (const x of [-WIDTH / 2, WIDTH / 2]) {
+    for (const x of [-width / 2, width / 2]) {
       pos.push(x, p.y, p.z); nrm.push(0, p.ny, p.nz);
-      uv.push((x + WIDTH / 2) / WIDTH, i / (prof.length - 1));
+      uv.push((x + width / 2) / width, i / (prof.length - 1));
     }
   });
   // Triangles orientés pour que leur normale géométrique suive la normale du profil (DoubleSide : cohérence des faces).
@@ -380,7 +382,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   group.name = 'studio';
 
   // Cyclorama
-  const cycGeo = cycloramaGeometry();
+  const cycGeo = cycloramaGeometry(opts.cycloramaWidth ?? WIDTH);
   const cycMat = new MeshStandardNodeMaterial({ color: opts.background ?? CYCLORAMA_COLOR, roughness: 0.9, metalness: 0, side: DoubleSide });
   const cyclorama = new Mesh(cycGeo, cycMat);
   cyclorama.name = 'cyclorama';
