@@ -15,10 +15,12 @@ import { Bubbles } from '../studio/bubbles.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
 import { buildBottleScene, type BottleScene } from '../studio/assemble.js';
+import { TypeStage } from '../type/stage.js';
+import { SEQUENCES, ASSEMBLY_S } from '../type/sequences.js';
 import { TorusKnotGeometry } from 'three/webgpu';
 import { Vector3 } from 'three/webgpu';
 
-interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; medium?: boolean; scatter?: boolean; image?: Partial<ImageFlags>; studio?: boolean }
+interface Cfg { name: string; mode: 'none' | 'native' | 'custom'; typo?: boolean; G: number; samples: GlassSamples; dispersion: number; roughness: number; backside: boolean; radius: number; share: boolean; maxMip: number; blur: number; caustics: 0 | 1 | 3; gi: boolean; knot?: boolean; static?: boolean; shadows?: boolean; bottle?: boolean; bubbles?: boolean; medium?: boolean; scatter?: boolean; image?: Partial<ImageFlags>; studio?: boolean }
 
 let W = 2560, H = 1440;
 // v2 : pas de timestamp queries (elles ignorent copies de framebuffer et mips, et l'attente par frame laisse
@@ -76,7 +78,21 @@ studioCam.position.set(1.5, 1.1, 2.1); studioCam.lookAt(0, 0.5, 0);
 let studio: BottleScene | null = null;
 const STUDIO_TARGET = new Vector3(0, 0.5, 0);
 
+// Typographie en cartes volantes (C19) : scène de la page typo (séquence B, cartes en vol), dans sa propre scène et sa
+// caméra. Construite à la première configuration « typo » ; le temps avance de 1/60 s par frame dans la séquence B.
+let typo: TypeStage | null = null;
+let typoT = 0.3;
+const TYPO_T0 = 0.3, TYPO_T1 = ASSEMBLY_S;
+function setupTypo(): void {
+  typo ??= new TypeStage(renderer, false);
+  typo.resize(W, H);
+  typo.load(SEQUENCES[1]!);
+  typo.setFade(1);
+  typoT = TYPO_T0;
+}
+
 function setup(c: Cfg): void {
+  if (c.typo) { setupTypo(); return; }
   if (c.studio) {
     studio ??= buildBottleScene(renderer, studioScene, studioCam, { wetSize: 1024 });
     studioCam.aspect = W / H; studioCam.updateProjectionMatrix();
@@ -135,6 +151,14 @@ scheduler.add('ombres', { enabled: () => !!cur?.shadows, run: () => { key.shadow
 scheduler.add('gi', { enabled: () => !!cur?.gi, converged: () => gi.converged, run: () => gi.update(scene, key) });
 scheduler.add('caustiques', { enabled: () => !!cur?.caustics, converged: () => (caustics as unknown as { converged?: boolean }).converged ?? true, run: () => caustics.update(scene, key) });
 function frame(c: Cfg): void {
+  if (c.typo && typo) {
+    // Cartes en vol : temps de la séquence B avancé de 1/60 s, puis rendu du pipeline (étages de la configuration).
+    typoT += 1 / 60;
+    if (typoT > TYPO_T1) typoT = TYPO_T0;
+    typo.setTime(typoT);
+    typo.image.render();
+    return;
+  }
   if (c.studio && studio) {
     // Scène animée : surface mouillée, coulures, flaque et bulles avancent d'une frame de 1/60 s à chaque rendu.
     studio.simulate(1 / 60, studioCam, renderer.domElement.height);
@@ -184,6 +208,7 @@ async function sample(acc: Acc, batches = 3, n = 60): Promise<void> {
   acc.coverage = coverage(c); // calculée sur la scène de CETTE configuration
   await renderer.compileAsync(scene, camera);
   if (c.studio) await studio?.prepare();
+  if (c.typo && typo) { typo.image.configure({ ...IMAGE_FLAGS_OFF, ...c.image }); await typo.image.prepare(); }
   const t0 = performance.now();
   while (performance.now() - t0 < (n >= 20 ? 400 : 0)) { for (let i = 0; i < 10; i++) frame(c); await queue.onSubmittedWorkDone(); }
   for (let b = 0; b < batches; b++) {
@@ -245,6 +270,11 @@ const CFGS: Cfg[] = [
   // Studio complet (C18) : page Studio entière (décor, verre, givre, étiquette, bulles, flaque, TRAA, DoF, bloom, SSR), scène
   // animée. À mesurer en ?aa=off (le pipeline exige le MSAA coupé), en 2560×1440 puis en 3840×2160.
   { ...base, name: 'studio complet (tout actif, scène animée)', mode: 'custom', studio: true },
+  // Typographie en cartes volantes (C19), séquence B en vol, cumulatives. À mesurer avec ?aa=off (pipeline).
+  { ...base, name: 'typo : cartes seules', mode: 'none', typo: true, image: {} },
+  { ...base, name: 'typo : + DoF + TRAA', mode: 'none', typo: true, image: { traa: true, dof: true } },
+  { ...base, name: 'typo : + flou de mouvement', mode: 'none', typo: true, image: { traa: true, dof: true, motionBlur: true } },
+  { ...base, name: 'typo : + aberration + bloom', mode: 'none', typo: true, image: { traa: true, dof: true, motionBlur: true, chroma: true, bloom: true } },
 ];
 
 type Row = ReturnType<typeof summarize>;

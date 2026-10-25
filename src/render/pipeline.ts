@@ -13,12 +13,31 @@
 import { RenderPipeline, Vector2, type WebGPURenderer, type Scene, type Camera, type Node, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
+  uv, vec2, float, int, smoothstep, abs, Fn, Loop,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { glassJitterUV } from '../glass/uniforms.js';
+
+/**
+ * Flou de mouvement (C19) : moyenne de `n` échantillons répartis de −½ à +½ de la vélocité (UV), centrée sur le pixel.
+ * Ce n'est pas `motionBlur` de three (tsl/display/MotionBlur.js, r186) : cette fonction échantillonne n + 1 fois puis
+ * divise par n, soit un gain de (n + 1)/n sur toute l'image, même sans mouvement.
+ */
+function motionBlurNode(src: { sample(uv: Node<'vec2'>): Node<'vec4'> }, vel: Node<'vec2'>, n: number): Node<'vec4'> {
+  return Fn(() => {
+    const v = vel.toVar();
+    const acc = vec4(0.0).toVar();
+    const uvs = uv();
+    Loop({ start: int(0), end: int(n), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+      const f = float(i).div(float(n - 1)).sub(0.5);
+      acc.addAssign(src.sample(uvs.add(v.mul(f))));
+    });
+    return acc.div(float(n));
+  })();
+}
 
 /** Étages du pipeline. Changer un étage reconstruit le graphe (une compilation) ; les nombres sont des uniforms. */
 export interface ImageFlags {
@@ -30,9 +49,16 @@ export interface ImageFlags {
   dof: boolean;
   /** Halo des zones lumineuses. */
   bloom: boolean;
+  /** Flou de mouvement, d'après la vélocité de la passe de scène (C19). Après la TRAA, avant la profondeur de champ. Faux par défaut. */
+  motionBlur?: boolean;
+  /** Aberration chromatique liée au flou : décalage R/B radial, proportionnel au CoC de la profondeur de champ (C19). Après la profondeur de champ, avant le bloom. Faux par défaut. */
+  chroma?: boolean;
 }
 
-export const IMAGE_FLAGS_OFF: Readonly<ImageFlags> = { ssr: false, traa: false, dof: false, bloom: false };
+export const IMAGE_FLAGS_OFF: Readonly<ImageFlags> = { ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false };
+
+/** Nombre d'échantillons du flou de mouvement (le budget de C19 est mesuré à 16). */
+const MOTION_SAMPLES = 16;
 
 // Séquence de Halton (bases 2 et 3), identique à computeHaltonOffsets(32) de three (TAAUtils.js, non typée).
 function halton(index: number, base: number): number {
@@ -60,9 +86,13 @@ export class ImagePipeline {
   readonly dofFocalLength = uniform(0.6).setGroup(renderGroup);
   /** Ouverture : échelle du disque de flou (bokehScale). */
   readonly dofAperture = uniform(4).setGroup(renderGroup);
+  /** Échelle du flou de mouvement (1 = la vélocité de la frame, en UV). Lue à chaque frame. */
+  readonly motionScale = uniform(1).setGroup(renderGroup);
+  /** Force de l'aberration chromatique : décalage R/B au bord de l'écran (UV) pour un CoC de 1. */
+  readonly chromaStrength = uniform(0.02).setGroup(renderGroup);
   /** Compensation du décalage TRAA dans le verre. false = décalage forcé à 0 (mesure de référence, T58). */
   jitter = true;
-  private flags: ImageFlags | null = null;
+  private flags: Required<ImageFlags> | null = null;
   private traaNode: TraaInternals | null = null;
   private owned: Disposable[] = [];
   private readonly size = new Vector2();
@@ -85,9 +115,14 @@ export class ImagePipeline {
    * (mesuré : 2 à 4 frames à 0, cause identifiée, voir README). Le lab rend alors en direct pendant la compilation.
    */
   configure(flags: ImageFlags): void {
+    const n: Required<ImageFlags> = {
+      ssr: flags.ssr, traa: flags.traa, dof: flags.dof, bloom: flags.bloom,
+      motionBlur: flags.motionBlur ?? false, chroma: flags.chroma ?? false,
+    };
     const f = this.flags;
-    if (f && f.ssr === flags.ssr && f.traa === flags.traa && f.dof === flags.dof && f.bloom === flags.bloom) return;
-    this.flags = { ...flags };
+    if (f && f.ssr === n.ssr && f.traa === n.traa && f.dof === n.dof && f.bloom === n.bloom
+      && f.motionBlur === n.motionBlur && f.chroma === n.chroma) return;
+    this.flags = { ...n };
     this.build(this.flags);
   }
 
@@ -121,7 +156,7 @@ export class ImagePipeline {
     return this.compiling;
   }
 
-  private build(f: ImageFlags): void {
+  private build(f: Required<ImageFlags>): void {
     for (const n of this.owned) n.dispose?.();
     this.owned = [];
     const sp = this.scenePass;
@@ -148,6 +183,13 @@ export class ImagePipeline {
       node = t.getTextureNode();
     }
 
+    // Flou de mouvement (C19) : vélocité en UV = vélocité NDC × (½, −½), comme TRAANode. Étage absent si le drapeau est faux.
+    if (f.motionBlur) {
+      const vel = sp.getTextureNode('velocity') as unknown as { rg: Node<'vec2'> };
+      const velUV = vel.rg.mul(vec2(0.5, -0.5)).mul(this.motionScale);
+      node = motionBlurNode(convertToTexture(node) as unknown as { sample(uv: Node<'vec2'>): Node<'vec4'> }, velUV, MOTION_SAMPLES);
+    }
+
     if (f.dof) {
       const d = dof(node, sp.getViewZNode(), this.dofFocus, this.dofFocalLength, this.dofAperture);
       this.owned.push(d);
@@ -155,8 +197,22 @@ export class ImagePipeline {
       node = d as unknown as Node<'vec4'>;
     }
 
-    if (f.bloom) {
-      const src = convertToTexture(node);
+    // Aberration chromatique liée au flou (C19) : CoC recalculé comme la profondeur de champ (même formule, mêmes
+    // uniforms), décalage radial de R (vers l'extérieur) et de B (vers le centre) proportionnel au CoC : nul sur le net.
+    const needSrc = f.chroma || f.bloom;
+    const src = needSrc ? convertToTexture(node) : null;
+    if (f.chroma && src) {
+      const viewZ = sp.getViewZNode();
+      const coc = smoothstep(float(0), this.dofFocalLength, abs(viewZ.negate().sub(this.dofFocus)));
+      const offset = uv().sub(0.5).mul(this.chromaStrength).mul(coc);
+      const r = src.sample(uv().add(offset)).r;
+      const b = src.sample(uv().sub(offset)).b;
+      const g = src.sample(uv()).g;
+      const a = src.sample(uv()).a;
+      node = vec4(r, g, b, a) as unknown as Node<'vec4'>;
+    }
+
+    if (f.bloom && src) {
       const b = bloom(src, this.bloomStrength, this.bloomRadius, this.bloomThreshold);
       this.owned.push(b);
       node = src.add(b);

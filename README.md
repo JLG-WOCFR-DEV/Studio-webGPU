@@ -23,6 +23,7 @@ src/studio/                décor « studio » : cyclorama, socle, environnement
   label.ts                 étiquette imprimée (C13) : texture d'encre et placement en UV de la bouteille
 src/bench/                 banc de mesure GPU (lots saturés)
 src/render/                ordonnanceur, ombres PCSS, pipeline d'image (C16 : MRT, SSR, TRAA, DoF, bloom, sortie)
+src/type/                  typographie en cartes volantes (C19 : texte en texture, découpage, cartes instanciées, trajectoire)
 src/lab/                   banc : scènes, préréglages, panneau, API de test window.__lab
 tools/                     build (esbuild), harnais Chromium headless, tests, captures
 shots/test-results.json    dernier résultat de la suite (20/20)
@@ -807,3 +808,42 @@ Limites : la première image lue après le chargement est plate dans le harnais 
 non vérifiée dans un navigateur réel), d'où les deux rendus de S1 avant lecture ; les deux premières frames après une reconfiguration
 du pipeline sont plates (mesuré), d'où le préchauffage de trois frames. Une profondeur de champ d'ouverture 4 (défaut du
 lab) rendait l'image plate à 1 à 2 m de la cible : l'ouverture de la page est 1,5.
+
+## Typographie en cartes volantes (C19, `src/type/`)
+
+Page `dist/type.html` (CDN : `dist/type-artifact.html`) : trois séquences en boucle, inspirées de la référence sans la
+copier (textes, polices et couleurs inventés). A : inscription en capitales à empattements, cartes qui partent du centre.
+B : grand nombre en chiffres gras, cartes qui partent de près de la caméra. C : mot blanc sur noir, cartes sur des arcs.
+Chaque séquence : assemblage (2,6 s), tenue, dispersion sur la courbe inverse, fondu. Le texte est découpé en fenêtres à
+coupes droites ; chaque fenêtre est une carte plane à 8 × 8 mailles.
+
+- **Construction.** `glyphTexture.ts` rend le bloc dans un canevas 2D : la texture ne porte que la couverture (alpha), l'encre
+  est un uniform (sinon le filtrage mêle du noir aux bords). `layout.ts` découpe (pur, graine déterministe). `sequences.ts`
+  : textes, couleurs, départs, règles d'arrivée, paramètres de flexion. `TypeCards.ts` : un seul maillage instancié
+  (`InstancedBufferGeometry`), test alpha, double face, sans `instanceMatrix`. `stage.ts` : scène, caméra fixe, pipeline.
+- **Trajectoire** (dans `positionNode`) : Bézier cubique du départ à la position finale, tangente finale = axe x du plan.
+  Flexion : chaque sommet lit la courbe à son propre paramètre `t − x·k` (borné à [0, 1]) ; roulis autour de la tangente ;
+  à `t = 1`, mix avec la position finale : la carte est posée au bit près. `trajectory.ts` en est le miroir CPU (T73).
+- **Vitesse (point dur, three r186).** `VelocityNode` compare `positionLocal` (déformée) à `positionPrevious` (géométrie
+  brute). Comme `Instance.js` (ligne 229), `positionPrevious` est réaffecté avec la même trajectoire au temps précédent
+  (uniform `prevTime`). Sans cette correction, la vitesse est fausse et énorme : T72 mesure les deux (`correct` = 0 la retire).
+- **Pipeline.** Deux étages optionnels de `pipeline.ts`, faux par défaut : `motionBlur` (après la TRAA) et `chroma` (après la
+  profondeur de champ). L'aberration décale R vers l'extérieur et B vers le centre, proportionnellement au CoC recalculé avec
+  la formule et les uniforms de la profondeur de champ : nulle sur le net, forte sur les cartes hors plan. Le flou de mouvement
+  n'utilise pas `motionBlur` de three : cet étage échantillonne n + 1 fois puis divise par n (gain de (n + 1)/n sur toute
+  l'image, +6 % à 16 échantillons, même sans mouvement) ; `motionBlurNode` moyenne exactement n échantillons.
+- **Polices.** Cinzel (empattements) et Anton (gras), licence OFL, chargées depuis Google Fonts à l'exécution (balise `<link>`,
+  `document.fonts.load`, délai 3 s). **Aucun fichier de police n'est ajouté au dépôt** : pas de dossier `assets/fonts/`.
+  Si le chargement échoue ou dépasse 3 s, repli sur les familles génériques serif et sans-serif gras ; `?nofont` force ce
+  repli (les tests ne dépendent pas du réseau).
+- **Ouvrir.** `dist/type.html` servi par `node tools/serve.mjs . 5182`. `?noloop` fige la page, `?seq=0|1|2` et `?t=…`
+  choisissent le départ, `?nopipe` rend sans pipeline d'image.
+- **Mesurer.** Banc `dist/bench-local.html?aa=off`, configurations « typo : … » (séquence B en vol, cumulatives : cartes seules,
+  + DoF et TRAA, + flou de mouvement, + aberration et bloom), en 2560 × 1440 puis 3840 × 2160.
+- **Capturer.** `node tools/type-shot.mjs` écrit `shots/type-planche.png` (les trois séquences à 25, 60 et 100 % de
+  l'assemblage, puis les vues de mise au point de la séquence B) et `shots/dbg-type-20s.webm` (20 s simulées, non versionné).
+- **Tests.** `tools/tests-type.mjs`, appelé par `tools/tests.mjs` : T70 (découpage), T71 (texte assemblé ≡ plan unique),
+  T72 (vitesse, avec et sans correction), T73 (flexion), T74 (aberration liée au flou), T75 (étages coupés), T42b (lint WGSL).
+- **Limites.** Pas de réflexions d'écran dans cette page (le texte n'a pas de métal, et FXC refuse le shader SSR). Pas d'ombres.
+  Le texte est rendu une fois par séquence (4096 px au plus). Les vues de mise au point sont celles du panneau (couleur par
+  carte, normales, fil de fer). Les tests T73 mesurent le miroir CPU de la trajectoire, pas les sommets lus sur le GPU.

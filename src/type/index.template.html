@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Typographie en cartes volantes</title>
+<!-- Polices OFL (Google Fonts), chargées à l'exécution : rien n'est ajouté au dépôt. Repli : serif et sans-serif gras (?nofont). -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600&family=Anton&display=swap">
+<style>
+  /* Page typo : la scène occupe tout le cadre, le panneau de réglages est discret, en bas. */
+  :root {
+    color-scheme: dark;
+    --bg: #1b1c20;
+    --ink: #f4eeea;
+    --muted: #c4bcc0;
+    --accent: #e0303a;
+    --glass: rgba(20, 20, 24, .66);
+    --line: rgba(255, 255, 255, .14);
+    --font-ui: "Helvetica Neue", Arial, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); font-family: var(--font-ui); overflow: hidden; }
+  #canvas-host, #canvas-host canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(460px, calc(100% - 32px)); text-align: center;
+            font: 400 14px/1.5 var(--font-ui); color: var(--ink); background: rgba(20, 20, 24, .85); border: 1px solid var(--line); padding: 16px 18px; border-radius: 4px; }
+
+  .panel { position: absolute; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
+           width: min(680px, calc(100% - 32px)); box-sizing: border-box; padding: 10px 14px 12px; border-radius: 6px;
+           background: var(--glass); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line);
+           display: grid; gap: 8px; user-select: none; }
+  .panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font: 500 10px/1 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .seqs { display: inline-flex; gap: 4px; margin-left: auto; }
+  .seqs button, .pause { font: 500 11px/1 var(--font-mono); letter-spacing: .06em; color: var(--ink); background: transparent; border: 1px solid var(--line);
+           border-radius: 3px; padding: 5px 8px; cursor: pointer; }
+  .seqs button[aria-pressed="true"], .pause[aria-pressed="true"] { background: var(--ink); color: #111; }
+  .ctls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; }
+  .ctl { display: grid; gap: 5px; min-width: 0; }
+  .ctl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .ctl label { font: 400 10.5px/1.2 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctl output { font: 500 10.5px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+  .ctl select { font: 400 11px/1.2 var(--font-mono); background: transparent; color: var(--ink); border: 1px solid var(--line); border-radius: 3px; padding: 3px; }
+  .ctl select option { color: #111; }
+  .time { grid-column: 1 / -1; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
+  .rng { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; background: transparent; margin: 0; cursor: pointer; --t: 0; }
+  .rng::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: linear-gradient(to right, var(--accent) calc(var(--t) * 100%), rgba(255, 255, 255, .28) calc(var(--t) * 100%)); }
+  .rng::-moz-range-track { height: 2px; background: rgba(255, 255, 255, .28); }
+  .rng::-moz-range-progress { height: 2px; background: var(--accent); }
+  .rng::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: none; margin-top: -4px; }
+  .rng::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: none; }
+  .rng:focus-visible, button:focus-visible, select:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
+
+  @media (max-width: 620px) {
+    .panel { bottom: calc(8px + env(safe-area-inset-bottom, 0px)); width: calc(100% - 16px); padding: 8px 10px 10px; }
+    .ctls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .seqs { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .rec { box-shadow: none; } }
+</style>
+<!--IMPORTMAP-->
+<main id="viewport">
+  <div id="canvas-host" aria-label="Cartes de texte en vol, vue 3D"></div>
+  <div class="status" id="status">Initialisation WebGPU…</div>
+  <section class="panel" aria-label="Réglages">
+    <div class="panel-head">
+      <span class="rec" aria-hidden="true"></span><span id="seq-title">Séquence</span>
+      <span class="seqs" role="group" aria-label="Séquence">
+        <button type="button" data-seq="0" aria-pressed="true">A</button>
+        <button type="button" data-seq="1" aria-pressed="false">B</button>
+        <button type="button" data-seq="2" aria-pressed="false">C</button>
+      </span>
+    </div>
+    <div class="ctls">
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-speed">Vitesse</label><output id="v-speed" for="c-speed">1,00×</output></div>
+        <input class="rng" id="c-speed" type="range" min="0" max="2" step="0.05" value="1">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-count">Cartes</label><output id="v-count" for="c-count">220</output></div>
+        <input class="rng" id="c-count" type="range" min="40" max="800" step="10" value="220">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-flex">Flexion k</label><output id="v-flex" for="c-flex">1,00</output></div>
+        <input class="rng" id="c-flex" type="range" min="0" max="2" step="0.05" value="1">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-aperture">Ouverture</label><output id="v-aperture" for="c-aperture">3,0</output></div>
+        <input class="rng" id="c-aperture" type="range" min="0" max="8" step="0.1" value="3">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-motion">Flou de mvt</label><output id="v-motion" for="c-motion">1,00</output></div>
+        <input class="rng" id="c-motion" type="range" min="0" max="3" step="0.05" value="1">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-chroma">Aberration</label><output id="v-chroma" for="c-chroma">0,020</output></div>
+        <input class="rng" id="c-chroma" type="range" min="0" max="0.06" step="0.001" value="0.02">
+      </div>
+      <div class="ctl">
+        <label for="c-view">Vue</label>
+        <select id="c-view">
+          <option value="0">Texte</option>
+          <option value="1">Couleur par carte</option>
+          <option value="2">Normales</option>
+          <option value="3">Fil de fer</option>
+        </select>
+      </div>
+      <div class="ctl">
+        <button type="button" class="pause" id="btn-pause" aria-pressed="false">Pause</button>
+      </div>
+      <div class="time">
+        <span class="panel-head" id="v-clock">0,0 s</span>
+        <input class="rng" id="c-time" type="range" min="0" max="18" step="0.02" value="0">
+        <span class="panel-head" id="v-loop">18 s</span>
+      </div>
+    </div>
+  </section>
+</main>
+<!--SCRIPT-->
+</body>
+</html>
