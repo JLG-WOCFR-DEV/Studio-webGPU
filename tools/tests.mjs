@@ -868,6 +868,138 @@ const MEDIUM_SETUP = `() => {
   rec('T47', 'Mousse : sur fond blanc, luminance de la bande (6 px autour de la ligne de remplissage) > 1,3 × celle du liquide 6 à 11 px plus bas', blanc && r.rapport > 1.3, { ...r, fondBlanc: blanc });
 }
 
+// ------------------------------------------------------------------ C13 étiquette (décalque, src/studio/label.ts)
+// T52 — décalque absent ≡ v2.6 au bit près, dans la même page : (a) décalque absent (aucun nœud), (b) décalque posé mais
+// désactivé (uniform), (c) décalque posé et variante de compilation sans nœud (decalGraph = false). Même chose avec
+// givre 0,6 (couche d'eau présente). Contrôle : le décalque activé change l'image (sinon le test serait vide).
+// Empreinte FNV-1a des texels RGBA (Float32) de renderLinear('custom'), comme T44.
+{
+  const p52 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  const r = await p52.page.evaluate(async () => {
+    const L = window.__lab;
+    const fnv = (f) => { const b = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let h = 0x811c9dc5; for (let i = 0; i < b.length; i++) { h ^= b[i]; h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; };
+    L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false, frost: 0, auto: false });
+    L.applyPreset('clair'); L.setScene('bouteille');
+    const mat = L.objects[0].custom.material;
+    const D = L.decal;
+    const desc = (enabled) => ({ layout: D.layout, inkColor: '#ffffff', relief: 0.05, enabled });
+    const shot = async () => { const img = await L.renderLinear('custom'); let nf = 0; for (const v of img.data) if (!Number.isFinite(v)) nf++; return { h: fnv(img.data), data: img.data, nf }; };
+    const diffPx = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++; return n; };
+    const out = {};
+    mat.setDecal(null); const a = await shot();
+    mat.setDecal(D.texture, desc(false)); const b = await shot();
+    mat.decalGraph = false; mat.setDecal(D.texture, desc(true)); const c = await shot(); mat.decalGraph = true;
+    mat.setDecal(null); const a2 = await shot();
+    mat.setDecal(D.texture, desc(true)); const d = await shot();
+    mat.setDecal(null);
+    out.sec = { absent: a.h, absentBis: a2.h, presentDesactive: b.h, variante: c.h, actif: d.h };
+    out.pixelsDiffActif = diffPx(a.data, d.data);
+    out.nonFinis = a.nf + b.nf + c.nf + d.nf;
+    // givre 0,6 : couche d'eau présente, décalque absent / désactivé / variante / actif
+    L.setWet({ frost: 0.6 });
+    mat.setDecal(null); const fa = await shot();
+    mat.setDecal(D.texture, desc(false)); const fb = await shot();
+    mat.decalGraph = false; mat.setDecal(D.texture, desc(true)); const fc = await shot(); mat.decalGraph = true;
+    mat.setDecal(D.texture, desc(true)); const fd = await shot();
+    mat.setDecal(null);
+    L.setWet({ frost: 0 });
+    out.givre = { absent: fa.h, presentDesactive: fb.h, variante: fc.h, actif: fd.h };
+    out.pixelsDiffActifGivre = diffPx(fa.data, fd.data);
+    out.nonFinis += fa.nf + fb.nf + fc.nf + fd.nf;
+    return out;
+  });
+  await p52.browser.close();
+  const sec = r.sec, g = r.givre;
+  const ok = sec.absent === sec.presentDesactive && sec.absent === sec.variante && sec.absent === sec.absentBis
+    && g.absent === g.presentDesactive && g.absent === g.variante
+    && sec.absent !== sec.actif && r.pixelsDiffActif > 0 && g.absent !== g.actif && r.nonFinis === 0;
+  rec('T52', 'Décalque absent ≡ v2.6 au bit près (même page) : désactivé (uniform) et variante sans nœud identiques à l’absence, avec et sans givre ; décalque actif modifie l’image ; 0 valeur non finie',
+    ok, { ...r, empreinteV26ReferenceRTX40: null });
+}
+
+// T53 / T54 — encre opaque. Sonde d'encre : le filet supérieur de l'étiquette (pleine épaisseur, centre de la texture) ;
+// sonde de verre voisin : 4 mm au-dessus du bord haut de l'étiquette. Transmission = sortie de test debugTransmission
+// (1 = verre transparent, 0 = encre opaque). Luminance linéaire moyenne de 3 × 3 px autour de chaque sonde.
+// Caméra rapprochée (0,6 m du point de l'étiquette qui regarde la caméra par défaut), sans caustiques.
+const LABEL_SETUP = `(args) => {
+  const L = window.__lab;
+  L.setMode('custom'); L.setCaustics(false); L.setWet({ on: false, frost: 0, auto: false });
+  L.applyPreset('clair'); L.setScene('bouteille'); L.setDecal({ on: true });
+  const sy = L.stage.socleTop, D = L.decal;
+  const a = (D.layout.u0 + D.layout.du / 2) * 2 * Math.PI;
+  L.setCamera([Math.sin(a) * 0.6, sy + 0.435, Math.cos(a) * 0.6], [0, sy + 0.435, 0], 0.2);   // gros plan : distance min 0,2 m
+  const worldOf = (u, v) => {
+    const prof = L.bottle.profile, n = prof.length, j = Math.min(Math.max(v * (n - 1), 0), n - 1);
+    const j0 = Math.floor(j), j1 = Math.min(j0 + 1, n - 1), t = j - j0;
+    const r = prof[j0].x + (prof[j1].x - prof[j0].x) * t, y = prof[j0].y + (prof[j1].y - prof[j0].y) * t;
+    const q = 2 * Math.PI * u;
+    return [r * Math.sin(q), sy + y, r * Math.cos(q)];
+  };
+  return { worldOf };
+}`;
+
+const LABEL_READ = `(args) => {
+  const L = window.__lab;
+  const { worldOf } = eval(args.setup)(args);
+  const proj = eval(args.project);
+  const D = L.decal;
+  const mat = L.objects[0].custom.material;
+  const pix = (img, p) => {   // moyenne 3 × 3 autour du pixel projeté
+    const x = Math.round(p[0]), y = Math.round(p[1]); let R = 0, G = 0, B = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= img.w || yy >= img.h) continue;
+      const i = (yy * img.w + xx) * 4; R += img.data[i]; G += img.data[i + 1]; B += img.data[i + 2]; n++;
+    }
+    return { R: R / n, G: G / n, B: B / n, Y: (0.2126 * R + 0.7152 * G + 0.0722 * B) / n, n };
+  };
+  const probes = (img) => {
+    const pi = worldOf(D.layout.probeInk.x, D.layout.probeInk.y), pg = worldOf(D.layout.probeGlass.x, D.layout.probeGlass.y);
+    return { ink: proj(pi[0], pi[1], pi[2], img.w, img.h), glass: proj(pg[0], pg[1], pg[2], img.w, img.h) };
+  };
+  const measure = async () => {
+    const img = await L.renderLinear('custom');
+    const pr = probes(img);
+    const ink = pix(img, pr.ink), glass = pix(img, pr.glass);
+    mat.debugTransmission = true;
+    const tImg = await L.renderLinear('custom');
+    mat.debugTransmission = false;
+    const tInk = pix(tImg, pr.ink), tGlass = pix(tImg, pr.glass);
+    return { pixelInk: pr.ink.map((v) => +v.toFixed(1)), pixelGlass: pr.glass.map((v) => +v.toFixed(1)),
+      transmissionInk: +tInk.R.toFixed(4), transmissionGlass: +tGlass.R.toFixed(4), Yink: +ink.Y.toFixed(5), Yglass: +glass.Y.toFixed(5),
+      contraste: +(ink.Y / Math.max(glass.Y, 1e-9)).toFixed(3), taille: [img.w, img.h] };
+  };
+  return { measure, setFrost: (f) => L.setWet({ frost: f, auto: false }), reset: () => { L.setWet({ frost: 0 }); } };
+}`;
+
+{
+  const p53 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  const s = await p53.page.evaluate(async (args) => {
+    const rd = eval(args.read)(args);
+    return rd.measure();
+  }, { setup: LABEL_SETUP, read: LABEL_READ, project: PROJECT_JS });
+  await p53.browser.close();
+  rec('T53', 'Encre opaque : sur la sonde d’encre, transmission (sortie de test) < 0,1 ; luminance de l’encre > celle du verre voisin (4 mm au-dessus de l’étiquette)',
+    s.transmissionInk < 0.1 && s.Yink > s.Yglass, s);
+}
+
+{
+  const p54 = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
+  const r = await p54.page.evaluate(async (args) => {
+    const L = window.__lab;
+    const rd = eval(args.read)(args);
+    const sec = await rd.measure();
+    rd.setFrost(0.8);
+    L.wetStep(600, 1 / 30);   // 20 s simulées : la buée se forme (même protocole que la capture)
+    const frost = await rd.measure();
+    rd.reset();
+    return { sec, givre08: frost };
+  }, { setup: LABEL_SETUP, read: LABEL_READ, project: PROJECT_JS });
+  await p54.browser.close();
+  const f = r.givre08;
+  rec('T54', 'Givre 0,8 : le contraste encre/verre baisse par rapport au sec mais reste > 1,5',
+    f.contraste > 1.5 && f.contraste < r.sec.contraste, { sec: r.sec, givre08: f });
+}
+
 // ------------------------------------------------------------------ T55 bulles de CO₂ (C14, src/studio/bubbles.ts)
 // Page dédiée, scène « bouteille », caustiques et mouillage coupés, préréglage « clair ». Pas de temps réel : la
 // simulation avance par pas de 1/60 s (stepBubbles). Profil relu ici depuis `L.bottle.profile` (indépendant du module).
@@ -1136,6 +1268,9 @@ await p57.browser.close();
       for (let i = 0; i < 300 && L.objects.length === 0; i++) await sleep(200);   // dragon : chargé à la demande
       if (L.objects.length === 0) return { error: 'aucun objet de verre (chargement du dragon ?)', items: [] };
       L.setCaustics(true); L.setGI(true); L.setWet({ on: sc === 'vitre' || sc === 'bouteille' });
+      // Bouteille : étiquette (C13) et givre 0,6 actifs pendant le lint (composition encre + eau + buée).
+      L.setDecal({ on: sc === 'bouteille' });
+      if (sc === 'bouteille') L.setWet({ frost: 0.6 });
       // Bouteille : bulles de CO₂ actives (C14) pendant le lint, pour que leurs programmes soient analysés aussi.
       if (sc === 'bouteille') { L.setBubbles({ co2: 1 }); L.stepBubbles(5); }
       L.renderOnce();
@@ -1179,6 +1314,7 @@ await p57.browser.close();
   const pipe = await p42.page.evaluate(async () => {
     const L = window.__lab, uniq = new Map(), erreurs = [];
     L.setMode('custom'); L.setScene('bouteille'); L.setCaustics(true); L.setGI(true);
+    L.setDecal({ on: true });
     L.setImage({ on: true, traa: true, dof: true, bloom: true, ssr: true });
     L.renderOnce();
     for (const d of L.debugMeshes().filter((x) => x.name === 'image.sortie')) {

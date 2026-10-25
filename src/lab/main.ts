@@ -24,6 +24,7 @@ import { CausticsManager } from '../caustics/CausticsManager.js';
 import { createBottle, type Bottle } from '../studio/bottle.js';
 import { createStage } from '../studio/stage.js';
 import { Bubbles } from '../studio/bubbles.js';
+import { createLabelTexture, labelLayout, type LabelLayoutFull } from '../studio/label.js';
 import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
 
 // ============================================================================ paramètres
@@ -130,6 +131,11 @@ const state = {
   medium: { on: true, fill: null as number | null, liquid: '#3a0a06', liquidDistance: 0.45, airColor: '#e6f2ea', airDistance: 2, foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.8 },
   /** Bulles de CO₂ (C14), scène « bouteille » : 0 = aucune bulle (défaut, rendu inchangé). */
   bubbles: { co2: 0 },
+  /**
+   * Étiquette (C13), scène « bouteille » : marque inventée imprimée sur le corps, encre opaque, sous la condensation.
+   * relief : relief de l'encre (mm). Décalque absent quand `on` est faux (graphe sans nœud du décalque).
+   */
+  decal: { on: true, ink: '#ffffff', relief: 0.05 },
   /**
    * Pipeline d'image (C16) : coupé par défaut (rendu direct, graphe inchangé). Étages : SSR (métaux), TRAA, profondeur
    * de champ, bloom ; tone mapping appliqué au rendu direct et au pipeline. jitter : compensation du décalage TRAA
@@ -451,6 +457,8 @@ function clearScene(): void {
   disposables.length = 0;
   bubbles?.dispose();
   bubbles = null;
+  decalTex = null;
+  decalLayout = null;
   objRoot.clear();
 }
 
@@ -514,6 +522,21 @@ function updateBubbles(): void {
 let bottle: Bottle | null = null;
 /** Bulles de CO₂ de la scène « bouteille » (C14) : null ailleurs. */
 let bubbles: Bubbles | null = null;
+/** Étiquette de la scène « bouteille » (C13) : texture d'encre et rectangle en UV ; null ailleurs. */
+let decalTex: Texture | null = null;
+let decalLayout: LabelLayoutFull | null = null;
+
+/**
+ * Étiquette (C13) sur le verre de la scène « bouteille ». Posée (graphe avec décalque) quand `state.decal.on` ;
+ * retirée sinon (graphe sans nœud du décalque, rendu v2.6). Ailleurs : null.
+ */
+function applyDecal(): void {
+  const on = state.decal.on && bottle !== null && decalTex !== null && decalLayout !== null;
+  for (const o of objects) {
+    const mat = o.custom.material as GlassMaterial;
+    mat.setDecal(on ? decalTex! : null, on ? { layout: decalLayout!, inkColor: state.decal.ink, relief: state.decal.relief, enabled: true } : null);
+  }
+}
 /** Épaisseur choisie avant la scène « bouteille » (forcée en mesurée là-bas, restaurée en en sortant). */
 let thicknessBeforeBottle: { value: Params['thicknessMode'] } | null = null;
 
@@ -645,6 +668,12 @@ function buildScene(name: SceneName): void {
       // Cadrage : bouteille entière, socle au premier plan. Position choisie pour que le reflet de la boîte de gauche
       // tombe sur le socle (géométrie du miroir : image de la boîte par rapport au plan y = socleTop).
       camera.position.set(1.5, 1.1, 2.1); controls.target.set(0, 0.5, 0); controls.update();
+      // Étiquette (C13) : 30 × 15 cm sur le corps, de 36 à 51 cm au-dessus de la base du verre (sous la ligne de
+      // remplissage, au-dessus de la ceinture basse). Centre sur le point du verre qui regarde la caméra par défaut.
+      const labelU = (Math.atan2(camera.position.x, camera.position.z) / (2 * Math.PI) + 1) % 1;
+      decalTex = createLabelTexture();
+      disposables.push(decalTex);
+      decalLayout = labelLayout(b.profile, b.metersPerV, { centreU: labelU, widthM: 0.3, heightM: 0.15, yBottom: 0.36 });
       break;
     }
     case 'revelateur': {
@@ -665,6 +694,7 @@ function buildScene(name: SceneName): void {
   }
   applyParams();
   applyMedium();
+  applyDecal();
   applyModeVisibility();
   if (name === 'vitre' && !state.wet.on) state.wet.on = true;
   applyWet();
@@ -887,6 +917,9 @@ panel.slider(medSec, 'Lueur ambiante de la mousse', 0, 1, 0.01, () => state.medi
 const bubSec = panel.section('Bulles de CO₂', 'montent dans le liquide · collées à la paroi, plus nombreuses au goulot et sous la ligne');
 panel.slider(bubSec, 'CO₂', 0, 1, 0.01, () => state.bubbles.co2, (v) => { state.bubbles.co2 = v; bubbles?.setCO2(v); }, (v) => `${Math.round(v * 100)} %`);
 
+const decSec = panel.section('Étiquette', 'marque inventée (MORVELA), encre opaque imprimée sur le verre, sous la condensation');
+panel.toggle(decSec, 'Étiquette', () => state.decal.on, (v) => { state.decal.on = v; applyDecal(); });
+
 const imgSec = panel.section('Image', 'pipeline : scène en MRT → réflexions d’écran (métaux) → TRAA → profondeur de champ → bloom → tone mapping');
 panel.readout(imgSec, 'Disponibilité', () => !aaOn ? 'indisponible : le canevas a le MSAA (ouvrir avec ?aa=off)'
   : !state.image.on ? 'coupé' : image.ready ? 'actif' : 'compilation…');
@@ -948,7 +981,7 @@ function updateVisibilityOfSections(): void {
 }
 const attDistControl: Control = attDist;
 const origRefresh = panel.refreshAll.bind(panel);
-panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; bubSec.hidden = state.scene !== 'bouteille'; };
+panel.refreshAll = () => { origRefresh(); attDistControl.setVisible(!state.P.attenuationInfinite); studioSec.hidden = state.scene !== 'bouteille'; medSec.hidden = state.scene !== 'bouteille'; bubSec.hidden = state.scene !== 'bouteille'; decSec.hidden = state.scene !== 'bouteille'; };
 
 // ---------------------------------------------------------------- séparateur du mode Comparer
 const divider = document.getElementById('divider') as HTMLElement;
@@ -1055,6 +1088,12 @@ const lab = {
   setMedium(o: Partial<typeof state.medium>) { Object.assign(state.medium, o); applyMedium(); panel.refreshAll(); },
   /** Bulles de CO₂ (C14) : niveau de 0 à 1 ; à 0, aucune instance. */
   setBubbles(o: { co2?: number }) { if (o.co2 !== undefined) { state.bubbles.co2 = o.co2; bubbles?.setCO2(o.co2); } panel.refreshAll(); },
+  /** Étiquette (C13) : on (interrupteur, retire le décalque du graphe si faux), ink (couleur), relief (mm). */
+  setDecal(o: { on?: boolean; ink?: string; relief?: number }) { Object.assign(state.decal, o); applyDecal(); panel.refreshAll(); },
+  /** Étiquette posée : rectangle en UV (layout, sondes de test : encre et verre voisin) et texture ; null hors bouteille. */
+  get decal(): { layout: LabelLayoutFull; texture: Texture; on: boolean } | null {
+    return decalLayout && decalTex ? { layout: decalLayout, texture: decalTex, on: state.decal.on } : null;
+  },
   /** Avance les bulles de `seconds` secondes simulées, par pas `dt` (tests : indépendant du temps réel). */
   stepBubbles(seconds: number, dt = 1 / 60) { if (!bubbles) return; for (let t = 0; t < seconds - 1e-9; t += dt) bubbles.update(dt); },
   get bubbles(): Bubbles | null { return bubbles; },
