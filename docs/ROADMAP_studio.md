@@ -91,11 +91,11 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C10 | Milieu composite liquide/mousse/air | M1 | L | fusionné (Codex gpt-5.6-sol ; T44 rendu portable par Claude) ; T44–T47, 33/33 |
 | C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | fusionné après une retouche (cyclorama, teintes, socle, GI coupée, T48 à travers le verre) ; 29/29 |
 | C12 | Surface mouillée sur forme courbe | M2 | L | fusionné après une retouche (voile laiteux, billes, coulures ; T49 révisé) ; 0,26–0,30 ms |
-| C13 | Étiquette imprimée (décalque) | M2 | M | après C12 (même fichier `surface.ts`) |
+| C13 | Étiquette imprimée (décalque) | M2 | M | fusionné (marque inventée « MORVELA ») ; T52–T54 |
 | C14 | Bulles de CO₂ | M3 | M | fusionné après une retouche (matériau transparent ; T55 révisé) |
-| C15 | Flaque et socle mouillé | M3 | S | après C12 |
+| C15 | Flaque et socle mouillé | M3 | S | fusionné après une retouche (lueur du rétroéclairage, vraies coulures jusqu'au socle) ; T56, T56b |
 | C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | fusionné après une retouche (mise au point auto, préchauffage) ; T58 repris par Claude (formule) ; frame complète < 0,9 ms en 1440p (Chrome 155) |
-| C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | après C10, C11, C16 |
+| C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
 | C18 | Page démo « Studio » | M5 | M | après tout |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
@@ -136,3 +136,13 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - Pipeline : exige `?aa=off` (MSAA coupé) ; SSR compilé par DXC seulement (Chrome), pas par le FXC du Chromium de
   Playwright ; AgX pâlit le liquide par rapport à ACES ; netteté du corps de la bouteille légèrement réduite par la DoF.
 - Processus : un serveur de test de C16 (port 5176) est resté actif ; l'agent n'a pas eu la permission de l'arrêter.
+
+### Revue vague 5 (C13, C15, C17) : M2, M3 et M4 atteints
+- Étiquette « MORVELA » (inventée ; recherche d'antériorité à faire avant tout usage réel) : mise en page proche de la
+  référence, sous le givre et les coulures ; encre plus grise que le blanc franc de la référence ; nom en cursive fine.
+- Diffusion : base qui rougeoie et mousse allumée par le rétroéclairage ; liquide encore plus sombre et moins ambré que la
+  référence (images 3 et 6) ; σs de la mousse 2000 /m (réglage) ; caustiques sans diffusion.
+- Flaque : bord doré éclairé par le rétroéclairage, coulures réelles (T56b) ; plus mince et plus discrète que le film d'eau
+  de la référence ; elle sature vite (beaucoup de coulures sous givre 0,6).
+- Un quatrième critère de ticket corrigé (T61) : l'ordre bas > milieu > haut porte sur la lueur ajoutée.
+- Reste : C18 (page démo, réglages d'ensemble : teinte du liquide, givre plus rosé, densité des bulles, flaque, tone mapping).
