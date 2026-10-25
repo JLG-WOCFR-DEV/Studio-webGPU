@@ -68,7 +68,7 @@ export interface DecalNodes {
 
 import * as TSLm from 'three/tsl';
 const {
-  uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, faceDirection,
+  uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, negateOnBackSide,
   cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture,
 } = TSLm as U;
 
@@ -140,7 +140,10 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     // bord sombre (C12, D) : au-delà de ~45° la lumière ressort ailleurs, la transmission chute
     dark = smoothstep(float(0.8), float(1.5), slope).toVar('surfDark');
   }
-  const N = normalize(normalViewGeometry).mul(faceDirection).toVar('surfN');
+  // Normale non perturbée : exactement celle de three sans normalNode (MaterialNode NORMAL → normalView →
+  // negateOnBackSide(normalViewGeometry), déjà normalisée). Une seconde normalisation change l'arrondi sous DXC
+  // (Chrome 155 : 3 texels à 3e-5) et le décalque désactivé ne rendait plus au bit près comme l'absence (T52).
+  const N = negateOnBackSide(normalViewGeometry).toVar('surfN');
   // incidence rasante (C12, d) : la perturbation de normale s'éteint sur la silhouette (sinon contour dentelé)
   const att = smoothstep(float(0.15), float(0.6), clamp(dot(N, normalize(positionView.negate())), 0.0, 1.0)).toVar('surfAtt');
   const dp1 = dFdx(positionView), dp2 = dFdy(positionView);
