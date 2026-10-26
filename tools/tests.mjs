@@ -1792,8 +1792,10 @@ const c20Helpers = () => {
     await browser.close();
     return r;
   };
+  // La mousse seule, aussi pour les reflets : page ?nette (boîte nette d'avant T82). Les boîtes à diffuseur se reflètent
+  // sur l'épaule et éclaircissent le disque (Y 112 → 143, S 0,72 → 0,21 : disque beige), ce qui n'est pas la mousse.
   const avant = await mesure('&c18');
-  const apres = await mesure('');
+  const apres = await mesure('&nette');
   const pct = (a, b) => +((b - a) / a * 100).toFixed(1);
   const ok = apres.Y <= avant.Y && apres.Y >= 0.5 * avant.Y
     && apres.S <= 0.55 * avant.S
@@ -1906,6 +1908,57 @@ const c20Helpers = () => {
   await b18.close();
   rec('T81', 'Reflets du verre : rugosité ≤ 0,1, environnement du verre avec la boîte frontale ; bande du reflet plus claire d’au moins 25 que sans la boîte (?noenvbox) ; page ?c18 sans second environnement',
     avec.rugosite <= 0.1 && avec.secondEnv && !sans.secondEnv && avec.bande >= sans.bande + 25 && !c18.secondEnv && !c18.envMap, { avec, sans, c18 });
+}
+
+// T82 — reflets larges et doux (référence : taches douces sur un corps rouge saturé). Boîtes du verre à diffuseur (gauche
+// et face), buée plus rugueuse en reflet qu'en transmission (fogSheen), voile de buée teinté devant le liquide. Gros plan
+// de face sur le haut du corps, page normale contre page ?nette (réglages d'avant) : profil de luminance en 12 cases en
+// travers du corps (bande au-dessus de l'étiquette) et saturation moyenne. Mesuré (Chrome 155) : saturation 0,35 → 0,44
+// (référence 0,37), centre 46 → 86, plus forte marche entre cases voisines 78 → 55. Contrôle du goulot (air) : le voile
+// n'y est pas teinté (saturation sans hausse de plus de 0,03).
+{
+  const mesure = async (extra) => {
+    const { browser, page } = await open({ w: 480, h: 540, qs: C20_QS + extra, file: 'studio.html' });
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+      S.advance(20, 1 / 30);
+      const shot = async (p, t) => {
+        S.seek(9.4);
+        S.camera.position.set(...p); S.controls.target.set(...t); S.camera.lookAt(...t);
+        B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+        for (let k = 0; k < 12; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 20)); }
+        const im = await window.__readCanvas();
+        return { w: im.w, h: im.h, b: atob(im.b64) };
+      };
+      // Bande (fractions de l'image) en n cases : luminance moyenne par case, saturation HSV moyenne.
+      const stat = (im, fx0, fx1, fy0, fy1, n) => {
+        const x0 = Math.floor(fx0 * im.w), x1 = Math.floor(fx1 * im.w), y0 = Math.floor(fy0 * im.h), y1 = Math.floor(fy1 * im.h);
+        const L = new Array(n).fill(0), c = new Array(n).fill(0); let s = 0, ns = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+          const i = (y * im.w + x) * 4, R = im.b.charCodeAt(i), G = im.b.charCodeAt(i + 1), Bl = im.b.charCodeAt(i + 2);
+          const k = Math.min(n - 1, Math.floor((x - x0) / (x1 - x0) * n));
+          L[k] += 0.2126 * R + 0.7152 * G + 0.0722 * Bl; c[k]++;
+          const mx = Math.max(R, G, Bl), mn = Math.min(R, G, Bl); s += mx > 0 ? (mx - mn) / mx : 0; ns++;
+        }
+        return { L: L.map((v, k) => +(v / c[k]).toFixed(1)), S: +(s / ns).toFixed(3) };
+      };
+      const corps = stat(await shot([0.12, 0.5, 0.42], [0, 0.46, 0]), 0.156, 0.854, 0.04, 0.24, 12);
+      const goulot = stat(await shot([0.3, 0.95, 0.35], [0, 0.85, 0]), 0.35, 0.65, 0.3, 0.6, 1);
+      return { corps, goulotS: goulot.S, fogSheen: B.wet.params.fogSheen };
+    });
+    await browser.close();
+    const L = r.corps.L;
+    let marche = 0;
+    for (let k = 0; k < 7; k++) marche = Math.max(marche, Math.abs(L[k + 1] - L[k]));
+    const centre = +((L[4] + L[5] + L[6] + L[7] + L[8]) / 5).toFixed(1);
+    return { ...r, centre, marche: +marche.toFixed(1) };
+  };
+  const doux = await mesure(''), nette = await mesure('&nette');
+  const ok = doux.fogSheen > 0 && nette.fogSheen < 0
+    && doux.corps.S >= nette.corps.S + 0.05 && doux.centre >= 1.4 * nette.centre && doux.marche <= 0.8 * nette.marche
+    && doux.goulotS <= nette.goulotS + 0.03;
+  rec('T82', 'Reflets larges et doux : corps plus saturé (+ 0,05), centre du corps plus clair (× 1,4) et plus forte marche du profil réduite (≤ 80 %) par rapport aux reflets nets (?nette) ; voile du goulot (air) non teinté',
+    ok, { doux, nette });
 }
 
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près

@@ -2,7 +2,7 @@ import {
   MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Color,
   type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side, type Texture, type ColorRepresentation,
 } from 'three/webgpu';
-import { texture, uniform, mrt, vec4, vec3, float, length, positionView, max, mix, materialRoughness, materialColor } from 'three/tsl';
+import { texture, uniform, mrt, vec4, vec3, float, length, positionView, max, mix, select, clamp, positionWorld, materialRoughness, materialColor } from 'three/tsl';
 import {
   buildDecalNodes, buildLayerNodes, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
 } from './surface.js';
@@ -112,6 +112,9 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   private decalKey = 0;
   /** Structure des couches du graphe courant (voir composeLayers). */
   private composedKey = '--';
+  /** Teinte du voile de buée sous la ligne de remplissage (setVeilTint) : absente, graphe inchangé. */
+  private veilTintOn = false;
+  private readonly veilTintU = uniform(new Color('#ffffff'));
   /** Uniforms du décalque (propres au matériau) : changer une valeur ne recompile pas. */
   readonly decalU = {
     u0: uniform(0), v0: uniform(0), du: uniform(0), dv: uniform(0), wm: uniform(1), hm: uniform(1),
@@ -274,6 +277,22 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     return this;
   }
 
+  /**
+   * Teinte du voile de buée devant le liquide, ou null (voile de la couleur du matériau partout). La buée renvoie surtout
+   * la lumière qui sort du liquide : sous la ligne de remplissage (milieu composite), le voile prend cette couleur au
+   * lieu du blanc du matériau ; au-dessus (air), il garde la couleur du matériau. Transition sur l'épaisseur de mousse.
+   * Changer la couleur ne recompile pas ; passer de null à une couleur, si.
+   */
+  setVeilTint(color: Color | null): this {
+    if (color) (this.veilTintU.value as Color).copy(color);
+    const on = color !== null;
+    if (on !== this.veilTintOn) {
+      this.veilTintOn = on;
+      if (this.composeLayers()) this.needsUpdate = true;
+    }
+    return this;
+  }
+
   /** Décalque posé (texture et options), ou null. */
   get decal(): { texture: Texture; opts: GlassDecalOptions } | null { return this.decalIn; }
 
@@ -321,7 +340,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     }
     const dec = wantDecal ? this.decalNodes : null;
     // Structure du graphe : présence de l'eau, présence du décalque et identité de sa texture.
-    const key = `${s ? 'w' : '-'}${dec ? `d${this.decalKey}` : '-'}`;
+    const tint = s !== null && this.veilTintOn;
+    const key = `${s ? 'w' : '-'}${dec ? `d${this.decalKey}` : '-'}${tint ? 't' : ''}`;
     const changed = key !== this.composedKey;
     this.composedKey = key;
     if (!s && !dec) {
@@ -345,13 +365,25 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       tr = float(this.glass.transmission).mul(veil);
     }
     if (ink) tr = tr.mul(float(ink.oneMinus()));
-    // Rugosité : buée, puis encre.
+    // Rugosité des reflets : buée (fogSheen si positif, sinon fogRoughness), puis encre.
     let rough: Node<'float'> | null = null;
-    if (s) rough = max(materialRoughness, fog.mul(s.fogRoughness));
+    if (s) {
+      const sheen = s.fogSheen ? select(float(s.fogSheen).lessThan(0), s.fogRoughness, s.fogSheen) : s.fogRoughness;
+      rough = max(materialRoughness, fog.mul(sheen));
+    }
     if (ink) rough = max(rough ?? materialRoughness, ink.mul(0.45));
     // Couleur : bord sombre des gouttes (pente > ~45°), puis mélange vers l'encre (teinte d'encre assombrie aussi).
     let col: ColorNode | null = null;
-    if (s) col = materialColor.mul(ln.dark.mul(0.75).oneMinus());
+    if (s) {
+      let veilCol: ColorNode = materialColor;
+      if (tint) {
+        // Liquide sous fillHeight − mousse, air au-dessus de fillHeight (positions monde, comme le milieu composite).
+        const md = this.glass.medium;
+        const wLiq = clamp(md.fillHeight.sub(positionWorld.y).div(max(md.foamThickness, 1e-4)), 0.0, 1.0);
+        veilCol = mix(materialColor, vec3(this.veilTintU as unknown as Node<'vec3'>), wLiq);
+      }
+      col = veilCol.mul(ln.dark.mul(0.75).oneMinus());
+    }
     if (dec && ink) {
       const base: ColorNode = col ?? materialColor;
       const inkCol = vec3(dec.color).mul(ln.dark.mul(0.75).oneMinus());

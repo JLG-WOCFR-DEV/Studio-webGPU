@@ -74,6 +74,8 @@ export interface StageOptions {
    * de second environnement.
    */
   envBoxes?: readonly EnvBox[];
+  /** Gain du cyclorama dans le second environnement (× celui de `environment`). Défaut 1. */
+  envCycloramaGain?: number;
 }
 
 /** Boîte émissive de l'environnement : centre (m), largeur et hauteur (m), luminance (× blanc). Elle vise le centre de l'objet. */
@@ -82,6 +84,11 @@ export interface EnvBox {
   w: number;
   h: number;
   intensity: number;
+  /**
+   * Diffuseur [0, 1] : part de la demi-largeur (et de la demi-hauteur) sur laquelle la luminance décroît jusqu'au bord
+   * (smoothstep). 0 ou absent : bords nets ; 1 : luminance en cloche, maximale au centre seulement (reflet en tache douce).
+   */
+  soft?: number;
 }
 
 /**
@@ -508,11 +515,11 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   // Second environnement (envBoxes) : boîtes en plus et socle noir, que l'objet posé dessus reflète vers le bas (sans lui,
   // le bas d'un verre lisse refléterait le sol rose du cyclorama).
   let envTarget: RenderTarget | null = null;
-  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false): RenderTarget => {
+  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false, cycGain = 1): RenderTarget => {
     const env = new Scene();
     env.background = new Color(0x000000);
     const envMats: Material[] = [];
-    const cycEnvMat = new MeshBasicNodeMaterial({ color: new Color().copy(cycMat.color).multiplyScalar(ENV_CYCLORAMA_GAIN), side: DoubleSide });
+    const cycEnvMat = new MeshBasicNodeMaterial({ color: new Color().copy(cycMat.color).multiplyScalar(ENV_CYCLORAMA_GAIN * cycGain), side: DoubleSide });
     envMats.push(cycEnvMat);
     env.add(new Mesh(cycGeo, cycEnvMat));
     if (withSocle) {
@@ -522,8 +529,14 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       s.position.y = SOCLE_HEIGHT / 2;
       env.add(s);
     }
-    for (const b of [...LIGHT_BOXES, ...extra]) {
+    const boxes: readonly EnvBox[] = [...LIGHT_BOXES, ...extra];
+    for (const b of boxes) {
       const mat = new MeshBasicNodeMaterial({ color: new Color(1, 1, 1).multiplyScalar(b.intensity), side: DoubleSide });
+      if (b.soft) {
+        // Distance au bord le plus proche, 1 au centre, 0 au bord ; décroissance sur la part `soft`.
+        const e = min(uv(), uv().oneMinus()).mul(2);
+        mat.colorNode = materialColor.mul(smoothstep(0, b.soft, e.x).mul(smoothstep(0, b.soft, e.y)));
+      }
       envMats.push(mat);
       const m = new Mesh(new PlaneGeometry(b.w, b.h), mat);
       m.position.set(b.pos[0], b.pos[1], b.pos[2]);
@@ -536,7 +549,8 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   };
   envTarget = buildEnvironment();
   const extraBoxes = opts.envBoxes ?? [];
-  let hiTarget: RenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true) : null;
+  const hiCycGain = opts.envCycloramaGain ?? 1;
+  let hiTarget: RenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true, hiCycGain) : null;
 
   const stage: Stage = {
     group,
@@ -556,7 +570,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       old?.dispose();
       if (hiTarget) {
         const oldHi = hiTarget;
-        hiTarget = buildEnvironment(extraBoxes, true);
+        hiTarget = buildEnvironment(extraBoxes, true, hiCycGain);
         stage.highlightEnvironment = hiTarget.texture;
         oldHi.dispose();
       }

@@ -1290,7 +1290,7 @@
         "pret": true,
         "statutCache": true,
         "webgpu": true,
-        "couleursDistinctes": 1277,
+        "couleursDistinctes": 1280,
         "pipeline": true,
         "reflexionsEcran": true,
         "erreurs": []
@@ -1426,7 +1426,7 @@
         },
         "apres": {
           "rayon": 0.147,
-          "refletsNets": 274
+          "refletsNets": 238
         }
       }
     },
@@ -1436,7 +1436,7 @@
       "pass": true,
       "detail": {
         "sans": 77.19,
-        "avec": 79.54,
+        "avec": 80.2,
         "sansBis": 77.19
       }
     },
@@ -1448,16 +1448,69 @@
         "avec": {
           "rugosite": 0.04,
           "secondEnv": true,
-          "bande": 135.1
+          "bande": 145.7
         },
         "sans": {
           "rugosite": 0.04,
           "secondEnv": false,
-          "bande": 69.1
+          "bande": 64.9
         },
         "c18": {
           "secondEnv": false,
           "envMap": false
+        }
+      }
+    },
+    {
+      "id": "T82",
+      "name": "Reflets larges et doux : corps plus saturé (+ 0,05), centre du corps plus clair (× 1,4) et plus forte marche du profil réduite (≤ 80 %) par rapport aux reflets nets (?nette) ; voile du goulot (air) non teinté",
+      "pass": true,
+      "detail": {
+        "doux": {
+          "corps": {
+            "L": [
+              172.7,
+              124.4,
+              148.5,
+              125.5,
+              75.7,
+              78.3,
+              98,
+              105.2,
+              78.4,
+              55.3,
+              85.7,
+              54.6
+            ],
+            "S": 0.437
+          },
+          "goulotS": 0.252,
+          "fogSheen": 0.6,
+          "centre": 87.1,
+          "marche": 49.8
+        },
+        "nette": {
+          "corps": {
+            "L": [
+              182.4,
+              168.1,
+              156.2,
+              71.4,
+              59.6,
+              53.3,
+              46.4,
+              40.9,
+              38,
+              38.8,
+              84.5,
+              73.7
+            ],
+            "S": 0.339
+          },
+          "goulotS": 0.325,
+          "fogSheen": -1,
+          "centre": 47.6,
+          "marche": 84.8
         }
       }
     },
