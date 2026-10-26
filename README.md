@@ -806,8 +806,9 @@ verre `#fff9f4`, mousse peu lumineuse, bloom 0,15 au seuil 1,2, bulles à CO₂ 
 × 0,35, cyclorama élargi à 60 m : à 16 m, les plans de biais voient au-delà de ses bords). Ils ne changent aucun défaut
 du lab ni du graphe du verre (`createStage` garde 16 m par défaut).
 
-Limites : la première image lue après le chargement est plate dans le harnais (attribuée à la lecture du canevas remplacé ;
-non vérifiée dans un navigateur réel), d'où les deux rendus de S1 avant lecture ; les deux premières frames après une reconfiguration
+Limites : la première image lue après le chargement était plate parce que deux rendus du pipeline dans le même tick
+relisaient la passe de scène précédente (PassNode : une passe par frameId) ; `ImagePipeline.render` avance désormais la
+frame (T72b). Les deux rendus de S1 avant lecture sont gardés ; les deux premières frames après une reconfiguration
 du pipeline sont plates (mesuré), d'où le préchauffage de trois frames. Une profondeur de champ d'ouverture 4 (défaut du
 lab) rendait l'image plate à 1 à 2 m de la cible : l'ouverture de la page est 1,5.
 
@@ -833,8 +834,8 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à
   2,2 ms). Les mesures 4K varient fortement quand le GPU est chargé par d'autres programmes (jusqu'à 10 à 20 ms) :
   mesurer GPU au repos et alterner les deux versions.
-- Lecture d'image : la première image lue après `advance` est sombre sous Chrome 155 ; les tests et la planche attendent
-  huit rendus espacés avant lecture.
+- Lecture d'image : la première image lue après `advance` était sombre (passe de scène relue dans le même tick, corrigé
+  dans `ImagePipeline.render`, T72b) ; les tests et la planche gardent huit rendus espacés avant lecture.
 
 ## Typographie en cartes volantes (C19, `src/type/`)
 

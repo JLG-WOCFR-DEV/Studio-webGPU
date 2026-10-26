@@ -98,7 +98,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
 | C18 | Page démo « Studio » | M5 | M | fusionné après une retouche ; reprise par Claude (cyclorama élargi, S5 réel) ; 52/52 ; page 0,9–1,5 ms en 1440p, 1,5–2,1 ms en 4K (Chrome 155) |
 | C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | fusionné ; reprise par Claude (aberration écrasée par le bloom, liseré du fond, grands morceaux) ; 59/59 ; chaîne complète 0,36 ms en 1440p, 0,40 ms en 4K à 500 cartes |
-| C20 | Rendu Studio : gouttes et coulures, mousse vue de dessus, flaque en film d'eau | après M5 | M | ticket rédigé, lancé |
+| C20 | Rendu Studio : gouttes et coulures, mousse vue de dessus, flaque en film d'eau | après M5 | M | fusionné en partie après deux retouches et une reprise par Claude : gouttes (T76) et mousse (T77 recalé) ; flaque non retenue (options gardées) ; +0,4 ms |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
@@ -177,8 +177,22 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - three r186 : `tsl/display/MotionBlur.js` échantillonne n + 1 fois et divise par n (+6 % de luminance à 16 échantillons,
   même sans mouvement). Le pipeline utilise son propre flou de mouvement. Signalement amont à faire (à décider).
 
+### Revue C20 (rendu Studio)
+- Gouttes et coulures : 60 gouttes ≥ 1 mm au lieu de 25, 11 coulures au pied au lieu de 2 (T76) ; encore moins nettes que
+  la référence.
+- Mousse vue de dessus : couche opaque sans lueur propre (variante de compilation `foamTop`, neutre par défaut, T79). Le
+  disque orange du plan 5 devient mat : Y −1 %, S −48 %. Deux critères de Claude étaient contradictoires (« beige clair »
+  et « luminance −30 % ») : T77 recalé sur le disque lumineux (Y entre 50 et 100 % d'avant, S ≤ 55 % d'avant).
+- Flaque : l'essai « film d'eau » élargissait le bord (7 → 34 mm en vue de dessus) mais donnait un disque rose mat sans
+  reflet ; non retenu, T78 retiré. Options d'aspect gardées dans `createStage` (neutres par défaut). À reprendre.
+- Coût mesuré dans la page (Chrome 155, mesures alternées, GPU au repos) : +0,4 ms en 1440p et en 4K. Les mesures 4K
+  varient de 2 à 20 ms quand un autre programme charge le GPU : mesurer GPU au repos, en alternant les versions.
+
 ### Correctifs transverses
 - T52 sous DXC (Chrome 155) : la normale de repli des couches était normalisée deux fois (3 texels à 3e-5) ; elle est
   maintenant exactement celle de three. Les trois suites sont vertes avec Chrome 155.
 - Harnais : SwiftShader sous Windows prend le Chrome installé (le Chromium de Playwright n'a pas d'adaptateur) ; une page
   sans WebGPU fait échouer `open()` tout de suite au lieu d'attendre 300 s.
+- ImagePipeline : une frame par rendu. PassNode ne refait la passe de scène qu'une fois par frameId (qui n'avance qu'avec
+  requestAnimationFrame) : deux rendus dans le même tick relisaient l'image précédente (T72 instable, première image lue
+  « plate » ou « sombre » des pages Studio et typo). T72b le vérifie de façon déterministe.
