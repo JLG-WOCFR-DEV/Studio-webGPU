@@ -205,3 +205,9 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   frontale et le socle noir (`envBoxes`), liquide plus rouge et moins diffusant ; T81. Les gouttes scintillent maintenant
   comme sur la référence. Écarts restants : le reflet de la boîte frontale est une bande étroite et nette (la référence a
   des taches larges et douces, sur une bouteille galbée) ; le disque vu de dessus reste rose plutôt que beige.
+- Page Studio, reflets larges et doux (T82) : boîtes à diffuseur dans l'environnement du verre (gauche et face),
+  rugosité des reflets de la buée distincte de celle de la transmission (`fogSheen`), voile de la buée teinté par le
+  liquide (`setVeilTint`). Le corps grisait sous un voile blanc éclairé par les boîtes : saturation 0,35 → 0,44
+  (référence 0,37). Vue de dessus, l'épaule reflète la boîte de face : le disque devient beige (T77 mesure la mousse en
+  `?nette`). Écarts restants : les taches de la référence suivent le galbe de la bouteille (la nôtre est cylindrique) ;
+  gouttes un peu moins nettes.

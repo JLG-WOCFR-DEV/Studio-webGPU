@@ -56,11 +56,19 @@ export const STUDIO_DEFAULTS = {
     edge: 0.01, meniscusWidth: 0.016, meniscusHeight: 0.014, coatNormal: true, maxRadius: 0.17, rimWidth: 0.012, rimGain: 0.6,
   } as PuddleLook,
   /**
-   * Boîte frontale gauche, dans l'environnement du verre seulement (le décor garde le sien), à 90° de l'axe de l'étiquette :
-   * sur le corps cylindrique, son reflet tombe à l'intérieur du verre, comme celui des boîtes de la référence. Les boîtes
-   * du décor (gauche à 136° de cet axe, droite à 60°) ne se reflètent que près de la silhouette.
+   * Boîtes de l'environnement du verre seulement (le décor garde le sien), à diffuseur (luminance en cloche) : leurs
+   * reflets sont des taches larges et douces, comme sur la référence. Gauche, à 75° de l'axe de l'étiquette : son reflet
+   * tombe dans le tiers gauche du corps (les boîtes du décor, à 136° et 60°, ne se reflètent que près de la silhouette).
+   * Face, faible et large, derrière la caméra des plans : sans elle, le centre du verre reflète le noir du devant de la
+   * scène. Le flux total reste proche de celui de la boîte nette d'avant (6 × 1,4 × 1,8) : plus de lumière éclaire aussi
+   * le voile de la buée, qui grisait le corps.
    */
-  envBoxes: [{ pos: [-1.64, 1.2, 1.15], w: 1.4, h: 1.8, intensity: 6 }] as readonly EnvBox[],
+  envBoxes: [
+    { pos: [-1.3, 1.2, 1.5], w: 3, h: 3.2, intensity: 6, soft: 1 },
+    { pos: [1.4, 1.0, 2.0], w: 4, h: 3, intensity: 3, soft: 1 },
+  ] as readonly EnvBox[],
+  /** Gain du cyclorama dans l'environnement du verre (1 = celui du décor). */
+  envCyclorama: 1,
   /** Bloom de la page : intensité et seuil (une bande de mousse sous le seuil ne déborde pas en halo). */
   bloom: { strength: 0.15, threshold: 1.2 },
   /** Lueur du rétroéclairage dans l'eau de la flaque : facteur sur la lueur du module (1 = défaut du module). */
@@ -77,6 +85,18 @@ export const STUDIO_DEFAULTS = {
   /** Buée : opacité de base (le voile croît avec le givre, formule du module) et rugosité (dépoli). */
   fogOpacity: 0.05,
   fogRoughness: 0.15,
+  /**
+   * Rugosité des reflets de la buée dense (négatif : celle de la transmission, `fogRoughness`). Plus rugueuse en reflet
+   * qu'en transmission : la buée étale les boîtes en taches douces sans rendre le liquide laiteux ; les gouttes, qui
+   * effacent la buée, gardent des reflets nets.
+   */
+  fogSheen: 0.6,
+  /**
+   * Teinte du voile de buée devant le liquide (null : couleur du verre partout). La buée renvoie surtout la lumière qui
+   * sort du liquide : un voile blanc, éclairé par les boîtes, grisait le corps (saturation 0,35, référence 0,37 sur une
+   * bouteille plus claire) ; teinté, le corps reste rouge. Au-dessus de la ligne de remplissage, le voile reste blanc.
+   */
+  veilTint: '#ff9080' as string | null,
   /** Flaque : volume initial (coulures). 0 = aucune au démarrage ; les coulures la remplissent. */
   puddle: 0,
   /**
@@ -120,9 +140,12 @@ export const STUDIO_DEFAULTS_C18: StudioSettings = {
   foamTop: false,
   puddleLook: { edge: 0.006, roughness: 0.04, albedo: 0.6, rimWidth: 0.012, rimGain: 1 },
   envBoxes: [],
+  envCyclorama: 1,
   fog: 0.2,
   fogOpacity: 0.05,
   fogRoughness: 0.15,
+  fogSheen: -1,
+  veilTint: null,
   puddle: 0,
   glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const, roughness: 1 },
   scatter: { liquid: 2.5, foam: 600, g: 0.6 },
@@ -134,6 +157,16 @@ export const STUDIO_DEFAULTS_C18: StudioSettings = {
   puddleGlow: 0.35,
   ink: [1.35, 1.35, 1.35] as const,
   inkRelief: 0.05,
+};
+
+/**
+ * Reflets du verre d'avant les boîtes à diffuseur (master 2f9b7d7) : une boîte frontale nette, buée de même rugosité en
+ * reflet qu'en transmission, voile blanc. Par `?nette` dans la page (variante « avant » de T82).
+ */
+export const STUDIO_REFLETS_NETS: Pick<StudioSettings, 'envBoxes' | 'fogSheen' | 'veilTint'> = {
+  envBoxes: [{ pos: [-1.64, 1.2, 1.15], w: 1.4, h: 1.8, intensity: 6 }],
+  fogSheen: -1,
+  veilTint: null,
 };
 
 /** Couleur (linéaire) du disque de rétroéclairage du studio (même valeur que src/studio/stage.ts). */
@@ -193,7 +226,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
   const stage = createStage(renderer, {
     backlightRadius: 0.10, objectHeight: 1.0, background: SET.background, cycloramaWidth: SET.cycloramaWidth, puddle: SET.puddleLook,
-    envBoxes: SET.envBoxes,
+    envBoxes: SET.envBoxes, envCycloramaGain: SET.envCyclorama,
   });
   scene.add(stage.group);
   stage.backlight.setIntensity(SET.backlight);
@@ -291,11 +324,12 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   Object.assign(wet.params, {
     fogTarget: 0, frost: 0, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain,
     nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale,
-    fogOpacity: SET.fogOpacity, fogRoughness: SET.fogRoughness, glint: W.glint,
+    fogOpacity: SET.fogOpacity, fogRoughness: SET.fogRoughness, fogSheen: SET.fogSheen, glint: W.glint,
   });
   wet.clear();
   wet.onDripEnd(() => stage.puddle.addDrip());
   glass.setSurface(wet.inputs);
+  glass.setVeilTint(SET.veilTint ? new Color(SET.veilTint) : null);
   if (SET.puddle > 0) stage.puddle.setVolume(SET.puddle);
 
   // Bulles de CO₂ (C14) : repère de la bouteille, à sa base ; vues à travers le verre seulement.

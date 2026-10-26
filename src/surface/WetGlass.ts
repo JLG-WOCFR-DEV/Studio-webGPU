@@ -77,6 +77,11 @@ export interface WetParams {
   /** Rugosité équivalente de la buée dense. */
   fogRoughness: number;
   /**
+   * Rugosité des reflets de la buée dense, si elle diffère de `fogRoughness` (qui floute aussi la transmission) : un voile
+   * plus rugueux en reflet qu'en transmission étale les boîtes en taches larges et douces. Négatif : `fogRoughness`.
+   */
+  fogSheen: number;
+  /**
    * Givre [0, 1] (C12) : pilote ensemble la buée cible (≥ 0,9·givre), la couverture initiale de microgouttes
    * (0,9·givre à la remise à zéro), des cellules plus fines (1,5 mm × échelle au maximum), la nucléation et le relief
    * des microgouttes. 0 = sans givre : résultats de la v2.6 inchangés.
@@ -93,7 +98,7 @@ export const WET_DEFAULTS: WetParams = {
   fogTarget: 0, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 0,
   // Buée : la diffusion par des gouttelettes de 10–50 µm est surtout vers l'avant → la lumière traverse,
   // floutée ; seule une petite part repart en arrière (voile blanc). D'où une opacité faible.
-  scale: 2.5, lensDepth: 0.25, fogOpacity: 0.22, fogRoughness: 0.75, frost: 0, glint: 1,
+  scale: 2.5, lensDepth: 0.25, fogOpacity: 0.22, fogRoughness: 0.75, fogSheen: -1, frost: 0, glint: 1,
 };
 
 interface Drop {
@@ -274,6 +279,7 @@ export class WetGlass {
   private readonly lensU = ru(0.25);
   private readonly fogOpU = ru(0.85);
   private readonly fogRoughU = ru(0.55);
+  private readonly fogSheenU = ru(-1);
   /** Couture (0/1), nombre de cellules en u (entier, couture), givre, gain de hauteur des microgouttes. */
   private readonly wrapOnU = ru(0);
   private readonly nUU = ru(1);
@@ -624,7 +630,7 @@ export class WetGlass {
     this.nUU.value = Math.max(4, Math.round(this.metersPerUV.x / cs));
     this.dropletGainU.value = 300 * (1 + P.frost);
     this.glintU.value = 0.6 * P.frost * P.glint;
-    this.lensU.value = P.lensDepth; this.fogRoughU.value = P.fogRoughness;
+    this.lensU.value = P.lensDepth; this.fogRoughU.value = P.fogRoughness; this.fogSheenU.value = P.fogSheen;
     // voile du givre : la buée dense réduit la transmission (le reste devient le diffus éclairé du matériau, C12)
     this.fogOpU.value = P.fogOpacity + (0.75 - P.fogOpacity) * P.frost;
     const n = Math.min(this.drops.length, MAX_DROPS);
@@ -684,7 +690,7 @@ export class WetGlass {
       fogNode: () => { const n = texture(this.state[this.cur]!.texture); this.fogNodes.push(n); return n; },
       heightNode: () => texture(this.height.texture),
       metersPerUV: this.metersU, texel: this.texelU,
-      lensDepth: this.lensU, fogOpacity: this.fogOpU, fogRoughness: this.fogRoughU, enabled: this.enabledU,
+      lensDepth: this.lensU, fogOpacity: this.fogOpU, fogRoughness: this.fogRoughU, fogSheen: this.fogSheenU, enabled: this.enabledU,
       lightDir: this.lightDirU, glint: this.glintU,
     };
   }

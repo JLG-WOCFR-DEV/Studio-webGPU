@@ -855,8 +855,26 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   À 2,5, la diffusion rendait le liquide laiteux ; à 0,4 m avec le verre clair, il laissait passer le fond clair et virait
   au saumon. T77 mesure la mousse seule, avec le liquide de C18 dans les deux pages (le liquide plus rouge remontait la
   saturation du disque vu de dessus) ; T80 demande + 1,5 au lieu de + 3 (reflet d'une bouteille plus sombre : + 2,3).
-- Coût : aucun travail de plus par image (un environnement PMREM de plus, construit une fois ; rugosité et milieu sont des
-  uniforms).
+- **Reflets larges et doux** (T82) : la bande nette de la boîte frontale devient une tache large et douce, sur un corps
+  resté rouge, comme sur la référence. Mesures dans la page (profil de luminance en travers du corps, voile de la buée
+  coupé ou non) : le voile blanc de la buée, éclairé par l'environnement du verre, grisait le corps (plus la boîte est
+  grande ou lumineuse, plus le corps grisait), et le centre du verre reflétait le noir du devant de la scène. Trois
+  changements :
+  - boîtes à diffuseur (`EnvBox.soft` : luminance en cloche jusqu'aux bords) : une boîte gauche de 3 m × 3,2 m et une
+    boîte de face, faible et large, derrière la caméra des plans ; flux proche de celui de l'ancienne boîte nette ;
+  - `WetParams.fogSheen` : rugosité des reflets de la buée dense, distincte de `fogRoughness` (qui floute aussi la
+    transmission) ; 0,6 dans la page, négatif par défaut (= `fogRoughness`, lab inchangé). Les gouttes, qui effacent la
+    buée, gardent des reflets nets ;
+  - `GlassMaterial.setVeilTint(couleur)` : sous la ligne de remplissage, le voile de la buée prend la couleur de la lumière
+    qui sort du liquide (`#ff9080`) au lieu du blanc du verre ; au-dessus (air), il reste blanc. Absent par défaut
+    (graphe inchangé).
+
+  T82, page normale contre `?nette` (réglages d'avant) : saturation du corps 0,35 → 0,44 (référence 0,37), centre du
+  corps 47 → 86 de luminance, plus forte marche du profil 78 → 55 ; saturation du voile du goulot sans hausse (0,33 →
+  0,25). Vue de dessus (plan 5), l'épaule reflète la boîte de face : le disque passe du rose au beige (Y 112 → 143,
+  S 0,72 → 0,21). T77, qui mesure la mousse seule, ouvre donc sa page « après » en `?nette`.
+- Coût : aucun travail de plus par image (deux environnements PMREM, construits une fois ; rugosité, teinte et milieu
+  sont des uniforms).
 - **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
   (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à

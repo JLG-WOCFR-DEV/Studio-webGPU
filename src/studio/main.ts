@@ -4,7 +4,7 @@
 // tests et la capture vidéo appellent `advance` (pas fixes, sans horloge murale), ce qui rend les résultats reproductibles.
 import { WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, ACESFilmicToneMapping } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildBottleScene, STUDIO_DEFAULTS, STUDIO_DEFAULTS_C18, type BottleScene, type StudioSettings } from './assemble.js';
+import { buildBottleScene, STUDIO_DEFAULTS, STUDIO_DEFAULTS_C18, STUDIO_REFLETS_NETS, type BottleScene, type StudioSettings } from './assemble.js';
 
 // ============================================================================ chorégraphie
 /** Boucle de la chorégraphie (s) et durée d'un plan (8 plans). */
@@ -77,9 +77,11 @@ controls.target.set(0, 0.5, 0);
 
 // ?nossr : réflexions d'écran coupées (compilateurs qui refusent le shader SSR, voir README : FXC sous Windows).
 // ?c18 : réglages d'avant C20 (tests et planche avant/après ; le rendu est celui de master).
-// ?noenvbox : sans la boîte frontale du verre (envBoxes vide : le verre reflète l'environnement de la scène ; test T81).
+// ?noenvbox : sans les boîtes du verre (envBoxes vide : le verre reflète l'environnement de la scène ; test T81).
+// ?nette : reflets d'avant les boîtes à diffuseur (boîte frontale nette, buée de même rugosité, voile blanc ; test T82).
 const base: StudioSettings = qs.has('c18') ? STUDIO_DEFAULTS_C18 : STUDIO_DEFAULTS;
-const settings: StudioSettings = qs.has('noenvbox') ? { ...base, envBoxes: [] } : base;
+const base1: StudioSettings = qs.has('nette') ? { ...base, ...STUDIO_REFLETS_NETS } : base;
+const settings: StudioSettings = qs.has('noenvbox') ? { ...base1, envBoxes: [] } : base1;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr'), settings });
 
 // ---------------------------------------------------------------- réglages en direct

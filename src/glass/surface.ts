@@ -23,6 +23,8 @@ export interface GlassSurfaceInputs {
   fogOpacity: U;
   /** Rugosité équivalente de la buée dense. */
   fogRoughness: U;
+  /** Rugosité des reflets de la buée dense (négatif : `fogRoughness`). Absent : `fogRoughness`. */
+  fogSheen?: U;
   /** 0/1 : couche active. */
   enabled: U;
   /** Direction de la lumière principale (monde, unitaire, vers la lumière) : reflet décalé des gouttes (C12). */
