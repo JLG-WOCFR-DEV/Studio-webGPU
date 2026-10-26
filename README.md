@@ -826,9 +826,14 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   diffusion du rétroéclairage masquée (`foamTopScatter` 0). Le disque orange lumineux du plan 5 devient mat (T77 : luminance
   −1 %, saturation −48 %) ; de côté, la bande jaune-orangé est inchangée. Une mousse « beige clair » n'a pas pu être
   obtenue sans remonter la luminance au-dessus de l'ancien disque.
-- **Flaque** : options d'aspect ajoutées à `createStage({ puddle })` (bord, rugosité, albédo, liseré, spéculaire ; défauts =
-  constantes de C15). L'essai « film d'eau » (bord 7 → 34 mm en vue de dessus) donnait un disque rose mat sans reflet : la
-  page garde l'aspect de C15, la flaque reste à reprendre.
+- **Flaque** (reprise par Claude) : options d'aspect de `createStage({ puddle })`, défauts = constantes de C15 (lab et
+  T56/T56b inchangés) : bord, rugosité, albédo, liseré, spéculaire (C20), et `meniscusWidth`/`meniscusHeight` (bourrelet),
+  `coatNormal`, `maxRadius`. Le reflet net du socle vient de son **vernis** (clearcoat 1, rugosité 0) : sans `coatNormal`,
+  la pente de l'eau ne perturbait que la couche de base (floue), et ni le ménisque ni les gouttelettes ne pouvaient
+  accrocher un reflet net. L'essai de C20 (rugosité 0,02, spéculaire × 3) renvoyait un reflet net du mur rose uniforme :
+  disque rose mat. La page, d'après la référence : mare compacte (`maxRadius` 0,17), ménisque 16 mm × 14 mm, vernis qui
+  suit l'eau, liseré lumineux à 0,6. T78 : rayon 0,147 au lieu de 0,225 à volume égal, reflets nets locaux 230 au lieu de
+  138 dans la bande du pied.
 - **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
   (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à

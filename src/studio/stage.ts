@@ -87,6 +87,16 @@ export interface PuddleLook {
   rimGain?: number;
   /** Intensité spéculaire du film (0–1 et plus) : reflets du socle et des boîtes. Absent : pas de changement. */
   specular?: number;
+  /** Ménisque du bord : demi-largeur (m) et hauteur (m) du bourrelet. Défauts 0,006 et 0,002 (C15). */
+  meniscusWidth?: number;
+  meniscusHeight?: number;
+  /**
+   * Le vernis (clearcoat) du socle suit la pente de l'eau. Le reflet net du socle vient de son vernis : sans cette option,
+   * ménisque et gouttelettes ne perturbent que la couche de base (floue) et ne captent jamais un reflet net. Défaut false.
+   */
+  coatNormal?: boolean;
+  /** Rayon de la flaque à volume saturé (m). Défaut 0,26 (C15). */
+  maxRadius?: number;
 }
 
 export interface Backlight {
@@ -138,8 +148,8 @@ const PUDDLE_GLOW_K = 0.1;
 const PUDDLE_FOOT_R = 0.1;
 
 /** Rayon nominal (m) de la flaque pour un volume V (coulures). 0 sans flaque. */
-function puddleRadiusOf(v: number): number {
-  return v > PUDDLE_MIN_VOLUME ? PUDDLE_R_MAX * (1 - Math.exp(-v / PUDDLE_V_SCALE)) : 0;
+function puddleRadiusOf(v: number, rMax = PUDDLE_R_MAX): number {
+  return v > PUDDLE_MIN_VOLUME ? rMax * (1 - Math.exp(-v / PUDDLE_V_SCALE)) : 0;
 }
 
 /**
@@ -232,6 +242,9 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   const rimGain = look.rimGain ?? 1;
   const wetRough = look.roughness ?? WET_ROUGHNESS;
   const wetAlbedo = look.albedo ?? WET_ALBEDO;
+  const menW = look.meniscusWidth ?? PUDDLE_RIM_W;
+  const menH = look.meniscusHeight ?? PUDDLE_RIM_H;
+  const rMax = look.maxRadius ?? PUDDLE_R_MAX;
   const noiseTex = new DataTexture(puddleNoiseData(PUDDLE_MASK_SIZE), PUDDLE_MASK_SIZE, PUDDLE_MASK_SIZE);
   noiseTex.magFilter = LinearFilter; noiseTex.minFilter = LinearFilter; noiseTex.generateMipmaps = false;
   noiseTex.needsUpdate = true;
@@ -252,8 +265,8 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
     const Re = radiusU.mul(float(1).add(nz.sub(0.5).mul(0.25))).toVar('puddleEdge');
     const wetPool = float(1).sub(smoothstep(Re.sub(edgeW), Re.add(edgeW), r)).mul(gate).toVar('puddlePool');
     // bourrelet de bord : h = H·e^(−x²), x = (r − Re)/w ; pente radiale dh/dr = −2x/w · h
-    const xr = r.sub(Re).div(PUDDLE_RIM_W).toVar('puddleRimX');
-    const dhdr = xr.mul(-2).div(PUDDLE_RIM_W).mul(PUDDLE_RIM_H).mul(exp(xr.mul(xr).negate())).mul(gate).toVar('puddleRimSlope');
+    const xr = r.sub(Re).div(menW).toVar('puddleRimX');
+    const dhdr = xr.mul(-2).div(menW).mul(menH).mul(exp(xr.mul(xr).negate())).mul(gate).toVar('puddleRimSlope');
     const rimGrad = P.div(max(r, 1e-4)).mul(dhdr).toVar('puddleRimGrad');
     // gouttelettes : calottes k·√(rd² − d²) dans la cellule de Voronoï (3 × 3), max des calottes ; hors de la flaque seulement
     const cover = float(0).toVar('puddleCover');
@@ -309,6 +322,7 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   // dans un seul chemin puis lue après (piège 1, lint T42). Poids 0 : mix(a, b, 0) = a au bit près.
   const slopeN = transformNormalToView(normalize(vec3(F.y.negate(), 1, F.z.negate())));
   socleMat.normalNode = mix(normalView, slopeN, step(float(1e-6), length(slope)));
+  if (look.coatNormal) socleMat.clearcoatNormalNode = socleMat.normalNode;
   // Lueur du rétroéclairage : la couleur du disque porte déjà son intensité (setIntensity).
   const glow = backlightColor.mul(F.w).mul(PUDDLE_GLOW_K).toVar('puddleEmissive');
 
@@ -325,12 +339,12 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   const apply = (v: number): void => {
     volume = v > PUDDLE_MIN_VOLUME ? v : 0;
     onU.value = volume > 0 ? 1 : 0;
-    radiusU.value = puddleRadiusOf(volume);
+    radiusU.value = puddleRadiusOf(volume, rMax);
     densU.value = PUDDLE_DENSITY * (1 - Math.exp(-volume / PUDDLE_V_SCALE));
   };
   const puddle: Puddle = {
     get volume() { return volume; },
-    get radius() { return puddleRadiusOf(volume); },
+    get radius() { return puddleRadiusOf(volume, rMax); },
     addDrip() { apply(volume + 1); },
     setVolume(v: number) {
       if (!Number.isFinite(v) || v < 0) throw new RangeError(`volume de flaque ∈ [0, ∞), reçu ${v}`);
