@@ -15,7 +15,7 @@ import { FrameScheduler } from '../render/FrameScheduler.js';
 import { ImagePipeline, type ImageFlags } from '../render/pipeline.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { createBottle, type Bottle } from './bottle.js';
-import { createStage, type Stage } from './stage.js';
+import { createStage, type PuddleLook, type Stage } from './stage.js';
 import { Bubbles } from './bubbles.js';
 import { createLabelTexture, labelLayout, type LabelLayoutFull } from './label.js';
 
@@ -40,7 +40,16 @@ export const STUDIO_DEFAULTS = {
   medium: {
     liquid: '#6a2410', liquidDistance: 0.4, airColor: '#e6f2ea', airDistance: 2,
     foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.3,
+    /** Mousse vue de dessus (C20) : couleur, gain de la lueur et poids (voir GlassMedium). */
+    foamTopColor: '#f2f0ed', foamTopGain: 0, foamTopDensity: 150, foamTopScatter: 0, foamTopAmount: 1,
   },
+  /** Terme de mousse vue de dessus dans le graphe (C20). false : graphe de C17 (page « C18 », tests). */
+  foamTop: true,
+  /**
+   * Aspect de la flaque : options de createStage (C20). L'essai « film d'eau » de C20 (bord 0,024, rugosité 0,02,
+   * spéculaire 3) donnait un disque rose mat sans reflet visible (revue de C20) : la page garde l'aspect de C15.
+   */
+  puddleLook: { edge: 0.006, roughness: 0.04, albedo: 0.6, rimWidth: 0.012, rimGain: 1 } as PuddleLook,
   /** Bloom de la page : intensité et seuil (une bande de mousse sous le seuil ne déborde pas en halo). */
   bloom: { strength: 0.15, threshold: 1.2 },
   /** Lueur du rétroéclairage dans l'eau de la flaque : facteur sur la lueur du module (1 = défaut du module). */
@@ -69,11 +78,48 @@ export const STUDIO_DEFAULTS = {
   /** Lumière du studio : boîte gauche (direction du soleil de la scène). */
   sun: { az: -101, el: 28, intensity: 1.0 },
   /** Surface mouillée : condensation et gouttes (valeurs du lab). */
-  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5 },
+  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 6, lens: 0.4, scale: 3, glint: 2.5 },
   /** Pipeline d'image : étages actifs (TRAA, DoF, bloom, réflexions d'écran sur le capot métallique). */
   image: { ssr: true, traa: true, dof: true, bloom: true } satisfies ImageFlags,
   /** Profondeur de champ : ouverture (disque de flou) et distance de transition (m). */
   dof: { aperture: 1.5, focalLength: 1.0 },
+};
+
+/** Forme des réglages de la page (STUDIO_DEFAULTS, ou une variante complète comme STUDIO_DEFAULTS_C18). */
+export type StudioSettings = typeof STUDIO_DEFAULTS;
+
+/**
+ * Réglages de la page avant C20 (master 6b380fa, ticket C18). Servent aux tests (variante « avant ») et à la planche
+ * avant/après, par `?c18` dans la page. Les valeurs nouvelles de C20 sont à leur neutre : mousse de dessus coupée,
+ * flaque sans aspect (valeurs de C15), reflet des gouttes à 1. Le rendu est celui de master, au bit près.
+ */
+export const STUDIO_DEFAULTS_C18: StudioSettings = {
+  frost: 0.4,
+  co2: 0.8,
+  backlight: 1,
+  background: '#b67971',
+  cycloramaWidth: 60,
+  medium: {
+    liquid: '#6a2410', liquidDistance: 0.4, airColor: '#e6f2ea', airDistance: 2,
+    foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.3,
+    foamTopColor: '#ffffff', foamTopGain: 1, foamTopDensity: 1, foamTopScatter: 1, foamTopAmount: 0,
+  },
+  foamTop: false,
+  puddleLook: { edge: 0.006, roughness: 0.04, albedo: 0.6, rimWidth: 0.012, rimGain: 1 },
+  fog: 0.2,
+  fogOpacity: 0.05,
+  fogRoughness: 0.15,
+  puddle: 0,
+  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const },
+  scatter: { liquid: 2.5, foam: 600, g: 0.6 },
+  sun: { az: -101, el: 28, intensity: 1.0 },
+  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, glint: 1 },
+  image: { ssr: true, traa: true, dof: true, bloom: true },
+  dof: { aperture: 1.5, focalLength: 1.0 },
+  bloom: { strength: 0.15, threshold: 1.2 },
+  puddleGlow: 0.35,
+  ink: [1.35, 1.35, 1.35] as const,
+  inkRelief: 0.05,
 };
 
 /** Couleur (linéaire) du disque de rétroéclairage du studio (même valeur que src/studio/stage.ts). */
@@ -88,6 +134,8 @@ export interface BottleSceneOptions {
   seed?: number;
   /** Réflexions d'écran (SSR) : false pour les compilateurs qui n'acceptent pas le shader SSR (FXC, voir README). */
   ssr?: boolean;
+  /** Réglages (défaut : STUDIO_DEFAULTS ; STUDIO_DEFAULTS_C18 pour la variante « avant » des tests et de la planche). */
+  settings?: StudioSettings;
 }
 
 export interface BottleScene {
@@ -127,10 +175,13 @@ export interface BottleScene {
  * MSAA du canevas (`antialias: false`) : le pipeline d'image (TRAA, copies de profondeur) l'exige.
  */
 export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, opts: BottleSceneOptions = {}): BottleScene {
+  const SET: StudioSettings = opts.settings ?? STUDIO_DEFAULTS;
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
-  const stage = createStage(renderer, { backlightRadius: 0.10, objectHeight: 1.0, background: STUDIO_DEFAULTS.background, cycloramaWidth: STUDIO_DEFAULTS.cycloramaWidth });
+  const stage = createStage(renderer, {
+    backlightRadius: 0.10, objectHeight: 1.0, background: SET.background, cycloramaWidth: SET.cycloramaWidth, puddle: SET.puddleLook,
+  });
   scene.add(stage.group);
-  stage.backlight.setIntensity(STUDIO_DEFAULTS.backlight);
+  stage.backlight.setIntensity(SET.backlight);
   scene.environment = stage.environment;
   scene.environmentIntensity = 1;
 
@@ -138,8 +189,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Carte d'ombre active. L'avertissement « ShadowDepthTexture détruite » venait du premier rappel du ResizeObserver de la
   // page, qui recréait les cibles pendant la compilation (main.ts ignore désormais les redimensionnements de même taille).
   renderer.shadowMap.enabled = true;
-  const key = new DirectionalLight(0xfff4e6, STUDIO_DEFAULTS.sun.intensity);
-  const el = STUDIO_DEFAULTS.sun.el * Math.PI / 180, az = STUDIO_DEFAULTS.sun.az * Math.PI / 180;
+  const key = new DirectionalLight(0xfff4e6, SET.sun.intensity);
+  const el = SET.sun.el * Math.PI / 180, az = SET.sun.az * Math.PI / 180;
   key.position.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(8);
   key.castShadow = true;
   key.shadow.autoUpdate = false;
@@ -156,20 +207,20 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   caustics.options.dispersion = true;
   caustics.options.softness = 0.27;
   caustics.options.accumulate = true;
-  stage.materials.socle.emissiveNode = add(caustics.receiverNode() as TslNode<'vec3'>, stage.puddle.glow.mul(STUDIO_DEFAULTS.puddleGlow));
+  stage.materials.socle.emissiveNode = add(caustics.receiverNode() as TslNode<'vec3'>, stage.puddle.glow.mul(SET.puddleGlow));
   stage.materials.cyclorama.emissiveNode = caustics.receiverNode();
 
   // Bouteille (C9), capsule, verre custom avec UV périodiques (couture) pour la surface mouillée (C12).
   const root = new Group();
   scene.add(root);
   const bottle = createBottle({ scale: 4 });
-  const glass = new GlassMaterial({ samples: STUDIO_DEFAULTS.glass.samples });
-  glass.color.set(STUDIO_DEFAULTS.glass.color);
-  glass.setIOR(STUDIO_DEFAULTS.glass.ior);
+  const glass = new GlassMaterial({ samples: SET.glass.samples });
+  glass.color.set(SET.glass.color);
+  glass.setIOR(SET.glass.ior);
   glass.setGlassParams({
-    thickness: STUDIO_DEFAULTS.glass.thickness, thicknessMode: 'measured', dispersion: STUDIO_DEFAULTS.glass.dispersion,
-    transmission: 1, internalBlur: 0, attenuationColor: new Color(STUDIO_DEFAULTS.glass.attenuationColor),
-    attenuationDistance: STUDIO_DEFAULTS.glass.attenuationDistance, distortion: 0, distortionScale: 0.6, temporalDistortion: 0.2,
+    thickness: SET.glass.thickness, thicknessMode: 'measured', dispersion: SET.glass.dispersion,
+    transmission: 1, internalBlur: 0, attenuationColor: new Color(SET.glass.attenuationColor),
+    attenuationDistance: SET.glass.attenuationDistance, distortion: 0, distortionScale: 0.6, temporalDistortion: 0.2,
   });
   const glassMesh = new Mesh(bottle.glass, glass);
   glassMesh.name = 'glass';
@@ -188,17 +239,19 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   root.add(cap);
 
   // Milieu composite (C10) : liquide sous la ligne de remplissage, mousse dorée, air dans le goulot.
-  const M = STUDIO_DEFAULTS.medium;
+  const M = SET.medium;
   glass.setMedium({
     enabled: true, fillHeight: stage.socleTop + bottle.liquid.fillHeight, foamThickness: M.foamThickness,
     liquidColor: new Color(M.liquid), liquidDistance: M.liquidDistance,
     airColor: new Color(M.airColor), airDistance: M.airDistance,
     foamColor: new Color(M.foamColor), foamDensity: M.foam, foamAmbient: M.foamAmbient,
+    foamTopColor: new Color(M.foamTopColor), foamTopGain: M.foamTopGain, foamTopDensity: M.foamTopDensity, foamTopScatter: M.foamTopScatter, foamTopAmount: M.foamTopAmount,
     iorLiquid: 1.34, iorAir: 1.02,
   });
+  glass.foamTopGraph = SET.foamTop;
 
   // Diffusion dans le liquide (C17) : la lumière du rétroéclairage entre par la base.
-  const S = STUDIO_DEFAULTS.scatter;
+  const S = SET.scatter;
   const applyScatterNow = (backlight: number): void => applyGlassScatter(glass.glass, {
     liquid: new Color('#ffffff').multiplyScalar(S.liquid),
     foam: new Color('#ffffff').multiplyScalar(S.foam),
@@ -206,44 +259,44 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     backlight: new Color(BACKLIGHT_RGB).multiplyScalar(backlight),
     baseY: stage.socleTop,
   });
-  applyScatterNow(STUDIO_DEFAULTS.backlight);
+  applyScatterNow(SET.backlight);
 
   // Étiquette (C13) : marque inventée, face à l'azimut des plans de la chorégraphie.
   const decalTex: Texture = createLabelTexture();
   const labelU = (Math.atan2(0.95, 1.35) / (2 * Math.PI) + 1) % 1;
   const label = labelLayout(bottle.profile, bottle.metersPerV, { centreU: labelU, widthM: 0.3, heightM: 0.15, yBottom: 0.36 });
-  glass.setDecal(decalTex, { layout: label, inkColor: new Color(...STUDIO_DEFAULTS.ink), relief: STUDIO_DEFAULTS.inkRelief, enabled: true });
+  glass.setDecal(decalTex, { layout: label, inkColor: new Color(...SET.ink), relief: SET.inkRelief, enabled: true });
 
   // Surface mouillée : givre et gouttes. Les coulures alimentent la flaque (C15).
   const wet = new WetGlass(renderer, glassMesh, { size: opts.wetSize ?? 1024, seed: opts.seed ?? 1234, wrapU: true });
-  const W = STUDIO_DEFAULTS.wet;
+  const W = SET.wet;
   Object.assign(wet.params, {
     fogTarget: 0, frost: 0, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain,
     nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale,
-    fogOpacity: STUDIO_DEFAULTS.fogOpacity, fogRoughness: STUDIO_DEFAULTS.fogRoughness,
+    fogOpacity: SET.fogOpacity, fogRoughness: SET.fogRoughness, glint: W.glint,
   });
   wet.clear();
   wet.onDripEnd(() => stage.puddle.addDrip());
   glass.setSurface(wet.inputs);
-  if (STUDIO_DEFAULTS.puddle > 0) stage.puddle.setVolume(STUDIO_DEFAULTS.puddle);
+  if (SET.puddle > 0) stage.puddle.setVolume(SET.puddle);
 
   // Bulles de CO₂ (C14) : repère de la bouteille, à sa base ; vues à travers le verre seulement.
   const bubbles = new Bubbles(bottle.profile, bottle.liquid.fillHeight, { scale: 4, environment: stage.environment });
   bubbles.mesh.position.set(0, stage.socleTop, 0);
   const box = stage.rectLights[0];
   if (box) bubbles.setLightDirection({ x: box.position.x, y: box.position.y - stage.socleTop, z: box.position.z });
-  bubbles.setCO2(STUDIO_DEFAULTS.co2);
+  bubbles.setCO2(SET.co2);
   root.add(bubbles.mesh);
 
   // Pipeline d'image (C16) : scène en MRT, réflexions d'écran, TRAA, profondeur de champ, bloom, AgX/ACES.
   const image = new ImagePipeline(renderer, scene, camera);
-  image.configure({ ...STUDIO_DEFAULTS.image, ssr: opts.ssr ?? STUDIO_DEFAULTS.image.ssr });
-  image.bloomStrength.value = STUDIO_DEFAULTS.bloom.strength;
-  image.bloomThreshold.value = STUDIO_DEFAULTS.bloom.threshold;
+  image.configure({ ...SET.image, ssr: opts.ssr ?? SET.image.ssr });
+  image.bloomStrength.value = SET.bloom.strength;
+  image.bloomThreshold.value = SET.bloom.threshold;
   // Profondeur de champ : ouverture et transition modérées. À l'ouverture du lab (4) et à 1 à 2 m de la cible, le disque
   // de flou couvre toute l'image (mesuré : image plate).
-  image.dofAperture.value = STUDIO_DEFAULTS.dof.aperture;
-  image.dofFocalLength.value = STUDIO_DEFAULTS.dof.focalLength;
+  image.dofAperture.value = SET.dof.aperture;
+  image.dofFocalLength.value = SET.dof.focalLength;
 
   // Ordonnanceur : ombres et caustiques ne sont recalculées que si la scène a changé (ou tant qu'elles convergent).
   const scheduler = new FrameScheduler();

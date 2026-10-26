@@ -4,7 +4,7 @@
 // tests et la capture vidéo appellent `advance` (pas fixes, sans horloge murale), ce qui rend les résultats reproductibles.
 import { WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, ACESFilmicToneMapping } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { buildBottleScene, STUDIO_DEFAULTS, type BottleScene } from './assemble.js';
+import { buildBottleScene, STUDIO_DEFAULTS, STUDIO_DEFAULTS_C18, type BottleScene, type StudioSettings } from './assemble.js';
 
 // ============================================================================ chorégraphie
 /** Boucle de la chorégraphie (s) et durée d'un plan (8 plans). */
@@ -76,10 +76,12 @@ controls.maxPolarAngle = Math.PI * 0.49;
 controls.target.set(0, 0.5, 0);
 
 // ?nossr : réflexions d'écran coupées (compilateurs qui refusent le shader SSR, voir README : FXC sous Windows).
-const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr') });
+// ?c18 : réglages d'avant C20 (tests et planche avant/après ; le rendu est celui de master).
+const settings: StudioSettings = qs.has('c18') ? STUDIO_DEFAULTS_C18 : STUDIO_DEFAULTS;
+const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr'), settings });
 
 // ---------------------------------------------------------------- réglages en direct
-const S = { frost: STUDIO_DEFAULTS.frost, co2: STUDIO_DEFAULTS.co2, backlight: STUDIO_DEFAULTS.backlight };
+const S = { frost: settings.frost, co2: settings.co2, backlight: settings.backlight };
 let simT = 0;
 /** Fin de la suspension de la chorégraphie (s simulées) ; −1 = jamais suspendue. */
 let suspendedUntil = -1;
@@ -116,7 +118,7 @@ function step(dt: number): void {
   simT += dt;
   const e = rampK();
   bs.setFrost(S.frost * e);
-  bs.setFog(STUDIO_DEFAULTS.fog * e);
+  bs.setFog(settings.fog * e);
   followCamera();
   controls.update();
   bs.simulate(dt, camera, renderer.domElement.height);

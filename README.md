@@ -811,6 +811,31 @@ non vérifiée dans un navigateur réel), d'où les deux rendus de S1 avant lect
 du pipeline sont plates (mesuré), d'où le préchauffage de trois frames. Une profondeur de champ d'ouverture 4 (défaut du
 lab) rendait l'image plate à 1 à 2 m de la cible : l'ouverture de la page est 1,5.
 
+### Rendu Studio (C20 : gouttes, mousse vue de dessus)
+
+Réglages de la page (`STUDIO_DEFAULTS`) : `wet` = `nucleation` 6 (2,5 avant), `scale` 3 (2,5), `lens` 0,4 (0,25),
+`glint` 2,5 (nouveau : gain du reflet des gouttes, 1 = valeur de v2.6) ; `medium.foamTop*` (mousse vue de dessus).
+**Variante « avant »** : `STUDIO_DEFAULTS_C18` (réglages de C18), utilisée par la page avec `?c18` (tests T76–T77 et
+planche avant/après `shots/studio-c20-avant-apres.png`).
+
+- **Gouttes et coulures** (T76, Givre 40 %, 20 s simulées) : 60 gouttes de rayon ≥ 1 mm au lieu de 25, 11 coulures au
+  pied au lieu de 2 ; reflet plus marqué. Les gouttes restent moins nettes que sur la référence.
+- **Mousse vue de dessus** (`src/glass/transmissionNodes.ts`, variante de compilation `foamTop`) : pondération par l'angle
+  de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : couche opaque, sans lueur propre (`foamTopGain` 0),
+  diffusion du rétroéclairage masquée (`foamTopScatter` 0). Le disque orange lumineux du plan 5 devient mat (T77 : luminance
+  −1 %, saturation −48 %) ; de côté, la bande jaune-orangé est inchangée. Une mousse « beige clair » n'a pas pu être
+  obtenue sans remonter la luminance au-dessus de l'ancien disque.
+- **Flaque** : options d'aspect ajoutées à `createStage({ puddle })` (bord, rugosité, albédo, liseré, spéculaire ; défauts =
+  constantes de C15). L'essai « film d'eau » (bord 7 → 34 mm en vue de dessus) donnait un disque rose mat sans reflet : la
+  page garde l'aspect de C15, la flaque reste à reprendre.
+- **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
+  (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
+- **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à
+  2,2 ms). Les mesures 4K varient fortement quand le GPU est chargé par d'autres programmes (jusqu'à 10 à 20 ms) :
+  mesurer GPU au repos et alterner les deux versions.
+- Lecture d'image : la première image lue après `advance` est sombre sous Chrome 155 ; les tests et la planche attendent
+  huit rendus espacés avant lecture.
+
 ## Typographie en cartes volantes (C19, `src/type/`)
 
 Page `dist/type.html` (CDN : `dist/type-artifact.html`) : trois séquences en boucle, inspirées de la référence sans la

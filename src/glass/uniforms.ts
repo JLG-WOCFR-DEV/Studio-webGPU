@@ -45,6 +45,20 @@ export interface GlassMedium {
   foamDensity: number;
   /** Terme ambiant de la mousse (ajouté à la luminance du fond traversé). */
   foamAmbient: number;
+  /**
+   * Mousse vue de dessus (C20) : couleur de diffusion (linéaire) et gain de la lueur, pondérés par l'angle de vue
+   * (|v·y| de 0,35 à 0,85) et par `foamTopAmount` ∈ [0, 1]. Effet seulement si le graphe est demandé (`foamTopGraph`
+   * de GlassMaterial) ; amount 0 ≡ graphe sans ce terme, au bit près (T79).
+   */
+  foamTopColor: Color;
+  /** Gain de la lueur de la mousse vue de dessus (1 : pas d'effet). */
+  foamTopGain: number;
+  /** Multiplicateur de la densité optique de la mousse vue de dessus (1 : pas d'effet). */
+  foamTopDensity: number;
+  /** Multiplicateur de la diffusion du rétroéclairage (C17) vue de dessus (1 : pas d'effet ; 0 : couche opaque masque). */
+  foamTopScatter: number;
+  /** Poids de la mousse vue de dessus [0, 1] (0 : pas d'effet). */
+  foamTopAmount: number;
   /** Indice du liquide, ≥ 1 (réfraction seulement ; le Fresnel garde l'ior du verre). */
   iorLiquid: number;
   /** Indice de l'air dans le goulot, ≥ 1. */
@@ -59,6 +73,10 @@ export const GLASS_MEDIUM_DEFAULTS = {
   airDistance: 1,
   foamDensity: 0,
   foamAmbient: 0.15,
+  foamTopGain: 1,
+  foamTopDensity: 1,
+  foamTopScatter: 1,
+  foamTopAmount: 0,
   iorLiquid: 1.34,
   iorAir: 1.02,
 } as const;
@@ -168,6 +186,11 @@ export function createGlassUniforms() {
       foamColor: uniform(new Color(1.0, 0.77, 0.35)),
       foamDensity: uniform(GLASS_MEDIUM_DEFAULTS.foamDensity),
       foamAmbient: uniform(GLASS_MEDIUM_DEFAULTS.foamAmbient),
+      foamTopColor: uniform(new Color(1.0, 1.0, 1.0)),
+      foamTopGain: uniform(GLASS_MEDIUM_DEFAULTS.foamTopGain),
+      foamTopDensity: uniform(GLASS_MEDIUM_DEFAULTS.foamTopDensity),
+      foamTopScatter: uniform(GLASS_MEDIUM_DEFAULTS.foamTopScatter),
+      foamTopAmount: uniform(GLASS_MEDIUM_DEFAULTS.foamTopAmount),
       iorLiquid: uniform(GLASS_MEDIUM_DEFAULTS.iorLiquid),
       iorAir: uniform(GLASS_MEDIUM_DEFAULTS.iorAir),
     },

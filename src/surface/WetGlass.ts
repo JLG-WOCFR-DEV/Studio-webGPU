@@ -82,13 +82,18 @@ export interface WetParams {
    * des microgouttes. 0 = sans givre : résultats de la v2.6 inchangés.
    */
   frost: number;
+  /**
+   * Gain du reflet des gouttes (C20) : multiplie l'intensité du reflet, 0,6 × givre (1 = valeur de la v2.6, au bit près).
+   * Ne touche que le reflet (uniform glint) : la forme et la position des gouttes sont inchangées.
+   */
+  glint: number;
 }
 
 export const WET_DEFAULTS: WetParams = {
   fogTarget: 0, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 0,
   // Buée : la diffusion par des gouttelettes de 10–50 µm est surtout vers l'avant → la lumière traverse,
   // floutée ; seule une petite part repart en arrière (voile blanc). D'où une opacité faible.
-  scale: 2.5, lensDepth: 0.25, fogOpacity: 0.22, fogRoughness: 0.75, frost: 0,
+  scale: 2.5, lensDepth: 0.25, fogOpacity: 0.22, fogRoughness: 0.75, frost: 0, glint: 1,
 };
 
 interface Drop {
@@ -618,7 +623,7 @@ export class WetGlass {
     this.cellU.value = cs;
     this.nUU.value = Math.max(4, Math.round(this.metersPerUV.x / cs));
     this.dropletGainU.value = 300 * (1 + P.frost);
-    this.glintU.value = 0.6 * P.frost;
+    this.glintU.value = 0.6 * P.frost * P.glint;
     this.lensU.value = P.lensDepth; this.fogRoughU.value = P.fogRoughness;
     // voile du givre : la buée dense réduit la transmission (le reste devient le diffus éclairé du matériau, C12)
     this.fogOpU.value = P.fogOpacity + (0.75 - P.fogOpacity) * P.frost;

@@ -14,7 +14,7 @@ import { createBottle } from '../studio/bottle.js';
 import { Bubbles } from '../studio/bubbles.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
-import { buildBottleScene, type BottleScene } from '../studio/assemble.js';
+import { buildBottleScene, STUDIO_DEFAULTS_C18, type BottleScene } from '../studio/assemble.js';
 import { TypeStage } from '../type/stage.js';
 import { SEQUENCES, ASSEMBLY_S } from '../type/sequences.js';
 import { TorusKnotGeometry } from 'three/webgpu';
@@ -96,7 +96,8 @@ function setupTypo(): void {
 function setup(c: Cfg): void {
   if (c.typo) { setupTypo(); return; }
   if (c.studio) {
-    studio ??= buildBottleScene(renderer, studioScene, studioCam, { wetSize: 1024 });
+    // ?c18 : réglages de master (variante « avant » de C20) pour la mesure de surcoût.
+    studio ??= buildBottleScene(renderer, studioScene, studioCam, { wetSize: 1024, settings: new URLSearchParams(location.search).has('c18') ? STUDIO_DEFAULTS_C18 : undefined });
     studioCam.aspect = W / H; studioCam.updateProjectionMatrix();
     return;
   }
@@ -293,7 +294,9 @@ async function run(names?: string[], rounds = 4, onProgress?: (rows: Row[], done
   }
   return accs.map(summarize);
 }
-(window as unknown as { __bench: unknown }).__bench = { run, names: CFGS.map((c) => c.name), manager, renderer, scene, camera, meshes: () => meshes };
+(window as unknown as { __bench: unknown }).__bench = { run, names: CFGS.map((c) => c.name), manager, renderer, scene, camera, meshes: () => meshes,
+  // Résolution de mesure (même effet que le menu) : pour les lancements scriptés.
+  setRes(w: number, h: number) { W = w; H = h; renderer.setSize(W, H, false); camera.aspect = W / H; camera.updateProjectionMatrix(); } };
 
 // ------------------------------------------------------------------ interface
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
