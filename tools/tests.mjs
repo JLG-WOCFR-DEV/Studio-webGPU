@@ -1776,6 +1776,11 @@ const c20Helpers = () => {
     const r = await page.evaluate(async () => {
       const S = window.__studio, B = S.bs;
       const C = window.__c20;
+      // La mousse seule : liquide de C18 dans les deux pages (couleur #6a2410 en linéaire, absorption 0,4 m, diffusion
+      // 2,5). Le liquide plus rouge de la page (T81) rend le disque plus saturé sans que la mousse y soit pour rien.
+      const g = B.glass.glass;
+      g.medium.liquidColor.value.setRGB(0.1441, 0.0176, 0.0052); g.medium.liquidDistance.value = 0.4;
+      g.scatter.liquid.value.set(2.5, 2.5, 2.5);
       S.advance(15, 1 / 30); await settle(S);
       const img = await window.__readCanvas();
       const disque = C.statDisque(img, C.ellipseLiquide(S, B));
@@ -1837,7 +1842,8 @@ const c20Helpers = () => {
 
 // T80 — le socle verni reflète la bouteille (étage coatSSR du pipeline). Même page, gros plan bas sur le pied : luminance
 // moyenne de la zone du socle sous le pied, étage coupé puis actif ; le reflet de la bouteille doit l'éclaircir. Sous FXC
-// (page ouverte en ?nossr : pas de SSR), le test le signale sans mesurer.
+// (page ouverte en ?nossr : pas de SSR), le test le signale sans mesurer. Seuil + 1,5 : avec le liquide plus sombre (T81),
+// le reflet ajoute + 2,3 (+ 5 avant) ; les deux lectures sans l'étage sont identiques, l'écart n'est pas du bruit.
 {
   if (FXC_FALLBACK) {
     rec('T80', 'Socle verni : reflet de la bouteille par les réflexions d’écran (coatSSR) — non mesuré sous FXC (SSR coupé)', true, { fxc: true });
@@ -1862,9 +1868,44 @@ const c20Helpers = () => {
       return { sans, avec, sansBis };
     });
     await browser.close();
-    rec('T80', 'Socle verni : les réflexions d’écran (coatSSR) ajoutent le reflet de la bouteille sous le pied (luminance de la zone + 3 au moins) ; étage coupé, retour à l’image sans reflet',
-      r.avec >= r.sans + 3 && Math.abs(r.sansBis - r.sans) < 0.5, r);
+    rec('T80', 'Socle verni : les réflexions d’écran (coatSSR) ajoutent le reflet de la bouteille sous le pied (luminance de la zone + 1,5 au moins) ; étage coupé, retour à l’image sans reflet',
+      r.avec >= r.sans + 1.5 && Math.abs(r.sansBis - r.sans) < 0.5, r);
   }
+}
+
+// T81 — reflets du verre : la page règle la rugosité du verre (jusqu'à C20, défaut de three = 1 : reflets flous au maximum)
+// et lui donne un environnement à part, avec une boîte frontale gauche (envBoxes) dont le reflet tombe à l'intérieur du
+// corps. Gros plan sur le haut du corps, page normale contre page ?noenvbox (sans la boîte : l'environnement du matériau
+// est fixé à sa compilation, il ne se change pas dans la page) : moyenne de luminance par colonne dans la bande où tombe le
+// reflet de la boîte (entre le reflet de bord de la boîte gauche et l'axe) ; la moyenne de la bande doit monter d'au moins
+// 25. Page ?c18 : pas de second environnement (le lab ne passe jamais l'option).
+{
+  const mesure = async (extra) => {
+    const { browser, page } = await open({ w: 480, h: 540, qs: C20_QS + extra, file: 'studio.html' });
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+      S.advance(20, 1 / 30);
+      S.seek(9.4);
+      S.camera.position.set(0.38, 0.5, 0.52); S.controls.target.set(0, 0.45, 0); S.camera.lookAt(0, 0.45, 0);
+      B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+      for (let k = 0; k < 12; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 20)); }
+      const im = await window.__readCanvas(); const b = atob(im.b64);
+      const y0 = Math.floor(im.h * 0.074), y1 = Math.floor(im.h * 0.22), x0 = Math.floor(im.w * 0.29), x1 = Math.floor(im.w * 0.4);
+      let sum = 0;
+      for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) {
+        const i = (y * im.w + x) * 4; sum += 0.2126 * b.charCodeAt(i) + 0.7152 * b.charCodeAt(i + 1) + 0.0722 * b.charCodeAt(i + 2);
+      }
+      return { rugosite: B.glass.roughness, secondEnv: B.stage.highlightEnvironment !== null && B.glass.envMap === B.stage.highlightEnvironment, bande: +(sum / ((x1 - x0) * (y1 - y0))).toFixed(1) };
+    });
+    await browser.close();
+    return r;
+  };
+  const avec = await mesure(''), sans = await mesure('&noenvbox');
+  const { browser: b18, page: p18 } = await open({ w: 320, h: 180, qs: C20_QS + '&c18', file: 'studio.html' });
+  const c18 = await p18.evaluate(() => ({ secondEnv: window.__studio.bs.stage.highlightEnvironment !== null, envMap: window.__studio.bs.glass.envMap !== null }));
+  await b18.close();
+  rec('T81', 'Reflets du verre : rugosité ≤ 0,1, environnement du verre avec la boîte frontale ; bande du reflet plus claire d’au moins 25 que sans la boîte (?noenvbox) ; page ?c18 sans second environnement',
+    avec.rugosite <= 0.1 && avec.secondEnv && !sans.secondEnv && avec.bande >= sans.bande + 25 && !c18.secondEnv && !c18.envMap, { avec, sans, c18 });
 }
 
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près

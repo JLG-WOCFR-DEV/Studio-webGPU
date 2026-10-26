@@ -68,6 +68,20 @@ export interface StageOptions {
   cycloramaWidth?: number;
   /** Aspect du film d'eau de la flaque (C20). Absent ou valeurs par défaut : celui de C15, au bit près. */
   puddle?: PuddleLook;
+  /**
+   * Boîtes à lumière en plus, dans un second environnement seulement (`highlightEnvironment`, pas de RectAreaLight) : à
+   * donner en `envMap` aux matériaux qui doivent les refléter. `environment` (scène) ne change pas. Absent ou vide : pas
+   * de second environnement.
+   */
+  envBoxes?: readonly EnvBox[];
+}
+
+/** Boîte émissive de l'environnement : centre (m), largeur et hauteur (m), luminance (× blanc). Elle vise le centre de l'objet. */
+export interface EnvBox {
+  pos: readonly [number, number, number];
+  w: number;
+  h: number;
+  intensity: number;
 }
 
 /**
@@ -188,6 +202,8 @@ export interface Stage {
    * l'intensité de l'environnement reste celle de la scène (`scene.environmentIntensity`).
    */
   environment: Texture;
+  /** Environnement avec les boîtes `envBoxes` en plus (null sans elles). Remplacé par `setBackground`, comme `environment`. */
+  highlightEnvironment: Texture | null;
   readonly backlight: Backlight;
   readonly materials: { readonly cyclorama: MeshStandardNodeMaterial; readonly socle: MeshPhysicalNodeMaterial };
   readonly cyclorama: Mesh;
@@ -489,15 +505,24 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   };
 
   // Environnement : cyclorama simplifié (sans éclairage, couleur du cyclorama) + boîtes émissives.
+  // Second environnement (envBoxes) : boîtes en plus et socle noir, que l'objet posé dessus reflète vers le bas (sans lui,
+  // le bas d'un verre lisse refléterait le sol rose du cyclorama).
   let envTarget: RenderTarget | null = null;
-  const buildEnvironment = (): RenderTarget => {
+  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false): RenderTarget => {
     const env = new Scene();
     env.background = new Color(0x000000);
     const envMats: Material[] = [];
     const cycEnvMat = new MeshBasicNodeMaterial({ color: new Color().copy(cycMat.color).multiplyScalar(ENV_CYCLORAMA_GAIN), side: DoubleSide });
     envMats.push(cycEnvMat);
     env.add(new Mesh(cycGeo, cycEnvMat));
-    for (const b of LIGHT_BOXES) {
+    if (withSocle) {
+      const socleEnvMat = new MeshBasicNodeMaterial({ color: socleMat.color.clone() });
+      envMats.push(socleEnvMat);
+      const s = new Mesh(socleGeo, socleEnvMat);
+      s.position.y = SOCLE_HEIGHT / 2;
+      env.add(s);
+    }
+    for (const b of [...LIGHT_BOXES, ...extra]) {
       const mat = new MeshBasicNodeMaterial({ color: new Color(1, 1, 1).multiplyScalar(b.intensity), side: DoubleSide });
       envMats.push(mat);
       const m = new Mesh(new PlaneGeometry(b.w, b.h), mat);
@@ -510,10 +535,13 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     return rt;
   };
   envTarget = buildEnvironment();
+  const extraBoxes = opts.envBoxes ?? [];
+  let hiTarget: RenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true) : null;
 
   const stage: Stage = {
     group,
     environment: envTarget.texture,
+    highlightEnvironment: hiTarget?.texture ?? null,
     backlight,
     materials: { cyclorama: cycMat, socle: socleMat },
     cyclorama, socle, rectLights,
@@ -526,9 +554,16 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       envTarget = buildEnvironment();
       stage.environment = envTarget.texture;
       old?.dispose();
+      if (hiTarget) {
+        const oldHi = hiTarget;
+        hiTarget = buildEnvironment(extraBoxes, true);
+        stage.highlightEnvironment = hiTarget.texture;
+        oldHi.dispose();
+      }
     },
     dispose() {
       envTarget?.dispose();
+      hiTarget?.dispose();
       envTarget = null;
       pmrem.dispose();
       cycGeo.dispose(); socleGeo.dispose(); cycMat.dispose(); socleMat.dispose(); diskMat.dispose();

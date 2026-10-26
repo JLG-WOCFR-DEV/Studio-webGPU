@@ -77,7 +77,9 @@ controls.target.set(0, 0.5, 0);
 
 // ?nossr : réflexions d'écran coupées (compilateurs qui refusent le shader SSR, voir README : FXC sous Windows).
 // ?c18 : réglages d'avant C20 (tests et planche avant/après ; le rendu est celui de master).
-const settings: StudioSettings = qs.has('c18') ? STUDIO_DEFAULTS_C18 : STUDIO_DEFAULTS;
+// ?noenvbox : sans la boîte frontale du verre (envBoxes vide : le verre reflète l'environnement de la scène ; test T81).
+const base: StudioSettings = qs.has('c18') ? STUDIO_DEFAULTS_C18 : STUDIO_DEFAULTS;
+const settings: StudioSettings = qs.has('noenvbox') ? { ...base, envBoxes: [] } : base;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr'), settings });
 
 // ---------------------------------------------------------------- réglages en direct

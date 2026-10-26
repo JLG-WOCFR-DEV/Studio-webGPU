@@ -840,6 +840,23 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   +6 ms en pleine résolution). Pas de `mrtNode` sur le socle : les captures du verre (BackdropManager) rendent la scène
   dans des cibles sans MRT, où un `mrtNode` remplacerait la couleur du socle. T80 : la zone sous le pied s'éclaircit du
   reflet (+5 en luminance) ; étage recoupé, la zone retrouve sa luminance (écart < 0,5). Sous FXC (SSR coupé), T80 n'est pas mesuré.
+- **Reflets du verre** : la page ne réglait pas la rugosité du verre, qui gardait la valeur par défaut de three (1) ; les
+  reflets du verre étaient flous au maximum, et la bouteille paraissait dépolie quel que soit le givre (le voile de la
+  buée à 0 ne changeait presque rien). Le lab, lui, la règle à 0 dans ses préréglages. La page la met à 0,04
+  (`STUDIO_DEFAULTS.glass.roughness`). Sur le corps cylindrique, les boîtes du décor ne se reflètent que près de la
+  silhouette (boîte gauche à 136° de l'axe de l'étiquette) : `createStage({ envBoxes })` construit un second environnement
+  (`stage.highlightEnvironment`) avec une boîte frontale gauche (à 90° de cet axe, 1,4 m × 1,8 m, luminance 6) et le socle
+  noir, donné en `envMap` au verre seul. Le décor garde son environnement : une boîte dans l'environnement de la scène
+  éclairait tout le cyclorama. Sans le socle dans cet environnement, le bas d'un verre lisse reflétait le sol rose.
+  Défaut de `envBoxes` : absent, pas de second environnement (lab inchangé). T81 : la bande du reflet passe de 69 à 135 de
+  luminance par rapport à la page `?noenvbox`. L'environnement d'un matériau est fixé à sa compilation : changer
+  `glass.envMap` dans la page, même avec `needsUpdate`, ne fait rien (d'où la variante de page).
+- **Liquide** : rouge plus franc (`#891f0d` au lieu de `#6a2410`), distance d'absorption 0,25 m (0,4), diffusion 0,8 (2,5).
+  À 2,5, la diffusion rendait le liquide laiteux ; à 0,4 m avec le verre clair, il laissait passer le fond clair et virait
+  au saumon. T77 mesure la mousse seule, avec le liquide de C18 dans les deux pages (le liquide plus rouge remontait la
+  saturation du disque vu de dessus) ; T80 demande + 1,5 au lieu de + 3 (reflet d'une bouteille plus sombre : + 2,3).
+- Coût : aucun travail de plus par image (un environnement PMREM de plus, construit une fois ; rugosité et milieu sont des
+  uniforms).
 - **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
   (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à
