@@ -98,7 +98,7 @@ Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmission
 | C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | fusionné ; T61 repris par Claude (lueur ajoutée) ; coût ≈ +0,06 ms en 1440p (Chrome 155) |
 | C18 | Page démo « Studio » | M5 | M | fusionné après une retouche ; reprise par Claude (cyclorama élargi, S5 réel) ; 52/52 ; page 0,9–1,5 ms en 1440p, 1,5–2,1 ms en 4K (Chrome 155) |
 | C19 | Typographie en cartes volantes (`src/type/`, hors Studio) | après M5 | L | fusionné ; reprise par Claude (aberration écrasée par le bloom, liseré du fond, grands morceaux) ; 59/59 ; chaîne complète 0,36 ms en 1440p, 0,40 ms en 4K à 500 cartes |
-| C20 | Rendu Studio : gouttes et coulures, mousse vue de dessus, flaque en film d'eau | après M5 | M | fusionné en partie après deux retouches et une reprise par Claude : gouttes (T76) et mousse (T77 recalé) ; flaque non retenue (options gardées) ; +0,4 ms |
+| C20 | Rendu Studio : gouttes et coulures, mousse vue de dessus, flaque en film d'eau | après M5 | M | fusionné en partie après deux retouches et une reprise par Claude : gouttes (T76) et mousse (T77 recalé) ; flaque reprise ensuite par Claude (vernis qui suit l'eau, ménisque) ; +0,4 ms |
 
 S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
 Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
@@ -184,7 +184,8 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   disque orange du plan 5 devient mat : Y −1 %, S −48 %. Deux critères de Claude étaient contradictoires (« beige clair »
   et « luminance −30 % ») : T77 recalé sur le disque lumineux (Y entre 50 et 100 % d'avant, S ≤ 55 % d'avant).
 - Flaque : l'essai « film d'eau » élargissait le bord (7 → 34 mm en vue de dessus) mais donnait un disque rose mat sans
-  reflet ; non retenu, T78 retiré. Options d'aspect gardées dans `createStage` (neutres par défaut). À reprendre.
+  reflet ; non retenu. Reprise par Claude ensuite : le vernis du socle (source de son reflet net) ignorait la pente de
+  l'eau (`coatNormal` ajouté) ; mare compacte au ménisque bombé qui accroche les boîtes, comme la référence ; nouveau T78.
 - Coût mesuré dans la page (Chrome 155, mesures alternées, GPU au repos) : +0,4 ms en 1440p et en 4K. Les mesures 4K
   varient de 2 à 20 ms quand un autre programme charge le GPU : mesurer GPU au repos, en alternant les versions.
 
