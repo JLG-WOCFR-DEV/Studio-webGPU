@@ -83,8 +83,8 @@ export const STUDIO_DEFAULTS = {
   sun: { az: -101, el: 28, intensity: 1.0 },
   /** Surface mouillée : condensation et gouttes (valeurs du lab). */
   wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 6, lens: 0.4, scale: 3, glint: 2.5 },
-  /** Pipeline d'image : étages actifs (TRAA, DoF, bloom, réflexions d'écran sur le capot métallique). */
-  image: { ssr: true, traa: true, dof: true, bloom: true } satisfies ImageFlags,
+  /** Pipeline d'image : étages actifs (TRAA, DoF, bloom, réflexions d'écran sur la capsule et sur le socle verni). */
+  image: { ssr: true, traa: true, dof: true, bloom: true, coatSSR: true as boolean } satisfies ImageFlags,
   /** Profondeur de champ : ouverture (disque de flou) et distance de transition (m). */
   dof: { aperture: 1.5, focalLength: 1.0 },
 };
@@ -118,7 +118,7 @@ export const STUDIO_DEFAULTS_C18: StudioSettings = {
   scatter: { liquid: 2.5, foam: 600, g: 0.6 },
   sun: { az: -101, el: 28, intensity: 1.0 },
   wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, glint: 1 },
-  image: { ssr: true, traa: true, dof: true, bloom: true },
+  image: { ssr: true, traa: true, dof: true, bloom: true, coatSSR: false },
   dof: { aperture: 1.5, focalLength: 1.0 },
   bloom: { strength: 0.15, threshold: 1.2 },
   puddleGlow: 0.35,

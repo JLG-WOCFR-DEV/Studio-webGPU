@@ -1807,6 +1807,9 @@ const c20Helpers = () => {
     const { browser, page } = await open({ w: 800, h: 450, qs: C20_QS + extra, file: 'studio.html' });
     const r = await page.evaluate(async () => {
       const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+      // La flaque seule : sans le reflet de la bouteille par le socle (coatSSR, mesuré par T80).
+      B.image.configure({ ssr: !location.search.includes('nossr'), traa: true, dof: true, bloom: true, coatSSR: false });
+      await B.image.prepare();
       S.seek(20.6); B.stage.puddle.setVolume(6);
       S.camera.position.set(0.62, 0.2, 0.62); S.controls.target.set(0, 0.12, 0); S.camera.lookAt(0, 0.12, 0);
       B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
@@ -1830,6 +1833,38 @@ const c20Helpers = () => {
   const ok = apres.rayon <= 0.7 * avant.rayon && apres.refletsNets >= 1.4 * avant.refletsNets;
   rec('T78', 'Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)',
     ok, { avant, apres });
+}
+
+// T80 — le socle verni reflète la bouteille (étage coatSSR du pipeline). Même page, gros plan bas sur le pied : luminance
+// moyenne de la zone du socle sous le pied, étage coupé puis actif ; le reflet de la bouteille doit l'éclaircir. Sous FXC
+// (page ouverte en ?nossr : pas de SSR), le test le signale sans mesurer.
+{
+  if (FXC_FALLBACK) {
+    rec('T80', 'Socle verni : reflet de la bouteille par les réflexions d’écran (coatSSR) — non mesuré sous FXC (SSR coupé)', true, { fxc: true });
+  } else {
+    const { browser, page } = await open({ w: 800, h: 450, qs: C20_QS, file: 'studio.html' });
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+      const base = { ssr: true, traa: true, dof: true, bloom: true };
+      const zone = async (coat) => {
+        B.image.configure({ ...base, coatSSR: coat }); await B.image.prepare();
+        S.seek(20.6); B.stage.puddle.setVolume(6);
+        S.camera.position.set(0.62, 0.2, 0.62); S.controls.target.set(0, 0.12, 0); S.camera.lookAt(0, 0.12, 0);
+        B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+        for (let k = 0; k < 12; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 30)); }
+        const im = await window.__readCanvas(); const b = atob(im.b64); let sum = 0, n = 0;
+        for (let y = Math.floor(im.h * 0.84); y < Math.floor(im.h * 0.98); y++) for (let x = Math.floor(im.w * 0.38); x < Math.floor(im.w * 0.62); x++) {
+          const i = (y * im.w + x) * 4; sum += 0.2126 * b.charCodeAt(i) + 0.7152 * b.charCodeAt(i + 1) + 0.0722 * b.charCodeAt(i + 2); n++;
+        }
+        return +(sum / n).toFixed(2);
+      };
+      const sans = await zone(false), avec = await zone(true), sansBis = await zone(false);
+      return { sans, avec, sansBis };
+    });
+    await browser.close();
+    rec('T80', 'Socle verni : les réflexions d’écran (coatSSR) ajoutent le reflet de la bouteille sous le pied (luminance de la zone + 3 au moins) ; étage coupé, retour à l’image sans reflet',
+      r.avec >= r.sans + 3 && Math.abs(r.sansBis - r.sans) < 0.5, r);
+  }
 }
 
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près

@@ -13,7 +13,7 @@
 import { RenderPipeline, Vector2, type WebGPURenderer, type Scene, type Camera, type Node, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
-  uv, vec2, float, int, smoothstep, step, abs, Fn, Loop,
+  uv, vec2, float, int, smoothstep, step, abs, Fn, Loop, max, select, materialClearcoat,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -53,9 +53,16 @@ export interface ImageFlags {
   motionBlur?: boolean;
   /** Aberration chromatique liée au flou : décalage R/B radial, proportionnel au CoC de la profondeur de champ (C19). Après la profondeur de champ, avant le bloom. Faux par défaut. */
   chroma?: boolean;
+  /**
+   * Réflexions d'écran aussi sur les surfaces vernies (clearcoat) : le socle reflète la bouteille. Poids `coatReflect`,
+   * rugosité `coatRoughness` (celle du vernis, pas de la base). N'agit qu'avec `ssr`. Faux par défaut.
+   */
+  coatSSR?: boolean;
 }
 
-export const IMAGE_FLAGS_OFF: Readonly<ImageFlags> = { ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false };
+export const IMAGE_FLAGS_OFF: Readonly<ImageFlags> = {
+  ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false, coatSSR: false,
+};
 
 /** Nombre d'échantillons du flou de mouvement (le budget de C19 est mesuré à 16). */
 const MOTION_SAMPLES = 16;
@@ -90,6 +97,10 @@ export class ImagePipeline {
   readonly motionScale = uniform(1).setGroup(renderGroup);
   /** Force de l'aberration chromatique : décalage R/B au bord de l'écran (UV) pour un CoC de 1. */
   readonly chromaStrength = uniform(0.02).setGroup(renderGroup);
+  /** coatSSR : poids des réflexions d'écran sur les surfaces vernies (≈ Fresnel moyen du vernis aux angles de la scène). */
+  readonly coatReflect = uniform(0.12).setGroup(renderGroup);
+  /** coatSSR : rugosité utilisée pour ces réflexions (vernis du socle : 0). */
+  readonly coatRoughness = uniform(0.03).setGroup(renderGroup);
   /** Compensation du décalage TRAA dans le verre. false = décalage forcé à 0 (mesure de référence, T58). */
   jitter = true;
   private flags: Required<ImageFlags> | null = null;
@@ -104,7 +115,8 @@ export class ImagePipeline {
       output,
       normal: vec4(normalView, 1.0),
       velocity,
-      metalrough: vec4(materialMetalness, materialRoughness, 0.0, 1.0),
+      // b : vernis (clearcoat) pour coatSSR ; canal sans autre lecteur.
+      metalrough: vec4(materialMetalness, materialRoughness, materialClearcoat, 1.0),
     }));
     this.pipeline = new RenderPipeline(renderer, vec4(0.0, 0.0, 1.0, 1.0));
   }
@@ -117,11 +129,11 @@ export class ImagePipeline {
   configure(flags: ImageFlags): void {
     const n: Required<ImageFlags> = {
       ssr: flags.ssr, traa: flags.traa, dof: flags.dof, bloom: flags.bloom,
-      motionBlur: flags.motionBlur ?? false, chroma: flags.chroma ?? false,
+      motionBlur: flags.motionBlur ?? false, chroma: flags.chroma ?? false, coatSSR: flags.coatSSR ?? false,
     };
     const f = this.flags;
     if (f && f.ssr === n.ssr && f.traa === n.traa && f.dof === n.dof && f.bloom === n.bloom
-      && f.motionBlur === n.motionBlur && f.chroma === n.chroma) return;
+      && f.motionBlur === n.motionBlur && f.chroma === n.chroma && f.coatSSR === n.coatSSR) return;
     this.flags = { ...n };
     this.build(this.flags);
   }
@@ -169,10 +181,16 @@ export class ImagePipeline {
     if (f.ssr) {
       const mr = sp.getTextureNode('metalrough');
       // reflectNonMetals = false (défaut de SSRNode) : seuls les métaux (metalness > 0) sont tracés. Le verre est
-      // diélectrique, donc masqué. Le socle (diélectrique) ne reçoit pas de réflexion d'écran.
+      // diélectrique, donc masqué. Le socle (diélectrique) n'en reçoit qu'avec coatSSR (vernis).
       // La normale est lue par texture (SSRNode lit `.rgb` et échantillonne la texture) : passer le TextureNode.
       const normalTex = sp.getTextureNode('normal') as unknown as Node<'vec3'>;
-      const s = ssr(color, depth, normalTex, { camera: this.camera, metalnessNode: mr.r, roughnessNode: mr.g });
+      // coatSSR : les surfaces vernies (canal b) sont tracées avec le poids et la rugosité du vernis ; les métaux gardent
+      // leur métal et leur rugosité. Sans coatSSR, entrées d'origine.
+      const metal = f.coatSSR ? max(mr.r, mr.b.mul(this.coatReflect)) : mr.r;
+      const rough = f.coatSSR ? select(mr.r.greaterThan(0.0), mr.g, this.coatRoughness) : mr.g;
+      const s = ssr(color, depth, normalTex, { camera: this.camera, metalnessNode: metal, roughnessNode: rough });
+      // coatSSR : le socle couvre une grande partie de l'image ; tracé en demi-résolution (reflet doux), coût ÷ 4 environ.
+      if (f.coatSSR) s.resolutionScale = 0.5;
       this.owned.push(s);
       node = color.add(s.rgb);
     }

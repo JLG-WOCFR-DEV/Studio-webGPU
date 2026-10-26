@@ -834,6 +834,12 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   disque rose mat. La page, d'après la référence : mare compacte (`maxRadius` 0,17), ménisque 16 mm × 14 mm, vernis qui
   suit l'eau, liseré lumineux à 0,6. T78 : rayon 0,147 au lieu de 0,225 à volume égal, reflets nets locaux 230 au lieu de
   138 dans la bande du pied.
+- **Reflet de la bouteille dans le socle** : étage `coatSSR` du pipeline (faux par défaut). La cible MRT `metalrough`
+  porte le vernis (`materialClearcoat`, canal b) ; avec `coatSSR`, les réflexions d'écran tracent aussi les surfaces
+  vernies (poids `coatReflect` 0,12, rugosité `coatRoughness` 0,03, demi-résolution : coût non mesurable, contre +0,6 à
+  +6 ms en pleine résolution). Pas de `mrtNode` sur le socle : les captures du verre (BackdropManager) rendent la scène
+  dans des cibles sans MRT, où un `mrtNode` remplacerait la couleur du socle. T80 : la zone sous le pied s'éclaircit du
+  reflet (+5 en luminance) ; étage recoupé, la zone retrouve sa luminance (écart < 0,5). Sous FXC (SSR coupé), T80 n'est pas mesuré.
 - **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
   (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à
