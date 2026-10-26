@@ -65,6 +65,19 @@ async function avantApres() {
         }, d);
         out.push(Buffer.from(px, 'base64'));
       }
+      // Quatrième ligne : flaque vue de dessus (même mise en scène que T78 : volume 6, caméra verticale à 1,2 m).
+      const dessus = await page.evaluate(async () => {
+        const S = window.__studio, B = S.bs, cam = S.camera;
+        B.stage.puddle.setVolume(6);
+        const sol = B.stage.socleTop, D = 1.2;
+        cam.up.set(0, 0, -1);
+        cam.position.set(0, sol + D, 0.0001);
+        cam.lookAt(0, sol, 0);
+        cam.updateMatrixWorld();
+        for (let k = 0; k < 8; k++) { S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone(); }
+        return (await window.__readCanvas()).b64;
+      });
+      out.push(Buffer.from(dessus, 'base64'));
       return out;
     } finally {
       await browser.close();
@@ -74,7 +87,8 @@ async function avantApres() {
   const apres = await captures('?nots&noloop' + (FXC_FALLBACK ? '&nossr' : ''));
   // Planche : chaque vignette à demi-taille (moyenne 2 × 2), colonnes avant puis après.
   const [tw, th] = PLATE_TILE;
-  const outW = tw * 2, outH = th * TEMPS.length;
+  const rows = avant.length;
+  const outW = tw * 2, outH = th * rows;
   const out = Buffer.alloc(outW * outH * 4);
   const place = (src, ox, oy) => {
     for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) for (let c = 0; c < 4; c++) {
@@ -83,13 +97,13 @@ async function avantApres() {
       out[((oy + y) * outW + (ox + x)) * 4 + c] = Math.round(s / 4);
     }
   };
-  for (let k = 0; k < TEMPS.length; k++) {
+  for (let k = 0; k < rows; k++) {
     place(avant[k], 0, k * th);
     place(apres[k], tw, k * th);
   }
   const planche = path.join(root, 'shots', 'studio-c20-avant-apres.png');
   writePNG(planche, outW, outH, out);
-  console.log('planche avant/après :', planche, '(lignes : plans 3, 5, 6 ; gauche : master ?c18 ; droite : C20)');
+  console.log('planche avant/après :', planche, '(lignes : plans 3, 5, 6, puis flaque vue de dessus ; gauche : master ?c18 ; droite : C20)');
 }
 
 let code = 0;

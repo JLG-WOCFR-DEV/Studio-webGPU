@@ -41,7 +41,7 @@ export const STUDIO_DEFAULTS = {
     liquid: '#6a2410', liquidDistance: 0.4, airColor: '#e6f2ea', airDistance: 2,
     foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.3,
     /** Mousse vue de dessus (C20) : couleur, gain de la lueur et poids (voir GlassMedium). */
-    foamTopColor: '#7d7062', foamTopGain: 0, foamTopDensity: 1, foamTopScatter: 0, foamTopAmount: 1,
+    foamTopColor: '#f2f0ed', foamTopGain: 0, foamTopDensity: 150, foamTopScatter: 0, foamTopAmount: 1,
   },
   /** Terme de mousse vue de dessus dans le graphe (C20). false : graphe de C17 (page « C18 », tests). */
   foamTop: true,

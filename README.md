@@ -823,20 +823,32 @@ utilisée par la page avec `?c18` (tests T76–T78 et planche avant/après) ; le
   Le reste de la population (givre fin) reste.
 - **Mousse vue de dessus** (`src/glass/transmissionNodes.ts`, option `foamTop`, graphe seulement si demandé) : pondération
   par l'angle de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : pas de lueur propre (`foamTopGain` 0),
-  densité optique `foamTopDensity` 1, diffusion du rétroéclairage masquée (`foamTopScatter` 0), couche opaque et mate.
-  De côté (bande jaune-orangé), la pondération est nulle : teinte inchangée (contrôle de T77).
+  diffusion du rétroéclairage masquée (`foamTopScatter` 0). `foamTopDensity` 150 est un multiplicateur de `foamDensity`
+  (12 /m) ; à gain 0 il n'a pas d'effet mesurable sur le disque. De côté (bande jaune-orangé), la pondération est nulle :
+  teinte inchangée (contrôle de T77).
 - **Flaque en film d'eau** (`createStage({ puddle })`, options absentes = valeurs de C15) : bord doux (demi-largeur 24 mm
   au lieu de 6 mm), rugosité 0,02, liseré du ménisque plus large et à mi-gain, reflets du film (intensité spéculaire 3).
 - **Neutralité** : `foamTop` est une variante de compilation ; à `foamTopAmount` 0 le graphe rend au bit près comme sans le
   terme (T79). `glint` vaut 1 par défaut (`WET_DEFAULTS`) : la v2.6 est inchangée. Les options de `createStage` ont pour
   défauts les constantes de C15 (même graphe).
 
-**Écarts mesurés (suites du 26/10, trois configurations : 61/63).** T77 échoue : la luminance moyenne du disque de la
-surface du liquide baisse de 34 %, mais la saturation de 13 % seulement (30 % attendus) ; la saturation résiduelle vient
-de la lumière transmise à travers le liquide, que la mousse vue de dessus ne masque pas. T78 échoue : le bord mouillé
-ne s'élargit pas de × 3 par rapport à master (68 px contre 73 px, mesure 10 → 90 % sur la ligne centrale, plan 6, même
-volume) ; la variance intérieure, elle, passe (349 contre 260). Le premier relevé de T78 (×5) venait d'une image lue
-avant stabilisation du pipeline : les tests et la planche attendent désormais huit rendus espacés avant lecture.
+**Mesures (suites finales) — T77 et T78 échouent, T76 et T79 passent.** Suites : (a) PW_GPU 62/63 (T77 seul ; T72, test
+de C19, a échoué une fois sur deux, flaky) ; (b) Chrome 155 61/63 ; (c) SwiftShader 61/63 (T77, T78).
+- T77 (plan 5, t = 15 s, disque de la surface du liquide) : avant (master) Y 111,9, S 0,723, teinte 17,7° ; après Y 110,9
+  (−0,9 %), S 0,376 (−48 %), teinte 12,9°. Critères : Y ≤ avant et ≥ 50 % (OK) ; S ≤ 0,35 ou ≤ 50 % (manqué de 2 points) ;
+  teinte 15–60° (manqué, 12,9°). Le contrôle de côté (plan 4) reste dans la teinte chaude (20°/25°).
+  Une couleur de mousse plus claire fait remonter la luminance au-delà de l'ancien disque : la saturation résiduelle vient
+  de la lumière transmise à travers le liquide, que la mousse vue de dessus ne masque pas.
+- T78 (vue de dessus à 1,2 m, 840 px/m, volume 6 dans les deux pages) : largeur du bord (10 → 90 %) avant 7 mm, après 34 mm
+  (×4,9, OK). Variance angulaire intérieure identique avant et après (3645 : la mousse du film n'y change rien), donc
+  « après > avant » manqué.
+- Les profils radiaux et les largeurs sont dans le rapport de tests (T78, `profilMm` / `profil`).
+- Coûts (banc « studio complet », Chrome 155, `?aa=off`, 2 lots de 3 × 60 images) : 2560×1440, C18 0,93 ms ; après 1,22 ms
+  (+0,29 ms, budget 3 ms OK). 3840×2160 : 21,1 ms (C18) et 20,5 ms (après) : valeur incohérente avec les 1,5 à 2,1 ms
+  mesurés dans la page en 4K (C18, README) ; à vérifier avant de conclure.
+- Fausses pistes corrigées : la première image lue après `advance` est sombre sous Chrome 155 (huit rendus espacés avant
+  lecture dans les tests et la planche). Les relevés de largeur faits avant cette correction (×5, puis ×1,07) étaient
+  faussés par le fenêtrage du profil.
 
 ## Typographie en cartes volantes (C19, `src/type/`)
 
