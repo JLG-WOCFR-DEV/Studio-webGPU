@@ -15,7 +15,7 @@ import { FrameScheduler } from '../render/FrameScheduler.js';
 import { ImagePipeline, type ImageFlags } from '../render/pipeline.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { createBottle, type Bottle } from './bottle.js';
-import { createStage, type PuddleLook, type Stage } from './stage.js';
+import { createStage, type EnvBox, type PuddleLook, type Stage } from './stage.js';
 import { Bubbles } from './bubbles.js';
 import { createLabelTexture, labelLayout, type LabelLayoutFull } from './label.js';
 
@@ -34,11 +34,12 @@ export const STUDIO_DEFAULTS = {
   /** Largeur du cyclorama (m) : à 16 m (lab), les plans de biais voient au-delà de ses bords (mesuré sur la boucle). */
   cycloramaWidth: 60,
   /**
-   * Milieu : liquide rouge-brun sombre et translucide (distance d'absorption courte : la couleur vient du volume), air,
+   * Milieu : liquide rouge sombre et translucide (distance d'absorption courte : la couleur vient du volume), air,
    * mousse. Lueur ambiante de la mousse basse : la ligne de remplissage est une bande jaune-orangé, pas un anneau.
+   * Rouge plus franc qu'en C18 (#6a2410, rouge-brun) : la référence est rouge cerise là où le verre est clair.
    */
   medium: {
-    liquid: '#6a2410', liquidDistance: 0.4, airColor: '#e6f2ea', airDistance: 2,
+    liquid: '#891f0d', liquidDistance: 0.25, airColor: '#e6f2ea', airDistance: 2,
     foamColor: '#ffa124', foam: 12, foamThickness: 0.025, foamAmbient: 0.3,
     /** Mousse vue de dessus (C20) : couleur, gain de la lueur et poids (voir GlassMedium). */
     foamTopColor: '#f2f0ed', foamTopGain: 0, foamTopDensity: 150, foamTopScatter: 0, foamTopAmount: 1,
@@ -54,6 +55,12 @@ export const STUDIO_DEFAULTS = {
   puddleLook: {
     edge: 0.01, meniscusWidth: 0.016, meniscusHeight: 0.014, coatNormal: true, maxRadius: 0.17, rimWidth: 0.012, rimGain: 0.6,
   } as PuddleLook,
+  /**
+   * Boîte frontale gauche, dans l'environnement du verre seulement (le décor garde le sien), à 90° de l'axe de l'étiquette :
+   * sur le corps cylindrique, son reflet tombe à l'intérieur du verre, comme celui des boîtes de la référence. Les boîtes
+   * du décor (gauche à 136° de cet axe, droite à 60°) ne se reflètent que près de la silhouette.
+   */
+  envBoxes: [{ pos: [-1.64, 1.2, 1.15], w: 1.4, h: 1.8, intensity: 6 }] as readonly EnvBox[],
   /** Bloom de la page : intensité et seuil (une bande de mousse sous le seuil ne déborde pas en halo). */
   bloom: { strength: 0.15, threshold: 1.2 },
   /** Lueur du rétroéclairage dans l'eau de la flaque : facteur sur la lueur du module (1 = défaut du module). */
@@ -75,10 +82,12 @@ export const STUDIO_DEFAULTS = {
   /**
    * Verre (clair, comme le préréglage « clair » du lab). Teinte rosée : elle teinte aussi la lumière transmise à travers
    * le givre, qui devient rosé au lieu de blanc (la buée n'a pas d'autre couleur que la lumière qu'elle laisse passer).
+   * Rugosité du verre lisse : jusqu'à C20, la page gardait la valeur par défaut de three (1) et les reflets du verre étaient
+   * flous au maximum (le lab la règle à 0 dans ses préréglages).
    */
-  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const },
-  /** Diffusion dans le liquide (C17) : σs et couleurs. */
-  scatter: { liquid: 2.5, foam: 600, g: 0.6 },
+  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const, roughness: 0.04 },
+  /** Diffusion dans le liquide (C17) : σs et couleurs. Moins qu'en C18 (2,5), où le liquide devenait laiteux. */
+  scatter: { liquid: 0.8, foam: 600, g: 0.6 },
   /** Lumière du studio : boîte gauche (direction du soleil de la scène). */
   sun: { az: -101, el: 28, intensity: 1.0 },
   /** Surface mouillée : condensation et gouttes (valeurs du lab). */
@@ -110,11 +119,12 @@ export const STUDIO_DEFAULTS_C18: StudioSettings = {
   },
   foamTop: false,
   puddleLook: { edge: 0.006, roughness: 0.04, albedo: 0.6, rimWidth: 0.012, rimGain: 1 },
+  envBoxes: [],
   fog: 0.2,
   fogOpacity: 0.05,
   fogRoughness: 0.15,
   puddle: 0,
-  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const },
+  glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const, roughness: 1 },
   scatter: { liquid: 2.5, foam: 600, g: 0.6 },
   sun: { az: -101, el: 28, intensity: 1.0 },
   wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, glint: 1 },
@@ -183,6 +193,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
   const stage = createStage(renderer, {
     backlightRadius: 0.10, objectHeight: 1.0, background: SET.background, cycloramaWidth: SET.cycloramaWidth, puddle: SET.puddleLook,
+    envBoxes: SET.envBoxes,
   });
   scene.add(stage.group);
   stage.backlight.setIntensity(SET.backlight);
@@ -220,6 +231,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   const bottle = createBottle({ scale: 4 });
   const glass = new GlassMaterial({ samples: SET.glass.samples });
   glass.color.set(SET.glass.color);
+  glass.roughness = SET.glass.roughness;
+  // Reflets du verre : environnement de la scène plus la boîte frontale (envBoxes), le décor garde le sien.
+  if (stage.highlightEnvironment) glass.envMap = stage.highlightEnvironment;
   glass.setIOR(SET.glass.ior);
   glass.setGlassParams({
     thickness: SET.glass.thickness, thicknessMode: 'measured', dispersion: SET.glass.dispersion,

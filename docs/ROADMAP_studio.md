@@ -200,3 +200,8 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - Pipeline : étage `coatSSR` (faux par défaut) ; le socle verni de la page Studio reflète la bouteille (réflexions d'écran
   en demi-résolution, coût non mesurable), T80. Mesures 4K ce jour faussées par un GPU chargé (555 MHz, 44 % pris par un
   autre programme) : comparaisons faites dans la même page, en alternance.
+- Page Studio : le verre gardait la rugosité par défaut de three (1), d'où l'aspect dépoli et laiteux de toutes les revues
+  depuis C18 (le voile de la buée n'y était pour rien). Rugosité 0,04, second environnement pour le verre avec une boîte
+  frontale et le socle noir (`envBoxes`), liquide plus rouge et moins diffusant ; T81. Les gouttes scintillent maintenant
+  comme sur la référence. Écarts restants : le reflet de la boîte frontale est une bande étroite et nette (la référence a
+  des taches larges et douces, sur une bouteille galbée) ; le disque vu de dessus reste rose plutôt que beige.

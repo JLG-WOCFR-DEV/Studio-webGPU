@@ -135,19 +135,19 @@
       "pass": true,
       "detail": {
         "native": [
-          0.39005,
-          0.38125,
-          0.36755
+          0.38801,
+          0.37923,
+          0.36554
         ],
         "custom": [
-          0.38967,
-          0.38091,
-          0.36725
+          0.38764,
+          0.37889,
+          0.36524
         ],
         "cmp": {
-          "violFrac": 0.0771,
+          "violFrac": 0.07772,
           "maxAbs": 15.75,
-          "meanSigned": -0.000342,
+          "meanSigned": -0.000335,
           "samples": 138672
         }
       }
@@ -264,9 +264,9 @@
       "pass": true,
       "detail": {
         "transmission_0_vs_0": 0,
-        "transmission_0_vs_1_meanDiff": -0.234692,
+        "transmission_0_vs_1_meanDiff": -0.226521,
         "dispersion_0_vs_0": 0,
-        "dispersion_0_vs_2_maxDiff": 0.4833984375,
+        "dispersion_0_vs_2_maxDiff": 0.4832763671875,
         "materialVersions_before": [
           0,
           0
@@ -318,8 +318,8 @@
       "name": "Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle",
       "pass": true,
       "detail": {
-        "texturesBefore": 32,
-        "texturesAfter": 32,
+        "texturesBefore": 35,
+        "texturesAfter": 35,
         "cleanSize": [
           405,
           390
@@ -344,13 +344,13 @@
       "pass": true,
       "detail": {
         "corrige": {
-          "scale1_vs_scale05": 0.00856,
-          "natif_vs_scale1": 0.01085,
-          "natif_vs_scale05": 0.01662
+          "scale1_vs_scale05": 0.00854,
+          "natif_vs_scale1": 0.01084,
+          "natif_vs_scale05": 0.01659
         },
         "heuristiquePlan": {
-          "scale1_vs_scale05": 0.02313,
-          "natif_vs_scale05": 0.01865
+          "scale1_vs_scale05": 0.02312,
+          "natif_vs_scale05": 0.01864
         }
       }
     },
@@ -416,12 +416,12 @@
       "name": "Caustiques : conservation de l’énergie du splat (poids unitaires) et transmission physique plausible (Fresnel ×2)",
       "pass": true,
       "detail": {
-        "E_moyen_poidsUnitaires": 0.99686,
-        "E_moyen_physique": 0.98559,
+        "E_moyen_poidsUnitaires": 0.99607,
+        "E_moyen_physique": 0.98501,
         "fractionVerre": 0.0839,
         "pixelsReflexionTotaleSphere": 7,
-        "energieTransmiseParLeVerre": 0.8282,
-        "energieConserveeSplat": 0.9626
+        "energieTransmiseParLeVerre": 0.8213,
+        "energieConserveeSplat": 0.9531
       }
     },
     {
@@ -429,11 +429,11 @@
       "name": "Caustiques à ior = 1 : carte uniforme sous le verre (médiane |E − 1| < 0,005 ; < 3 % des pixels au-delà de 0,02)",
       "pass": true,
       "detail": {
-        "pixelsVerre": 87968,
-        "ecartMedian": 0.00439,
-        "ecartP99": 0.02246,
-        "ecartMax": 0.248,
-        "fractionAuDela002": 0.0116
+        "pixelsVerre": 87967,
+        "ecartMedian": 0.00391,
+        "ecartP99": 0.02295,
+        "ecartMax": 0.2715,
+        "fractionAuDela002": 0.012
       }
     },
     {
@@ -442,16 +442,16 @@
       "pass": true,
       "detail": {
         "foyerA": {
-          "x": 0.437,
-          "z": -0.579,
-          "Emax": 4888
+          "x": 0.434,
+          "z": -0.576,
+          "Emax": 1524
         },
         "foyerB": {
-          "x": -0.579,
-          "z": -0.437,
-          "Emax": 4888
+          "x": -0.576,
+          "z": -0.434,
+          "Emax": 1524
         },
-        "deplacement": 1.026
+        "deplacement": 1.021
       }
     },
     {
@@ -459,15 +459,15 @@
       "name": "Caustiques douces : énergie conservée (±2 %), E max plus faible, carte stable après convergence (< 1 %), invalidation au déplacement du soleil",
       "pass": true,
       "detail": {
-        "energieDur": 1033468.4,
-        "energieDoux": 1044726.9,
-        "ecartEnergie": 0.0109,
-        "EmaxDur": 4888,
-        "EmaxDoux": 4292,
+        "energieDur": 1032859.4,
+        "energieDoux": 1032811.1,
+        "ecartEnergie": 0,
+        "EmaxDur": 1524,
+        "EmaxDoux": 1321,
         "variationInterFrame": [
-          0.0016,
-          0.00163,
-          0.00193
+          0.00097,
+          0.00085,
+          0.0012
         ],
         "age": 48,
         "converged": true,
@@ -566,22 +566,22 @@
       "name": "Surface mouillée : attachée et sèche ≈ verre nu (< 2e-3) ; détachée ≡ verre nu au bit près",
       "pass": true,
       "detail": {
-        "attacheSec_maxAbs": 0.000244140625,
+        "attacheSec_maxAbs": 0.00048828125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2105,
-          "buee": 0.0854
+          "sec": 0.2062,
+          "buee": 0.0805
         },
         "moyenne": {
-          "sec": 0.3625,
-          "buee": 0.5208
+          "sec": 0.3541,
+          "buee": 0.5095
         },
         "goutte": {
           "v0": 0.85,
-          "v": 0.579,
-          "r_mm": 16.35
+          "v": 0.663,
+          "r_mm": 14.05
         },
-        "bueeSurTrajet": 0.03,
+        "bueeSurTrajet": 0.015,
         "bueeTemoin": 0.842
       }
     },
@@ -590,22 +590,22 @@
       "name": "Buée dense : écart-type du fond derrière la vitre divisé par ≥ 2 ; luminance moyenne entre 0,7× et 1,5×",
       "pass": true,
       "detail": {
-        "attacheSec_maxAbs": 0.000244140625,
+        "attacheSec_maxAbs": 0.00048828125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2105,
-          "buee": 0.0854
+          "sec": 0.2062,
+          "buee": 0.0805
         },
         "moyenne": {
-          "sec": 0.3625,
-          "buee": 0.5208
+          "sec": 0.3541,
+          "buee": 0.5095
         },
         "goutte": {
           "v0": 0.85,
-          "v": 0.579,
-          "r_mm": 16.35
+          "v": 0.663,
+          "r_mm": 14.05
         },
-        "bueeSurTrajet": 0.03,
+        "bueeSurTrajet": 0.015,
         "bueeTemoin": 0.842
       }
     },
@@ -614,23 +614,1113 @@
       "name": "Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)",
       "pass": true,
       "detail": {
-        "attacheSec_maxAbs": 0.000244140625,
+        "attacheSec_maxAbs": 0.00048828125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2105,
-          "buee": 0.0854
+          "sec": 0.2062,
+          "buee": 0.0805
         },
         "moyenne": {
-          "sec": 0.3625,
-          "buee": 0.5208
+          "sec": 0.3541,
+          "buee": 0.5095
         },
         "goutte": {
           "v0": 0.85,
-          "v": 0.579,
-          "r_mm": 16.35
+          "v": 0.663,
+          "r_mm": 14.05
         },
-        "bueeSurTrajet": 0.03,
+        "bueeSurTrajet": 0.015,
         "bueeTemoin": 0.842
+      }
+    },
+    {
+      "id": "T43",
+      "name": "Bouteille : UV dans [0,1] ; abscisse curviligne (20 paires) à moins de 5 % ; volume fermé (0 arête frontière)",
+      "pass": true,
+      "detail": {
+        "uv": {
+          "u0": 0,
+          "u1": 1,
+          "v0": 0,
+          "v1": 1
+        },
+        "profil": 256,
+        "segments": 128,
+        "metersPerV": 1.113127012127027,
+        "rapports": [
+          1,
+          1,
+          1.0022,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1.0002,
+          1.007,
+          1
+        ],
+        "pireEcart": 0.00696,
+        "sommets": 32514,
+        "degeneres": 256,
+        "aretesFrontiere": 0,
+        "aretesNonVariete": 0,
+        "hauteur_m": 1,
+        "rayon_m": 0.12,
+        "remplissage_m": 0.66
+      }
+    },
+    {
+      "id": "T48",
+      "name": "Studio : construit sans erreur (1 bouteille, 2 RectAreaLight, env PMREM, GI coupée) ; rétroéclairage 0 → 2 : luminance du fond de la bouteille (à travers le verre) × ≥ 1,5 ; 0 erreur de pipeline",
+      "pass": true,
+      "detail": {
+        "built": {
+          "objets": 1,
+          "groupeVisible": true,
+          "env": true,
+          "rectLights": 2,
+          "giInactive": true
+        },
+        "pixels": 1110,
+        "zoneFond": [
+          256,
+          328,
+          285,
+          364
+        ],
+        "Y0": 0.00962,
+        "Y2": 0.06067,
+        "ratio": 6.307,
+        "erreursPipeline": 0
+      }
+    },
+    {
+      "id": "T49",
+      "name": "Carte d’écoulement = pente du profil (|dy/ds|) à ±0,05 en 6 hauteurs ; direction (0 ; −1) sur le corps ± 0,05 ; épaule < corps − 0,08",
+      "pass": true,
+      "detail": {
+        "hauteurs": [
+          {
+            "nom": "corps",
+            "y": 0.3,
+            "attendu": 1,
+            "mesure": 0.9999,
+            "ecart": 0.0001,
+            "dx": 1.805049037424429e-19,
+            "dy": -1
+          },
+          {
+            "nom": "corps haut",
+            "y": 0.5,
+            "attendu": 1,
+            "mesure": 1,
+            "ecart": 0,
+            "dx": 2.582572235213374e-21,
+            "dy": -1
+          },
+          {
+            "nom": "épaule bas",
+            "y": 0.65,
+            "attendu": 0.987,
+            "mesure": 0.9871,
+            "ecart": 0.0001,
+            "dx": 1.626464428997239e-18,
+            "dy": -1
+          },
+          {
+            "nom": "épaule milieu",
+            "y": 0.78,
+            "attendu": 0.875,
+            "mesure": 0.8764,
+            "ecart": 0.0014,
+            "dx": -3.6981885739217576e-18,
+            "dy": -1
+          },
+          {
+            "nom": "épaule haut",
+            "y": 0.84,
+            "attendu": 0.9692,
+            "mesure": 0.9653,
+            "ecart": 0.0039,
+            "dx": 1.7277889464401243e-18,
+            "dy": -1
+          },
+          {
+            "nom": "goulot",
+            "y": 0.89,
+            "attendu": 1,
+            "mesure": 0.9972,
+            "ecart": 0.0028,
+            "dx": 2.01414522135712e-19,
+            "dy": -1
+          }
+        ],
+        "ecart_max": 0.0039,
+        "ecart_direction_corps": 0,
+        "epaule_moins_corps": -0.1235,
+        "metersPerUV": [
+          0.7786132097244263,
+          1.1127523050347663
+        ]
+      }
+    },
+    {
+      "id": "T50",
+      "name": "Couture : goutte à u = 0,995 (à cheval) ≡ goutte à u = 0,495 au même décalage : écart de hauteur < 5 % (couture comme ailleurs)",
+      "pass": true,
+      "detail": {
+        "hauteur_max_mm": 2.725,
+        "echantillons": 33,
+        "ecart_couture": 0,
+        "ecart_hors_couture": 0,
+        "somme_mm": 60.52,
+        "goutte_v": 0.4724,
+        "goutte_vB": 0.4724
+      }
+    },
+    {
+      "id": "T51",
+      "name": "Coulure : sur le corps, la goutte descend plus vite que sur l’épaule (distance en 1 s, même rayon)",
+      "pass": true,
+      "detail": {
+        "corps": {
+          "y0": 0.45,
+          "intensite": 0.9985,
+          "distance_m": 0.0404,
+          "vitesse_m_s": 0.0404
+        },
+        "epaule": {
+          "y0": 0.82,
+          "intensite": 0.9147,
+          "distance_m": 0.0355,
+          "vitesse_m_s": 0.0355
+        },
+        "rapport_vitesses": 1.138
+      }
+    },
+    {
+      "id": "T44",
+      "name": "Milieu désactivé : sortie « bouteille » identique au bit près au graphe sans milieu (même machine), deux rendus identiques, 0 valeur non finie",
+      "pass": true,
+      "detail": {
+        "milieuCoupe": 268394453,
+        "milieuCoupeBis": 268394453,
+        "sansMilieu": 268394453,
+        "nonFini": 0,
+        "medium": 0,
+        "taille": [
+          540,
+          520
+        ],
+        "empreinteV26ReferenceRTX40": 895655787
+      }
+    },
+    {
+      "id": "T45",
+      "name": "ior effectif : déplacement UV du goulot (air) < 25 % de celui du corps (liquide)",
+      "pass": true,
+      "detail": {
+        "corps": 0.01269,
+        "goulot": 0.00025,
+        "ratio": 0.0193,
+        "pixels": [
+          646,
+          77
+        ]
+      }
+    },
+    {
+      "id": "T46",
+      "name": "Absorption : transmittance au centre du corps < 0,5 × celle du bord ; au goulot > 0,8",
+      "pass": true,
+      "detail": {
+        "centre": 0.06666,
+        "bord": 0.15491,
+        "goulot": 0.99665,
+        "centreSurBord": 0.4303
+      }
+    },
+    {
+      "id": "T47",
+      "name": "Mousse : sur fond blanc, luminance de la bande (6 px autour de la ligne de remplissage) > 1,3 × celle du liquide 6 à 11 px plus bas",
+      "pass": true,
+      "detail": {
+        "ligneY": 214,
+        "colonnes": [
+          260,
+          281
+        ],
+        "coin": [
+          1,
+          1,
+          1
+        ],
+        "bande": 0.7345,
+        "dessous": 0.1364,
+        "rapport": 5.383,
+        "rFill": 0.1145,
+        "fondBlanc": true
+      }
+    },
+    {
+      "id": "T60",
+      "name": "Diffusion nulle (σs = 0, liquide et mousse, rétroéclairage 2) ≡ graphe sans nœud de diffusion au bit près (même page) ; deux rendus identiques ; σs > 0 change l’image",
+      "pass": true,
+      "detail": {
+        "cas": {
+          "mousse C10": {
+            "sigmaNulle": 2596353743,
+            "sigmaNulleBis": 2596353743,
+            "sansNoeud": 2596353743,
+            "ecartControle": 0.50772,
+            "nonFini": 0
+          },
+          "mousse nulle": {
+            "sigmaNulle": 3795486399,
+            "sigmaNulleBis": 3795486399,
+            "sansNoeud": 3795486399,
+            "ecartControle": 0.50772,
+            "nonFini": 0
+          }
+        },
+        "scatterGraph": true
+      }
+    },
+    {
+      "id": "T61",
+      "name": "Diffusion : rétroéclairage 0 → 2, luminance du bas du corps × ≥ 1,5 ; lueur ajoutée (Y2 − Y0) décroissante : bas > milieu > haut",
+      "pass": true,
+      "detail": {
+        "Y0": {
+          "bas": 0.00898,
+          "milieu": 0.01957,
+          "haut": 0.02088
+        },
+        "Y2": {
+          "bas": 0.03585,
+          "milieu": 0.02225,
+          "haut": 0.02128
+        },
+        "rapport": {
+          "bas": 3.994,
+          "milieu": 1.137,
+          "haut": 1.019
+        },
+        "ajoutDiffusion": {
+          "bas": 0.02687,
+          "milieu": 0.00268,
+          "haut": 0.0004
+        }
+      }
+    },
+    {
+      "id": "T52",
+      "name": "Décalque absent ≡ v2.6 au bit près (même page) : désactivé (uniform) et variante sans nœud identiques à l’absence, avec et sans givre ; décalque actif modifie l’image ; 0 valeur non finie",
+      "pass": true,
+      "detail": {
+        "sec": {
+          "absent": 2567409524,
+          "absentBis": 2567409524,
+          "presentDesactive": 2567409524,
+          "variante": 2567409524,
+          "actif": 3000212624
+        },
+        "pixelsDiffActif": 1547,
+        "nonFinis": 0,
+        "givre": {
+          "absent": 2014593377,
+          "presentDesactive": 2014593377,
+          "variante": 2014593377,
+          "actif": 3000212624
+        },
+        "pixelsDiffActifGivre": 1537,
+        "empreinteV26ReferenceRTX40": null
+      }
+    },
+    {
+      "id": "T53",
+      "name": "Encre opaque : sur la sonde d’encre, transmission (sortie de test) < 0,1 ; luminance de l’encre > celle du verre voisin (4 mm au-dessus de l’étiquette)",
+      "pass": true,
+      "detail": {
+        "pixelInk": [
+          270,
+          184.9
+        ],
+        "pixelGlass": [
+          270,
+          154.2
+        ],
+        "transmissionInk": 0.0286,
+        "transmissionGlass": 1,
+        "Yink": 0.14942,
+        "Yglass": 0.00038,
+        "contraste": 398.353,
+        "taille": [
+          540,
+          520
+        ]
+      }
+    },
+    {
+      "id": "T54",
+      "name": "Givre 0,8 : le contraste encre/verre baisse par rapport au sec mais reste > 1,5",
+      "pass": true,
+      "detail": {
+        "sec": {
+          "pixelInk": [
+            270,
+            184.9
+          ],
+          "pixelGlass": [
+            270,
+            154.2
+          ],
+          "transmissionInk": 0.0286,
+          "transmissionGlass": 1,
+          "Yink": 0.14942,
+          "Yglass": 0.00038,
+          "contraste": 398.353,
+          "taille": [
+            540,
+            520
+          ]
+        },
+        "givre08": {
+          "pixelInk": [
+            270,
+            184.9
+          ],
+          "pixelGlass": [
+            270,
+            154.2
+          ],
+          "transmissionInk": 0.0707,
+          "transmissionGlass": 0.5142,
+          "Yink": 0.1369,
+          "Yglass": 0.0777,
+          "contraste": 1.762,
+          "taille": [
+            540,
+            520
+          ]
+        }
+      }
+    },
+    {
+      "id": "T55",
+      "name": "Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres toutes sous la ligne de remplissage, sites collés au-dessus de la ligne seulement dans la zone d’air ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non",
+      "pass": true,
+      "detail": {
+        "a": {
+          "actives": 0,
+          "compteDessin": 0
+        },
+        "b": {
+          "instancesActives": 218,
+          "dansProfil": 218,
+          "horsProfil": 0,
+          "pireDepassementMm": 0,
+          "yMaxLocal": 0.8989,
+          "fillLocal": 0.66,
+          "libresTotal": 71,
+          "libresSousLigne": 71,
+          "libresHorsProfil": 0,
+          "sitesCollesTotal": 150,
+          "sitesCollesHorsProfil": 0,
+          "sitesCollesSousLigne": 87,
+          "sitesCollesAuDessusLigne": 60,
+          "sitesCollesAuDessusZoneAir": 60
+        },
+        "c": {
+          "tiers": [
+            2.442,
+            4.064,
+            5.41
+          ],
+          "vitessesMoyennes": [
+            0.03904,
+            0.05024,
+            0.05852
+          ],
+          "effectifs": [
+            23,
+            24,
+            24
+          ]
+        },
+        "d": {
+          "capturesDiffTexels": 989,
+          "principalSansVerreDiff": 0,
+          "temoinCouche0Diff": 1729,
+          "dim": [
+            540,
+            520
+          ]
+        },
+        "verdicts": {
+          "zeroActif": true,
+          "dansRayonInterieur": true,
+          "libresSousLigne": true,
+          "sitesAirZone": true,
+          "vitesseCroissante": true,
+          "couche30": true
+        }
+      }
+    },
+    {
+      "id": "T56",
+      "name": "Flaque (C15) : rayon 0 sans coulure, croissant à chaque des 10 coulures ; zone mouillée de rugosité moyenne < 0,1 ; hors de l’anneau (r > R + 0,125 m) : masque 0, lueur 0, rugosité 0,15, pente 0 ; volume 0 : lueur 0 partout ; lueur de l’anneau : luminance à rétroéclairage 2 / 0 ≥ 1,3 ; image : pixels changés dans l’anneau (+ 40 px) ; bord irrégulier ; séchage V × e^(−t/100 s)",
+      "pass": true,
+      "detail": {
+        "radii": [
+          0,
+          0.0737,
+          0.1265,
+          0.1644,
+          0.1915,
+          0.2109,
+          0.2248,
+          0.2348,
+          0.2419,
+          0.2471,
+          0.2507
+        ],
+        "monotone": true,
+        "R0": 0,
+        "R10": 0.25072476172971436,
+        "inW": 1,
+        "meanRoughWet": 0.040008544921875,
+        "glowInFrac": 1,
+        "outN": 192984,
+        "outViol": 0,
+        "vol0Glow": 0,
+        "vol0Wet": 0,
+        "dropFrac": 0.1446843853820598,
+        "dropPx": 871,
+        "edgeMin": 0.238,
+        "edgeMax": 0.27349999999999997,
+        "edgeN": 72,
+        "changed": 5528,
+        "changedOut": 0,
+        "changedVerre": 1,
+        "horsAnneau": [],
+        "bbox": [
+          181,
+          188,
+          358,
+          407
+        ],
+        "ringBox": [
+          138,
+          298,
+          402,
+          450
+        ],
+        "lumBacklight0": 0.02863,
+        "lumBacklight2": 0.07028,
+        "ratioBacklight": 2.455,
+        "vApres100": 3.6788,
+        "vAttendu": 3.6788,
+        "rApres100": 0.1837
+      }
+    },
+    {
+      "id": "T56b",
+      "name": "Coulures réelles (givre 0,6, 60 s simulées) : au moins une coulure émise par onDripEnd ; la flaque reçoit exactement ces coulures (volume = coulures) et son rayon croît",
+      "pass": true,
+      "detail": {
+        "simulees": 60,
+        "coulures": 178,
+        "recues": 178,
+        "volume": 178,
+        "rayon": 0.26,
+        "v0": 0,
+        "r0": 0
+      }
+    },
+    {
+      "id": "T57",
+      "name": "Pipeline à étages coupés (TRAA, bloom, DoF, SSR coupés ; ACES) ≡ rendu direct : écart max < 2e-3 en linéaire ; affichage 8 bits à ±1 près",
+      "pass": true,
+      "detail": {
+        "lineaire": {
+          "maxAbs": 0.000030517578125,
+          "nonFinite": 0
+        },
+        "affichage8bits": {
+          "maxAbs": 0,
+          "canauxDifferents": 0
+        }
+      }
+    },
+    {
+      "id": "T58",
+      "name": "Compensation TRAA du verre : décalage d’UV ≡ projection décalée de three (setViewOffset, Halton de TAAUtils) à 1e-4 px près, 5 index × 3 points ; mesure d’alignement sous TRAA rapportée (informative)",
+      "pass": true,
+      "detail": {
+        "formule": {
+          "indexTestes": [
+            0,
+            1,
+            7,
+            13,
+            31
+          ],
+          "points": 3,
+          "ecartMaxPx": 8.879615792656281e-14,
+          "tailleBuffer": [
+            540,
+            520
+          ]
+        },
+        "alignementInfo": {
+          "pixels": 31364,
+          "rayonPx": 142.8,
+          "luminanceMoyenneRef": 0.34805,
+          "compensationActive": {
+            "absMoyen": 0.00481,
+            "pct": 1.382
+          },
+          "compensationForcee0": {
+            "absMoyen": 0.00499,
+            "pct": 1.4337
+          },
+          "rapport": 0.964
+        }
+      }
+    },
+    {
+      "id": "T59",
+      "name": "Bloom : pic isolé (luminance 40) ; l’anneau à 4–7 px augmente d’au moins 5 % avec le bloom (et le halo s’étend à 9–13 px)",
+      "pass": true,
+      "detail": {
+        "pic": 40,
+        "pixelPic": [
+          518,
+          101
+        ],
+        "anneau4_7": {
+          "coupe": 3.132711,
+          "active": 4.202128
+        },
+        "anneau9_13": {
+          "coupe": 0.060468,
+          "active": 0.347724
+        },
+        "gainAnneau4_7": 1.341
+      }
+    },
+    {
+      "id": "T42",
+      "name": "Lint WGSL (piège TSL : variable assignée dans un bloc puis lue après) : 0 signalement sur les 6 scènes",
+      "pass": true,
+      "detail": {
+        "parScene": {
+          "boule": {
+            "meshesVisibles": 8,
+            "passesPleinEcran": 6,
+            "shadersAnalyses": 24,
+            "dont_calcul": 4,
+            "signalements": 0,
+            "erreursCompilation": 0
+          },
+          "noeud": {
+            "meshesVisibles": 8,
+            "passesPleinEcran": 6,
+            "shadersAnalyses": 24,
+            "dont_calcul": 4,
+            "signalements": 0,
+            "erreursCompilation": 0
+          },
+          "atelier": {
+            "meshesVisibles": 12,
+            "passesPleinEcran": 6,
+            "shadersAnalyses": 24,
+            "dont_calcul": 4,
+            "signalements": 0,
+            "erreursCompilation": 0
+          },
+          "vitre": {
+            "meshesVisibles": 6,
+            "passesPleinEcran": 9,
+            "shadersAnalyses": 26,
+            "dont_calcul": 4,
+            "signalements": 0,
+            "erreursCompilation": 0
+          },
+          "dragon": {
+            "meshesVisibles": 8,
+            "passesPleinEcran": 6,
+            "shadersAnalyses": 24,
+            "dont_calcul": 4,
+            "signalements": 0,
+            "erreursCompilation": 0
+          },
+          "bouteille": {
+            "meshesVisibles": 12,
+            "passesPleinEcran": 9,
+            "shadersAnalyses": 32,
+            "dont_calcul": 4,
+            "signalements": 0,
+            "erreursCompilation": 0
+          },
+          "pipeline": {
+            "shadersAnalyses": 1,
+            "erreurs": 0
+          }
+        },
+        "signalements": []
+      }
+    },
+    {
+      "id": "S1",
+      "name": "Page Studio : se charge sans erreur WebGPU (backend WebGPU, pipeline prêt, aucune erreur de page), rendu non plat",
+      "pass": true,
+      "detail": {
+        "pret": true,
+        "statutCache": true,
+        "webgpu": true,
+        "couleursDistinctes": 1277,
+        "pipeline": true,
+        "reflexionsEcran": true,
+        "erreurs": []
+      }
+    },
+    {
+      "id": "S2",
+      "name": "Trois curseurs (givre, CO₂, rétroéclairage) : la valeur atteint l’uniform ou le paramètre correspondant et son affichage",
+      "pass": true,
+      "detail": {
+        "givre": {
+          "params": 0.9,
+          "uniform": 0.9,
+          "texte": "90 %"
+        },
+        "co2": {
+          "bulles": 0.2,
+          "texte": "20 %"
+        },
+        "retroeclairage": {
+          "intensite": 0.5,
+          "texte": "0.50"
+        }
+      }
+    },
+    {
+      "id": "S3",
+      "name": "Chorégraphie : position de caméra différente à t = 0 et t = 15 s simulées ; après 15 s d’avance simulée, la caméra suit la spline",
+      "pass": true,
+      "detail": {
+        "t0": [
+          2.7000000000000006,
+          1.55,
+          3.8000000000000007
+        ],
+        "t15": [
+          0.9499999999999997,
+          2.05,
+          1.3
+        ],
+        "ecart": 3.0923292192132465,
+        "erreurSuivi": 5.064613052477648e-15
+      }
+    },
+    {
+      "id": "S4",
+      "name": "Une interaction suspend la chorégraphie 10 s (caméra immobile pendant la suspension, la spline ne la déplace pas), puis elle reprend",
+      "pass": true,
+      "detail": {
+        "fin": 15,
+        "immobile": 0,
+        "ecartChoregraphie": 0.5551635942332869,
+        "erreurReprise": 2.220446049250313e-16
+      }
+    },
+    {
+      "id": "S5",
+      "name": "Cadrage : le fond de scène (remplacé par du vert pur) n’apparaît dans aucune image de la boucle (0,5 s sur 30 s simulées) ; contrôle : visible avec le cyclorama de 16 m",
+      "pass": true,
+      "detail": {
+        "echantillons": 60,
+        "pixelsFond": 0,
+        "parTemps": {},
+        "controleCyclorama16m": 6011
+      }
+    },
+    {
+      "id": "T76",
+      "name": "Gouttes (C20) : Givre 40 %, 20 s simulées ; dans la hauteur mouillée, gouttes de rayon ≥ 1 mm et coulures arrivées au pied, toutes deux ≥ × 2 par rapport aux réglages de master (page ?c18)",
+      "pass": true,
+      "detail": {
+        "avant": {
+          "gouttes1mm": 25,
+          "coulures": 2,
+          "rayonsMm": {
+            "min": 5.45,
+            "max": 9.28
+          },
+          "drops": 25
+        },
+        "apres": {
+          "gouttes1mm": 60,
+          "coulures": 11,
+          "rayonsMm": {
+            "min": 6.48,
+            "max": 15.69
+          },
+          "drops": 64
+        }
+      }
+    },
+    {
+      "id": "T77",
+      "name": "Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≤ avant et ≥ 50 % de avant ; saturation après ≤ 55 % de avant (plus de disque orange lumineux) ; contrôle de côté (plan 4) : teinte 15–60° avant et après",
+      "pass": true,
+      "detail": {
+        "avant": {
+          "Y": 111.73,
+          "S": 0.7231,
+          "teinteDeg": 17.6,
+          "rgb": [
+            191.8,
+            93.8,
+            53.1
+          ],
+          "bandeTeinteDeg": 20.1
+        },
+        "apres": {
+          "Y": 110.37,
+          "S": 0.3461,
+          "teinteDeg": 11.5,
+          "rgb": [
+            141.8,
+            102.7,
+            93.5
+          ],
+          "bandeTeinteDeg": 24.6
+        },
+        "variationPct": {
+          "Y": -1.2,
+          "S": -52.1
+        }
+      }
+    },
+    {
+      "id": "T78",
+      "name": "Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)",
+      "pass": true,
+      "detail": {
+        "avant": {
+          "rayon": 0.2248,
+          "refletsNets": 114
+        },
+        "apres": {
+          "rayon": 0.147,
+          "refletsNets": 274
+        }
+      }
+    },
+    {
+      "id": "T80",
+      "name": "Socle verni : les réflexions d’écran (coatSSR) ajoutent le reflet de la bouteille sous le pied (luminance de la zone + 1,5 au moins) ; étage coupé, retour à l’image sans reflet",
+      "pass": true,
+      "detail": {
+        "sans": 77.19,
+        "avec": 79.54,
+        "sansBis": 77.19
+      }
+    },
+    {
+      "id": "T81",
+      "name": "Reflets du verre : rugosité ≤ 0,1, environnement du verre avec la boîte frontale ; bande du reflet plus claire d’au moins 25 que sans la boîte (?noenvbox) ; page ?c18 sans second environnement",
+      "pass": true,
+      "detail": {
+        "avec": {
+          "rugosite": 0.04,
+          "secondEnv": true,
+          "bande": 135.1
+        },
+        "sans": {
+          "rugosite": 0.04,
+          "secondEnv": false,
+          "bande": 69.1
+        },
+        "c18": {
+          "secondEnv": false,
+          "envMap": false
+        }
+      }
+    },
+    {
+      "id": "T79",
+      "name": "Neutralité (C20) : terme de mousse vue de dessus présent à amount 0 ≡ graphe sans ce terme, au bit près (même page) ; deux rendus identiques ; terme actif modifie l’image ; retour au neutre ≡ absent",
+      "pass": true,
+      "detail": {
+        "octetsAbsentDeuxFois": 0,
+        "octetsAbsentVsNeutre": 0,
+        "octetsDeuxRendus": 0,
+        "octetsActifVsNeutre": 9870,
+        "octetsRetourVsAbsent": 0,
+        "longueur": 921600
+      }
+    },
+    {
+      "id": "T70",
+      "name": "Découpage : pour 3 graines et N ∈ {20, 200, 800}, N cartes, aire = W·H à 1e-6 près (relatif), aucun chevauchement, aucune carte sous le seuil, même sortie pour la même graine",
+      "pass": true,
+      "detail": {
+        "cas": 9,
+        "detail": [
+          {
+            "seed": 3,
+            "N": 20,
+            "cartes": 20,
+            "aireRelErr": 1.2881021342385907e-16,
+            "chevauchements": 0,
+            "minCote": 39.779771952204555,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 3,
+            "N": 200,
+            "cartes": 200,
+            "aireRelErr": 6.440510671192954e-16,
+            "chevauchements": 0,
+            "minCote": 15.006455851299393,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 3,
+            "N": 800,
+            "cartes": 800,
+            "aireRelErr": 1.2881021342385907e-16,
+            "chevauchements": 0,
+            "minCote": 15.000418373550247,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 17,
+            "N": 20,
+            "cartes": 20,
+            "aireRelErr": 0,
+            "chevauchements": 0,
+            "minCote": 83.19674777226692,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 17,
+            "N": 200,
+            "cartes": 200,
+            "aireRelErr": 2.5762042684771814e-16,
+            "chevauchements": 0,
+            "minCote": 15.016119967225563,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 17,
+            "N": 800,
+            "cartes": 800,
+            "aireRelErr": 0,
+            "chevauchements": 0,
+            "minCote": 15.014313515114964,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 101,
+            "N": 20,
+            "cartes": 20,
+            "aireRelErr": 0,
+            "chevauchements": 0,
+            "minCote": 15.493369635497231,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 101,
+            "N": 200,
+            "cartes": 200,
+            "aireRelErr": 1.2881021342385907e-16,
+            "chevauchements": 0,
+            "minCote": 15.002549869370227,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          },
+          {
+            "seed": 101,
+            "N": 800,
+            "cartes": 800,
+            "aireRelErr": 6.440510671192954e-16,
+            "chevauchements": 0,
+            "minCote": 15.002549869370227,
+            "seuil": 15,
+            "dedans": true,
+            "meme": true,
+            "autreGraine": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "T71",
+      "name": "Texte assemblé ≡ plan unique : à t = 1 (toutes les cartes posées), image 8 bits des cartes contre un plan texturé unique (même texture, même matériau) : écart max ≤ 1/255 hors des bords de cartes ; écart sur les bords rapporté",
+      "pass": true,
+      "detail": {
+        "pixels": 360000,
+        "maxHorsBords": 0,
+        "pixelsDifferentsHorsBords": 0,
+        "pixelsEcartSupUnHorsBords": 0,
+        "maxSurBords": 220,
+        "encre": {
+          "cartes": [
+            392.6730660820545,
+            208.41951143125587,
+            31930
+          ],
+          "plan": [
+            392.660758463032,
+            208.39163248050605,
+            31933
+          ],
+          "decalage": [
+            0.012307619022521976,
+            0.02787895074982316
+          ]
+        }
+      }
+    },
+    {
+      "id": "T72",
+      "name": "Vitesse : au repos (t = 1, prevTime = time, correction), |v| < 1e-5 ; en plein vol, la vitesse mesurée est du même ordre que la vitesse attendue (miroir CPU, centres de cartes) ; sans la correction de positionPrevious, elle est fausse et énorme (rapport des maxima > 10)",
+      "pass": true,
+      "detail": {
+        "repos": {
+          "n": 43,
+          "mean": 1.1920928955078125e-7,
+          "max": 1.1920928955078125e-7
+        },
+        "reposSansCorrection": {
+          "n": 20139,
+          "mean": 0.622062061671064,
+          "max": 1.4624439978677521
+        },
+        "enVol": {
+          "n": 10058,
+          "mean": 0.02542481647403372,
+          "max": 0.16015565685999755
+        },
+        "enVolSansCorrection": {
+          "n": 10058,
+          "mean": 0.46479956208723466,
+          "max": 1.3334521101657872
+        },
+        "attenduCentres": {
+          "n": 36,
+          "max": 0.05894031955608653,
+          "moyenne": 0.01896134999989122
+        },
+        "rapportMax": 8.325975718306623,
+        "ratioMoyenneMesureeSurAttendue": 1.341
+      }
+    },
+    {
+      "id": "T72b",
+      "name": "Deux rendus du pipeline dans le même tick : le second voit son propre état (vitesse en vol identique à un rendu isolé)",
+      "pass": true,
+      "detail": {
+        "seul": {
+          "n": 10058,
+          "mean": 0.02542481647403372,
+          "max": 0.16015565685999755
+        },
+        "enchaine": {
+          "n": 10058,
+          "mean": 0.02542481647403372,
+          "max": 0.16015565685999755
+        }
+      }
+    },
+    {
+      "id": "T73",
+      "name": "Flexion : en plein vol (k = 1), les sommets d’une carte ne sont plus coplanaires (écart médian > 1e-3 de la largeur) ; avec k = 0, ils le sont (écart < 1e-9, roulis compris)",
+      "pass": true,
+      "detail": {
+        "cartes": 40,
+        "medianeAvecFlexion": 0.006192870969982022,
+        "maxSansFlexion": 7.530010341865571e-17,
+        "minAvecFlexion": 0.0009644779250534735
+      }
+    },
+    {
+      "id": "T74",
+      "name": "Aberration liée au flou : sur le texte posé dans le plan net, l’écart R/B dû à l’aberration est ≤ 2/255 ; sur les cartes proches de la caméra (hors plan), il est fort (≥ 8/255), avec et sans bloom après lui",
+      "pass": true,
+      "detail": {
+        "posee_net": {
+          "maxLSB": 0,
+          "pixelsAu_dessus2LSB": 0,
+          "pixelsMesures": 360000
+        },
+        "proche_flou": {
+          "maxLSB": 168,
+          "pixelsAu_dessus2LSB": 11610,
+          "pixelsMesures": 360000
+        },
+        "proche_flou_avec_bloom": {
+          "maxLSB": 168,
+          "pixelsAu_dessus2LSB": 11609,
+          "pixelsMesures": 360000
+        }
+      }
+    },
+    {
+      "id": "T75",
+      "name": "Drapeaux coupés ≡ graphe sans ces étages : image identique au bit près (absents ≡ explicitement faux, après reconstruction) ; étages présents mais neutres ≤ 1 LSB",
+      "pass": true,
+      "detail": {
+        "ecartAC_LSB": 0,
+        "ecartAD_LSB": 0,
+        "temoinFlouEnVol_LSB": 181
+      }
+    },
+    {
+      "id": "T42b",
+      "name": "Lint WGSL de la page typo (cartes, quad de sortie du pipeline avec flou de mouvement et aberration) : 0 signalement",
+      "pass": true,
+      "detail": {
+        "shaders": 2,
+        "signalements": []
       }
     }
   ],
