@@ -197,3 +197,6 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - ImagePipeline : une frame par rendu. PassNode ne refait la passe de scène qu'une fois par frameId (qui n'avance qu'avec
   requestAnimationFrame) : deux rendus dans le même tick relisaient l'image précédente (T72 instable, première image lue
   « plate » ou « sombre » des pages Studio et typo). T72b le vérifie de façon déterministe.
+- Pipeline : étage `coatSSR` (faux par défaut) ; le socle verni de la page Studio reflète la bouteille (réflexions d'écran
+  en demi-résolution, coût non mesurable), T80. Mesures 4K ce jour faussées par un GPU chargé (555 MHz, 44 % pris par un
+  autre programme) : comparaisons faites dans la même page, en alternance.
