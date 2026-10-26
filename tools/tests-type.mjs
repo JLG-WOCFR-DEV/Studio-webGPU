@@ -151,6 +151,26 @@ export async function runTypeTests(rec, { quiet = false } = {}) {
       ok, r);
   }
 
+  // ------------------------------------------------------------------ T72b deux rendus dans le même tick
+  // PassNode ne refait la passe de scène qu'une fois par frameId ; frameId n'avance qu'avec requestAnimationFrame.
+  // ImagePipeline.render force une nouvelle frame : un rendu enchaîné sans attente (même tick) doit voir son propre état.
+  // Sans cette correction, le second rendu relit la scène du premier (cartes au repos, vitesse nulle) : échec déterministe.
+  {
+    const p = await open({ w: 640, h: 360, qs: '?nots&noloop&nofont', file: 'type.html' });
+    logsAll.push(...p.logs);
+    const r = await p.page.evaluate(async () => {
+      const T = window.__type;
+      await T.pipe({ ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false });
+      const seul = await T.velocity(0.8, { correct: true });
+      T.stage.setTime(3.0); T.stage.image.render();            // cartes posées, rendu sans attente
+      const enchaine = await T.velocity(0.8, { correct: true }); // rendu dans le même tick (aucune attente avant)
+      return { seul, enchaine };
+    });
+    await p.browser.close();
+    const ok = r.seul.n > 0 && r.enchaine.n === r.seul.n && Math.abs(r.enchaine.mean - r.seul.mean) <= 1e-6 * Math.max(r.seul.mean, 1e-12);
+    rec('T72b', 'Deux rendus du pipeline dans le même tick : le second voit son propre état (vitesse en vol identique à un rendu isolé)', ok, r);
+  }
+
   // ------------------------------------------------------------------ T73 flexion (miroir CPU de la trajectoire)
   {
     const p = await open({ w: 640, h: 360, qs: '?nots&noloop&nofont&nopipe', file: 'type.html' });

@@ -135,6 +135,8 @@ export class ImagePipeline {
   }
 
   private compiled = false;
+  /** frameId du dernier rendu (voir render). */
+  private lastFrameId = -1;
   private compiling: Promise<void> | null = null;
 
   /** Vrai quand le graphe courant est compilé (rendu possible sans frame noire). */
@@ -242,6 +244,13 @@ export class ImagePipeline {
    */
   render(): void {
     if (!this.flags) this.configure(IMAGE_FLAGS_OFF);
+    // Une frame par rendu. PassNode (updateBefore de type FRAME) ne refait la passe de scène qu'une fois par frameId, et
+    // frameId n'avance qu'avec la boucle interne du renderer (requestAnimationFrame). Deux rendus dans le même tick
+    // (tests, captures, préchauffage) relisaient l'image précédente, selon la charge du GPU (T72 instable, première image
+    // lue « plate »). Champ privé de Renderer (r186) : `_nodes.nodeFrame`.
+    const frame = (this.renderer as unknown as { _nodes: { nodeFrame: { frameId: number } } })._nodes.nodeFrame;
+    if (frame.frameId === this.lastFrameId) frame.frameId++;
+    this.lastFrameId = frame.frameId;
     const [x, y] = this.jitter ? this.jitterUV() : [0, 0];
     glassJitterUV.value.set(x, y);
     this.pipeline.render();
