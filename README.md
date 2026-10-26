@@ -811,44 +811,30 @@ non vérifiée dans un navigateur réel), d'où les deux rendus de S1 avant lect
 du pipeline sont plates (mesuré), d'où le préchauffage de trois frames. Une profondeur de champ d'ouverture 4 (défaut du
 lab) rendait l'image plate à 1 à 2 m de la cible : l'ouverture de la page est 1,5.
 
-### Rendu Studio (C20 : gouttes, mousse vue de dessus, flaque en film d'eau)
+### Rendu Studio (C20 : gouttes, mousse vue de dessus)
 
 Réglages de la page (`STUDIO_DEFAULTS`) : `wet` = `nucleation` 6 (2,5 avant), `scale` 3 (2,5), `lens` 0,4 (0,25),
-`glint` 2,5 (nouveau : gain du reflet des gouttes, 1 = valeur de v2.6) ; `medium.foamTop*` (mousse vue de dessus) ;
-`puddleLook` (aspect du film d'eau). **Variante « avant »** : `STUDIO_DEFAULTS_C18` (copie des réglages de master),
-utilisée par la page avec `?c18` (tests T76–T78 et planche avant/après) ; le rendu avec `?c18` est celui de master.
+`glint` 2,5 (nouveau : gain du reflet des gouttes, 1 = valeur de v2.6) ; `medium.foamTop*` (mousse vue de dessus).
+**Variante « avant »** : `STUDIO_DEFAULTS_C18` (réglages de C18), utilisée par la page avec `?c18` (tests T76–T77 et
+planche avant/après `shots/studio-c20-avant-apres.png`).
 
-- **Gouttes et coulures** (T76, Givre 40 %, 20 s simulées) : plus de gouttes et des gouttes plus grosses (rayon jusqu'à
-  15 mm à l'échelle de la bouteille), reflet plus marqué, coulures qui atteignent le pied (elles alimentent la flaque).
-  Le reste de la population (givre fin) reste.
-- **Mousse vue de dessus** (`src/glass/transmissionNodes.ts`, option `foamTop`, graphe seulement si demandé) : pondération
-  par l'angle de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : pas de lueur propre (`foamTopGain` 0),
-  diffusion du rétroéclairage masquée (`foamTopScatter` 0). `foamTopDensity` 150 est un multiplicateur de `foamDensity`
-  (12 /m) ; à gain 0 il n'a pas d'effet mesurable sur le disque. De côté (bande jaune-orangé), la pondération est nulle :
-  teinte inchangée (contrôle de T77).
-- **Flaque en film d'eau** (`createStage({ puddle })`, options absentes = valeurs de C15) : bord doux (demi-largeur 24 mm
-  au lieu de 6 mm), rugosité 0,02, liseré du ménisque plus large et à mi-gain, reflets du film (intensité spéculaire 3).
-- **Neutralité** : `foamTop` est une variante de compilation ; à `foamTopAmount` 0 le graphe rend au bit près comme sans le
-  terme (T79). `glint` vaut 1 par défaut (`WET_DEFAULTS`) : la v2.6 est inchangée. Les options de `createStage` ont pour
-  défauts les constantes de C15 (même graphe).
-
-**Mesures (suites finales) — T77 et T78 échouent, T76 et T79 passent.** Suites : (a) PW_GPU 62/63 (T77 seul ; T72, test
-de C19, a échoué une fois sur deux, flaky) ; (b) Chrome 155 61/63 ; (c) SwiftShader 61/63 (T77, T78).
-- T77 (plan 5, t = 15 s, disque de la surface du liquide) : avant (master) Y 111,9, S 0,723, teinte 17,7° ; après Y 110,9
-  (−0,9 %), S 0,376 (−48 %), teinte 12,9°. Critères : Y ≤ avant et ≥ 50 % (OK) ; S ≤ 0,35 ou ≤ 50 % (manqué de 2 points) ;
-  teinte 15–60° (manqué, 12,9°). Le contrôle de côté (plan 4) reste dans la teinte chaude (20°/25°).
-  Une couleur de mousse plus claire fait remonter la luminance au-delà de l'ancien disque : la saturation résiduelle vient
-  de la lumière transmise à travers le liquide, que la mousse vue de dessus ne masque pas.
-- T78 (vue de dessus à 1,2 m, 840 px/m, volume 6 dans les deux pages) : largeur du bord (10 → 90 %) avant 7 mm, après 34 mm
-  (×4,9, OK). Variance angulaire intérieure identique avant et après (3645 : la mousse du film n'y change rien), donc
-  « après > avant » manqué.
-- Les profils radiaux et les largeurs sont dans le rapport de tests (T78, `profilMm` / `profil`).
-- Coûts (banc « studio complet », Chrome 155, `?aa=off`, 2 lots de 3 × 60 images) : 2560×1440, C18 0,93 ms ; après 1,22 ms
-  (+0,29 ms, budget 3 ms OK). 3840×2160 : 21,1 ms (C18) et 20,5 ms (après) : valeur incohérente avec les 1,5 à 2,1 ms
-  mesurés dans la page en 4K (C18, README) ; à vérifier avant de conclure.
-- Fausses pistes corrigées : la première image lue après `advance` est sombre sous Chrome 155 (huit rendus espacés avant
-  lecture dans les tests et la planche). Les relevés de largeur faits avant cette correction (×5, puis ×1,07) étaient
-  faussés par le fenêtrage du profil.
+- **Gouttes et coulures** (T76, Givre 40 %, 20 s simulées) : 60 gouttes de rayon ≥ 1 mm au lieu de 25, 11 coulures au
+  pied au lieu de 2 ; reflet plus marqué. Les gouttes restent moins nettes que sur la référence.
+- **Mousse vue de dessus** (`src/glass/transmissionNodes.ts`, variante de compilation `foamTop`) : pondération par l'angle
+  de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : couche opaque, sans lueur propre (`foamTopGain` 0),
+  diffusion du rétroéclairage masquée (`foamTopScatter` 0). Le disque orange lumineux du plan 5 devient mat (T77 : luminance
+  −1 %, saturation −48 %) ; de côté, la bande jaune-orangé est inchangée. Une mousse « beige clair » n'a pas pu être
+  obtenue sans remonter la luminance au-dessus de l'ancien disque.
+- **Flaque** : options d'aspect ajoutées à `createStage({ puddle })` (bord, rugosité, albédo, liseré, spéculaire ; défauts =
+  constantes de C15). L'essai « film d'eau » (bord 7 → 34 mm en vue de dessus) donnait un disque rose mat sans reflet : la
+  page garde l'aspect de C15, la flaque reste à reprendre.
+- **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
+  (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
+- **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à
+  2,2 ms). Les mesures 4K varient fortement quand le GPU est chargé par d'autres programmes (jusqu'à 10 à 20 ms) :
+  mesurer GPU au repos et alterner les deux versions.
+- Lecture d'image : la première image lue après `advance` est sombre sous Chrome 155 ; les tests et la planche attendent
+  huit rendus espacés avant lecture.
 
 ## Typographie en cartes volantes (C19, `src/type/`)
 

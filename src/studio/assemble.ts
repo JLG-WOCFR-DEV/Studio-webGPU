@@ -45,8 +45,11 @@ export const STUDIO_DEFAULTS = {
   },
   /** Terme de mousse vue de dessus dans le graphe (C20). false : graphe de C17 (page « C18 », tests). */
   foamTop: true,
-  /** Aspect du film d'eau de la flaque (C20) : options de createStage (absentes = valeurs de C15). */
-  puddleLook: { edge: 0.024, roughness: 0.02, albedo: 0.6, rimWidth: 0.03, rimGain: 0.5, specular: 3 } as PuddleLook,
+  /**
+   * Aspect de la flaque : options de createStage (C20). L'essai « film d'eau » de C20 (bord 0,024, rugosité 0,02,
+   * spéculaire 3) donnait un disque rose mat sans reflet visible (revue de C20) : la page garde l'aspect de C15.
+   */
+  puddleLook: { edge: 0.006, roughness: 0.04, albedo: 0.6, rimWidth: 0.012, rimGain: 1 } as PuddleLook,
   /** Bloom de la page : intensité et seuil (une bande de mousse sous le seuil ne déborde pas en halo). */
   bloom: { strength: 0.15, threshold: 1.2 },
   /** Lueur du rétroéclairage dans l'eau de la flaque : facteur sur la lueur du module (1 = défaut du module). */

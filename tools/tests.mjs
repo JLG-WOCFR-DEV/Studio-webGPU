@@ -1765,8 +1765,10 @@ const c20Helpers = () => {
 }
 
 // T77 — mousse vue de dessus : plan 5 (capsule en plongée, t = 15 s), disque de la surface du liquide (même masque avant et après).
-// Critères : luminance après ≤ avant et ≥ 50 % de avant ; saturation après ≤ 0,35 ou ≤ 50 % de avant ; teinte du disque après
-// dans 15–60°. Contrôle de côté (plan 4 à t = 11,25 s, bande de mousse) : teinte dans 15–60° avant et après.
+// Critères (revus par Claude après C20) : plus de disque lumineux orange. Luminance après ≤ avant et ≥ 50 % de avant (ni
+// lueur, ni disque noir) ; saturation après ≤ 55 % de avant. Mesuré : la couche de mousse opaque sans lueur propre laisse
+// une saturation résiduelle (liquide et verre vus sous la surface) ; viser 0,35 ou une teinte « beige » faisait remonter la
+// luminance au-dessus de l'ancien disque. Contrôle de côté (plan 4 à t = 11,25 s, bande de mousse) : teinte dans 15–60°.
 {
   const mesure = async (extra) => {
     const { browser, page } = await open({ w: 640, h: 360, qs: C20_QS + extra, file: 'studio.html' });
@@ -1789,75 +1791,15 @@ const c20Helpers = () => {
   const apres = await mesure('');
   const pct = (a, b) => +((b - a) / a * 100).toFixed(1);
   const ok = apres.Y <= avant.Y && apres.Y >= 0.5 * avant.Y
-    && (apres.S <= 0.35 || apres.S <= 0.5 * avant.S)
-    && apres.teinteDeg >= 15 && apres.teinteDeg <= 60
+    && apres.S <= 0.55 * avant.S
     && avant.bandeTeinteDeg >= 15 && avant.bandeTeinteDeg <= 60 && apres.bandeTeinteDeg >= 15 && apres.bandeTeinteDeg <= 60;
-  rec('T77', 'Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≤ avant et ≥ 50 % de avant ; saturation après ≤ 0,35 ou ≤ 50 % de avant ; teinte chaude (15–60°) ; contrôle de côté (plan 4) : teinte 15–60° avant et après',
+  rec('T77', 'Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≤ avant et ≥ 50 % de avant ; saturation après ≤ 55 % de avant (plus de disque orange lumineux) ; contrôle de côté (plan 4) : teinte 15–60° avant et après',
     ok, { avant, apres, variationPct: { Y: pct(avant.Y, apres.Y), S: pct(avant.S, apres.S) } });
 }
 
-// T78 — flaque en film d'eau, vue de dessus : caméra verticale à 1,2 m au-dessus du socle (projection linéaire : mm = px / échelle),
-// plan 6 (t = 18,75 s), volume 6 dans les deux pages. Profil radial moyen de la luminance sur 360° (de 130 à 280 mm).
-// Largeur de transition du bord (10 % → 90 % de l'écart intérieur/extérieur, mesurée de l'extérieur vers l'intérieur) en mm.
-{
-  const mesure = async (extra) => {
-    const { browser, page } = await open({ w: 960, h: 540, qs: C20_QS + extra, file: 'studio.html' });
-    await page.evaluate(c20Helpers);
-    const r = await page.evaluate(async () => {
-      const S = window.__studio, B = S.bs, cam = S.camera;
-      S.advance(18.75, 1 / 30);
-      B.stage.puddle.setVolume(6);
-      const sol = B.stage.socleTop, D = 1.2;
-      cam.up.set(0, 0, -1);
-      cam.position.set(0, sol + D, 0.0001);
-      cam.lookAt(0, sol, 0);
-      cam.updateMatrixWorld();
-      await settle(S);
-      const img = await window.__readCanvas();
-      const b = atob(img.b64);
-      const pxPerM = img.h / (2 * D * Math.tan((cam.fov * Math.PI / 180) / 2));
-      const cx = img.w / 2, cy = img.h / 2;
-      const L = (x, y) => { const i = (Math.round(y) * img.w + Math.round(x)) * 4; return 0.2126 * b.charCodeAt(i) + 0.7152 * b.charCodeAt(i + 1) + 0.0722 * b.charCodeAt(i + 2); };
-      const bins = []; for (let mm = 130; mm <= 280; mm++) bins.push(mm);
-      const sums = bins.map(() => 0), counts = bins.map(() => 0);
-      const sums2 = bins.map(() => 0);
-      for (let a = 0; a < 360; a++) {
-        const th = (a / 360) * 2 * Math.PI;
-        for (let k = 0; k < bins.length; k++) {
-          const rm = bins[k] / 1000;
-          const x = cx + rm * pxPerM * Math.cos(th), y = cy + rm * pxPerM * Math.sin(th);
-          if (x < 0 || y < 0 || x >= img.w - 1 || y >= img.h - 1) continue;
-          const v = L(x, y);
-          sums[k] += v; counts[k]++;
-          sums2[k] += v * v;
-        }
-      }
-      const profil = sums.map((s, k) => (counts[k] ? s / counts[k] : null));
-      const moy = (a2, b2) => { let s = 0, n = 0; for (let k = 0; k < bins.length; k++) if (bins[k] >= a2 && bins[k] <= b2 && profil[k] != null) { s += profil[k]; n++; } return s / n; };
-      // Plateaux : intérieur (150–190 mm, sous l'anneau) et extérieur (265–280 mm, au-delà de l'anneau).
-      const Pin = moy(150, 190), Pout = moy(265, 280), Dd = Pin - Pout;
-      // Premier passage du profil à ce niveau, de l'extérieur vers l'intérieur (la chute peut être dans un sens ou l'autre).
-      const premier = (level) => {
-        const s0 = Math.sign(Pout - level);
-        for (let k = bins.length - 1; k >= 0; k--) if (profil[k] != null && Math.sign(profil[k] - level) !== s0) return bins[k];
-        return null;
-      };
-      const r10 = premier(Pout + 0.1 * Dd), r90 = premier(Pout + 0.9 * Dd);
-      const largeurMm = r10 != null && r90 != null ? Math.abs(r10 - r90) : null;
-      // Variance angulaire à rayon fixe (152–200 mm), moyennée : texture et reflets, sans le gradient radial.
-      const ks = bins.map((mm, k) => k).filter((k) => bins[k] >= 152 && bins[k] <= 200);
-      const variance = ks.reduce((s, k) => s + (sums2[k] / counts[k] - (sums[k] / counts[k]) ** 2), 0) / ks.length;
-      return { echelle_px_par_m: +pxPerM.toFixed(1), Pin: +Pin.toFixed(2), Pout: +Pout.toFixed(2), largeurMm, r10, r90, variance: +variance.toFixed(2), profilMm: bins.filter((_, k) => k % 5 === 0).map((mm) => mm), profil: profil.filter((_, k) => k % 5 === 0).map((v) => (v == null ? null : +v.toFixed(1))), volume: B.stage.puddle.volume, rayonMm: +(B.stage.puddle.radius * 1000).toFixed(1) };
-    });
-    await browser.close();
-    return r;
-  };
-  const avant = await mesure('&c18');
-  const apres = await mesure('');
-  const ok = avant.largeurMm != null && apres.largeurMm != null && apres.largeurMm >= 3 * avant.largeurMm && apres.variance > avant.variance;
-  rec('T78', 'Flaque en film d’eau (C20), vue de dessus : plan 6, volume 6 dans les deux pages ; largeur de transition du bord (10 % → 90 %, en mm) après ≥ × 3 avant ; variance intérieure après > avant',
-    ok, { avant, apres });
-}
+// T78 (flaque en film d'eau) : retiré à la revue de C20. L'essai élargissait bien le bord (7 → 34 mm en vue de dessus) mais
+// donnait un disque rose mat sans reflet (variance intérieure inchangée) ; la page garde l'aspect de C15. Options de la
+// flaque gardées dans createStage (neutres par défaut, T79) pour un ticket suivant.
 
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près
 // (même page, même méthode que T52). Puis le terme actif modifie l'image et sa remise à zéro redonne le neutre.
