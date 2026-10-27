@@ -1961,6 +1961,55 @@ const c20Helpers = () => {
     ok, { doux, nette });
 }
 
+// T83 — givre fin (référence : texture givrée, grain dense de microgouttelettes en gros plan). Semis procédural au fragment
+// (WetGlass, option grain) : pentes, voile aminci et reflet des microgouttelettes, éteint quand une cellule couvre moins de
+// ~2 px. Page normale contre page ?nograin : énergie de détail (|Y − moyenne des 4 voisins|) et luminance du gros plan du
+// corps sous l'étiquette, puis même mesure au plan 3 (1,7 m), où le grain doit être éteint (pas de crénelage). Mesuré
+// (Chrome 155) : détail 0,83 → 2,26, luminance 47,9 → 49,0 ; plan 3 : 2,45 → 2,45. Page ?c18 : pas de grain (graphe de T82).
+{
+  const mesure = async (extra) => {
+    const { browser, page } = await open({ w: 480, h: 540, qs: C20_QS + extra, file: 'studio.html' });
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+      S.advance(20, 1 / 30);
+      const shot = async (p, t) => {
+        S.seek(9.4);
+        S.camera.position.set(...p); S.controls.target.set(...t); S.camera.lookAt(...t);
+        B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+        for (let k = 0; k < 12; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 20)); }
+        const im = await window.__readCanvas();
+        return { w: im.w, h: im.h, b: atob(im.b64) };
+      };
+      // Rectangle (fractions de l'image) : luminance moyenne et énergie de détail (|Y − moyenne des 4 voisins|, moyenne).
+      const stat = (im, fx0, fx1, fy0, fy1) => {
+        const x0 = Math.floor(fx0 * im.w), x1 = Math.floor(fx1 * im.w), y0 = Math.floor(fy0 * im.h), y1 = Math.floor(fy1 * im.h);
+        const Y = (x, y) => { const i = (y * im.w + x) * 4; return 0.2126 * im.b.charCodeAt(i) + 0.7152 * im.b.charCodeAt(i + 1) + 0.0722 * im.b.charCodeAt(i + 2); };
+        let s = 0, d = 0, n = 0;
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+          const c = Y(x, y);
+          s += c; d += Math.abs(c - (Y(x - 1, y) + Y(x + 1, y) + Y(x, y - 1) + Y(x, y + 1)) / 4); n++;
+        }
+        return { Y: +(s / n).toFixed(1), D: +(d / n).toFixed(2) };
+      };
+      // gros plan du corps sous l'étiquette ; plan 3 (étiquette, 1,7 m) : corps de la bouteille
+      const proche = stat(await shot([0.12, 0.5, 0.42], [0, 0.46, 0]), 0.156, 0.854, 0.8, 0.97);
+      const loin = stat(await shot([0.95, 0.62, 1.35], [0, 0.52, 0]), 0.44, 0.56, 0.55, 0.8);
+      return { proche, loin, grain: B.wet.inputs.grain ? B.wet.inputs.grain.value.y : null };
+    });
+    await browser.close();
+    return r;
+  };
+  const avec = await mesure(''), sans = await mesure('&nograin');
+  const { browser: b18, page: p18 } = await open({ w: 320, h: 180, qs: C20_QS + '&c18', file: 'studio.html' });
+  const c18 = await p18.evaluate(() => 'grain' in window.__studio.bs.wet.inputs);
+  await b18.close();
+  const ok = avec.grain > 0 && sans.grain === null && !c18
+    && avec.proche.D >= 1.8 * sans.proche.D && Math.abs(avec.proche.Y - sans.proche.Y) <= 0.08 * sans.proche.Y
+    && avec.loin.D <= 1.15 * sans.loin.D;
+  rec('T83', 'Givre fin : détail du gros plan du corps × 1,8 au moins par rapport à ?nograin, luminance à ± 8 % ; plan 3 (grain éteint sous ~2 px par cellule) : détail ≤ × 1,15 ; page ?c18 sans grain',
+    ok, { avec, sans, c18 });
+}
+
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près
 // (même page, même méthode que T52). Puis le terme actif modifie l'image et sa remise à zéro redonne le neutre.
 {

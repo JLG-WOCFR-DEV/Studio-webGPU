@@ -81,7 +81,9 @@ controls.target.set(0, 0.5, 0);
 // ?nette : reflets d'avant les boîtes à diffuseur (boîte frontale nette, buée de même rugosité, voile blanc ; test T82).
 const base: StudioSettings = qs.has('c18') ? STUDIO_DEFAULTS_C18 : STUDIO_DEFAULTS;
 const base1: StudioSettings = qs.has('nette') ? { ...base, ...STUDIO_REFLETS_NETS } : base;
-const settings: StudioSettings = qs.has('noenvbox') ? { ...base1, envBoxes: [] } : base1;
+const base2: StudioSettings = qs.has('noenvbox') ? { ...base1, envBoxes: [] } : base1;
+// ?nograin : sans le givre fin (graphe du verre de T82 ; test T83).
+const settings: StudioSettings = qs.has('nograin') ? { ...base2, wet: { ...base2.wet, grain: 0 } } : base2;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr'), settings });
 
 // ---------------------------------------------------------------- réglages en direct

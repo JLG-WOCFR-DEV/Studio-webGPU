@@ -1186,16 +1186,16 @@
         "alignementInfo": {
           "pixels": 31364,
           "rayonPx": 142.8,
-          "luminanceMoyenneRef": 0.34805,
+          "luminanceMoyenneRef": 0.34806,
           "compensationActive": {
-            "absMoyen": 0.00481,
-            "pct": 1.382
+            "absMoyen": 0.00471,
+            "pct": 1.3531
           },
           "compensationForcee0": {
-            "absMoyen": 0.00499,
-            "pct": 1.4337
+            "absMoyen": 0.005666,
+            "pct": 1.6279
           },
-          "rapport": 0.964
+          "rapport": 0.831
         }
       }
     },
@@ -1448,12 +1448,12 @@
         "avec": {
           "rugosite": 0.04,
           "secondEnv": true,
-          "bande": 145.7
+          "bande": 145.8
         },
         "sans": {
           "rugosite": 0.04,
           "secondEnv": false,
-          "bande": 64.9
+          "bande": 71.2
         },
         "c18": {
           "secondEnv": false,
@@ -1469,49 +1469,79 @@
         "doux": {
           "corps": {
             "L": [
-              172.7,
-              124.4,
-              148.5,
-              125.5,
-              75.7,
-              78.3,
-              98,
-              105.2,
-              78.4,
-              55.3,
-              85.7,
-              54.6
+              172,
+              128.1,
+              143.1,
+              120.3,
+              77.5,
+              77.3,
+              92.7,
+              98.6,
+              75.6,
+              56.1,
+              81.1,
+              55.1
             ],
-            "S": 0.437
+            "S": 0.444
           },
           "goulotS": 0.252,
           "fogSheen": 0.6,
-          "centre": 87.1,
-          "marche": 49.8
+          "centre": 84.3,
+          "marche": 43.9
         },
         "nette": {
           "corps": {
             "L": [
-              182.4,
-              168.1,
-              156.2,
-              71.4,
-              59.6,
-              53.3,
-              46.4,
-              40.9,
-              38,
-              38.8,
-              84.5,
-              73.7
+              181.4,
+              165.7,
+              150.5,
+              76.1,
+              61.8,
+              54.4,
+              46.8,
+              41.3,
+              39.2,
+              41.3,
+              80,
+              73.2
             ],
-            "S": 0.339
+            "S": 0.345
           },
           "goulotS": 0.325,
           "fogSheen": -1,
-          "centre": 47.6,
-          "marche": 84.8
+          "centre": 48.7,
+          "marche": 74.4
         }
+      }
+    },
+    {
+      "id": "T83",
+      "name": "Givre fin : détail du gros plan du corps × 1,8 au moins par rapport à ?nograin, luminance à ± 8 % ; plan 3 (grain éteint sous ~2 px par cellule) : détail ≤ × 1,15 ; page ?c18 sans grain",
+      "pass": true,
+      "detail": {
+        "avec": {
+          "proche": {
+            "Y": 49,
+            "D": 2.24
+          },
+          "loin": {
+            "Y": 68.3,
+            "D": 2.51
+          },
+          "grain": 1
+        },
+        "sans": {
+          "proche": {
+            "Y": 48,
+            "D": 0.69
+          },
+          "loin": {
+            "Y": 68.3,
+            "D": 2.51
+          },
+          "grain": null
+        },
+        "c18": false
       }
     },
     {
