@@ -54,6 +54,8 @@ export interface WetOptions {
   seed: number;
   /** Couture en u (surface périodique, ex. bouteille) : positions et voisinages modulo 1 en u. */
   wrapU: boolean;
+  /** Givre fin au fragment (paramètres `grain`, `grainCell`) ; faux : graphe du verre inchangé. */
+  grain: boolean;
 }
 
 /** Paramètres réglables à chaud (lus à chaque update). Unités SI sauf mention. */
@@ -92,6 +94,13 @@ export interface WetParams {
    * Ne touche que le reflet (uniform glint) : la forme et la position des gouttes sont inchangées.
    */
   glint: number;
+  /**
+   * Givre fin [0, 1] (option `grain`) : semis de microgouttelettes sous la taille des cellules de la carte, calculé
+   * au fragment ; il s'éteint quand une cellule couvre moins de ~2 px. Multiplié par min(1, 2,5 × givre).
+   */
+  grain: number;
+  /** Taille des cellules du givre fin (m, unités de la scène ; l'échelle `scale` ne s'applique pas). */
+  grainCell: number;
 }
 
 export const WET_DEFAULTS: WetParams = {
@@ -99,6 +108,7 @@ export const WET_DEFAULTS: WetParams = {
   // Buée : la diffusion par des gouttelettes de 10–50 µm est surtout vers l'avant → la lumière traverse,
   // floutée ; seule une petite part repart en arrière (voile blanc). D'où une opacité faible.
   scale: 2.5, lensDepth: 0.25, fogOpacity: 0.22, fogRoughness: 0.75, fogSheen: -1, frost: 0, glint: 1,
+  grain: 1, grainCell: 0.004,
 };
 
 interface Drop {
@@ -288,6 +298,9 @@ export class WetGlass {
   /** Reflet des gouttes : direction de la lumière (monde, unitaire, vers la lumière) et intensité. */
   private readonly lightDirU = ru(new Vector3(0, 1, 0));
   private readonly glintU = ru(0);
+  /** Givre fin : taille de cellule (m) et intensité. */
+  private readonly grainU = ru(new Vector2(0.004, 0));
+  private readonly grainOn: boolean;
   /** (x, y, rayon m, étirement) et (x précédent, y précédent, direction x, direction y) en UV / espace mètres-UV. */
   private readonly dropA: Vector4[] = Array.from({ length: MAX_DROPS }, () => new Vector4());
   private readonly dropB: Vector4[] = Array.from({ length: MAX_DROPS }, () => new Vector4());
@@ -315,6 +328,7 @@ export class WetGlass {
   constructor(readonly renderer: WebGPURenderer, mesh: Mesh, options: Partial<WetOptions> = {}) {
     const size = options.size ?? 1024;
     this.wrapU = options.wrapU === true;
+    this.grainOn = options.grain === true;
     this.rand = rng(options.seed ?? 1234);
     const flow = buildFlow(mesh);
     this.flowX = flow.vx; this.flowY = flow.vy; this.rowMU = flow.rowMU;
@@ -630,6 +644,7 @@ export class WetGlass {
     this.nUU.value = Math.max(4, Math.round(this.metersPerUV.x / cs));
     this.dropletGainU.value = 300 * (1 + P.frost);
     this.glintU.value = 0.6 * P.frost * P.glint;
+    (this.grainU.value as Vector2).set(P.grainCell, P.grain * Math.min(1, 2.5 * P.frost));
     this.lensU.value = P.lensDepth; this.fogRoughU.value = P.fogRoughness; this.fogSheenU.value = P.fogSheen;
     // voile du givre : la buée dense réduit la transmission (le reste devient le diffus éclairé du matériau, C12)
     this.fogOpU.value = P.fogOpacity + (0.75 - P.fogOpacity) * P.frost;
@@ -692,6 +707,7 @@ export class WetGlass {
       metersPerUV: this.metersU, texel: this.texelU,
       lensDepth: this.lensU, fogOpacity: this.fogOpU, fogRoughness: this.fogRoughU, fogSheen: this.fogSheenU, enabled: this.enabledU,
       lightDir: this.lightDirU, glint: this.glintU,
+      ...(this.grainOn ? { grain: this.grainU } : {}),
     };
   }
 

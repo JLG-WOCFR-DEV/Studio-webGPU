@@ -875,6 +875,19 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   S 0,72 → 0,21). T77, qui mesure la mousse seule, ouvre donc sa page « après » en `?nette`.
 - Coût : aucun travail de plus par image (deux environnements PMREM, construits une fois ; rugosité, teinte et milieu
   sont des uniforms).
+- **Givre fin** (T83) : en gros plan, le corps de la référence est givré (un grain dense de microgouttelettes qui
+  blanchit et pique le rouge) ; le nôtre n'avait qu'un voile lisse entre les perles. Les cellules de la carte de
+  microgouttes font 3 × (3,5 − 2 × givre) ≈ 8 mm au studio, et la carte de 1024² ne descend pas sous ~1 mm sur une
+  bouteille d'environ 1 m (unités de la scène). D'où un semis procédural calculé au fragment (`buildLayerNodes`,
+  option `WetGlass({ grain: true })`, paramètres `grain` et `grainCell`, 4 mm de cellule en unités de la scène) :
+  Voronoï en mètres (nombre entier de cellules sur la circonférence, couture), rayons de 0,1 à 0,42 cellule, 85 % des
+  cellules occupées. Chaque microgouttelette perturbe la normale (aspect 0,4 : bord sombre), amincit le voile de 20 %
+  (fenêtre claire) et renvoie la lumière principale (reflet des gouttes). Le grain s'éteint là où la buée est essuyée,
+  sur les gouttes, et quand une cellule couvre moins de ~2 px (il est plein au-delà de 4 px) : seuls les gros plans le
+  montrent, sans crénelage aux plans larges. Variante `?nograin`. T83 : énergie de détail du gros plan 0,83 → 2,26,
+  luminance 47,9 → 49,0 ; plan 3 inchangé (2,45). Coût dans le bruit de mesure (6,4 ms par image en 1280 × 720 avec ou
+  sans grain). Sans l'option (lab, `?c18`), le graphe du verre est celui de T82. Lisser la rugosité des reflets dans
+  les microgouttelettes (eau lisse) n'a rien changé de visible : pas retenu.
 - **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
   (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à

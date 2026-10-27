@@ -211,3 +211,8 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   (référence 0,37). Vue de dessus, l'épaule reflète la boîte de face : le disque devient beige (T77 mesure la mousse en
   `?nette`). Écarts restants : les taches de la référence suivent le galbe de la bouteille (la nôtre est cylindrique) ;
   gouttes un peu moins nettes.
+- Page Studio, givre fin (T83) : semis procédural de microgouttelettes au fragment, sous la résolution de la carte de
+  hauteur (cellules de 4 mm en unités de la scène, bouteille d'environ 1 m) : bord sombre, voile aminci, reflet de la
+  lumière principale ; éteint sous ~2 px par cellule (gros plans seulement). Détail du gros plan × 2,7, luminance + 2 %,
+  plan 3 inchangé, coût dans le bruit. Écarts restants : le galbe de la bouteille ; coulures verticales (rigoles claires)
+  moins nombreuses et plus courtes que sur la référence.

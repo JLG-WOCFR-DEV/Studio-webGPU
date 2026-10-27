@@ -110,8 +110,12 @@ export const STUDIO_DEFAULTS = {
   scatter: { liquid: 0.8, foam: 600, g: 0.6 },
   /** Lumière du studio : boîte gauche (direction du soleil de la scène). */
   sun: { az: -101, el: 28, intensity: 1.0 },
-  /** Surface mouillée : condensation et gouttes (valeurs du lab). */
-  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 6, lens: 0.4, scale: 3, glint: 2.5 },
+  /**
+   * Surface mouillée : condensation et gouttes (valeurs du lab). Givre fin (`grain`, × givre) : microgouttelettes de
+   * 0,15–0,3 mm de rayon sur la buée dense, à bord sombre et reflet ponctuel, visibles en gros plan (texture givrée de la
+   * référence) ; 0 = sans grain (graphe du verre de T82).
+   */
+  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 6, lens: 0.4, scale: 3, glint: 2.5, grain: 1 },
   /** Pipeline d'image : étages actifs (TRAA, DoF, bloom, réflexions d'écran sur la capsule et sur le socle verni). */
   image: { ssr: true, traa: true, dof: true, bloom: true, coatSSR: true as boolean } satisfies ImageFlags,
   /** Profondeur de champ : ouverture (disque de flou) et distance de transition (m). */
@@ -150,7 +154,7 @@ export const STUDIO_DEFAULTS_C18: StudioSettings = {
   glass: { ior: 1.5, thickness: 0.7, dispersion: 0.25, color: '#fff9f4', attenuationColor: '#e9f7f2', attenuationDistance: 3, samples: 4 as const, roughness: 1 },
   scatter: { liquid: 2.5, foam: 600, g: 0.6 },
   sun: { az: -101, el: 28, intensity: 1.0 },
-  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, glint: 1 },
+  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5, glint: 1, grain: 0 },
   image: { ssr: true, traa: true, dof: true, bloom: true, coatSSR: false },
   dof: { aperture: 1.5, focalLength: 1.0 },
   bloom: { strength: 0.15, threshold: 1.2 },
@@ -319,12 +323,12 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   glass.setDecal(decalTex, { layout: label, inkColor: new Color(...SET.ink), relief: SET.inkRelief, enabled: true });
 
   // Surface mouillée : givre et gouttes. Les coulures alimentent la flaque (C15).
-  const wet = new WetGlass(renderer, glassMesh, { size: opts.wetSize ?? 1024, seed: opts.seed ?? 1234, wrapU: true });
   const W = SET.wet;
+  const wet = new WetGlass(renderer, glassMesh, { size: opts.wetSize ?? 1024, seed: opts.seed ?? 1234, wrapU: true, grain: W.grain > 0 });
   Object.assign(wet.params, {
     fogTarget: 0, frost: 0, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain,
     nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale,
-    fogOpacity: SET.fogOpacity, fogRoughness: SET.fogRoughness, fogSheen: SET.fogSheen, glint: W.glint,
+    fogOpacity: SET.fogOpacity, fogRoughness: SET.fogRoughness, fogSheen: SET.fogSheen, glint: W.glint, grain: W.grain,
   });
   wet.clear();
   wet.onDripEnd(() => stage.puddle.addDrip());

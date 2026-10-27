@@ -31,6 +31,11 @@ export interface GlassSurfaceInputs {
   lightDir?: U;
   /** Intensité du reflet des gouttes (uniform ; 0 = aucun reflet). */
   glint?: U;
+  /**
+   * Givre fin (vec2 uniform) : taille de cellule (m) et intensité [0, 1] d'un semis procédural de microgouttelettes,
+   * plus fin que la carte de hauteur (calculé au fragment). Absent : pas de grain, graphe inchangé.
+   */
+  grain?: U;
 }
 
 /** Rectangle d'un décalque en UV : origine (u0, v0), taille (du, dv) ; largeur et hauteur réelles en mètres. */
@@ -71,8 +76,53 @@ export interface DecalNodes {
 import * as TSLm from 'three/tsl';
 const {
   uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, negateOnBackSide,
-  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture,
+  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture, floor, sin, sqrt, step,
 } = TSLm as U;
+
+/** Givre fin : part des cellules occupées, aspect des microgouttelettes (hauteur / rayon), amincissement du voile. */
+const GRAIN_DENSITY = 0.85;
+const GRAIN_ASPECT = 0.4;
+const GRAIN_CLEAR = 0.2;
+
+/**
+ * Givre fin : microgouttelette la plus haute au fragment (Voronoï sur une grille en mètres, nombre entier de cellules
+ * sur la circonférence pour la couture). Rend les pentes (m/m) et le cœur [0, 1] de la gouttelette, éteints quand une
+ * cellule couvre moins de ~2 px (le voile de la buée en tient lieu).
+ */
+function grainNodes(p: U, metersPerUV: U, grain: U): { su: U; sv: U; core: U } {
+  const cell = grain.x;
+  const hash = (c: U, k: number): U => fract(sin(dot(c, vec2(127.1 + k, 311.7 - k))).mul(43758.5453));
+  const Nx = max(floor(metersPerUV.x.div(cell).add(0.5)), 4.0).toVar('grainNx');
+  const sx = metersPerUV.x.div(Nx).toVar('grainSx');
+  const g = vec2(p.x.mul(Nx), p.y.mul(metersPerUV.y).div(cell)).toVar('grainG');
+  // empreinte : cellules par pixel ; grain plein au-delà de 4 px par cellule, nul en dessous de 2 px
+  const fw = max(length(dFdx(g)), length(dFdy(g)));
+  const lod = smoothstep(float(0.25), float(0.5), fw).oneMinus().mul(grain.y).toVar('grainLod');
+  const gi = floor(g).toVar('grainGi');
+  // repli sans assign (graphe construit hors de Fn) : gouttelette la plus haute parmi les 9 cellules voisines
+  let best: U = float(0.0), gsu: U = float(0.0), gsv: U = float(0.0), core: U = float(0.0);
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    const c = gi.add(vec2(dx, dy));
+    // indice replié (couture), puis réduit modulo 289 (sin d'arguments modérés, même motif sur tous les GPU)
+    const cw0 = vec2(c.x.sub(Nx.mul(floor(c.x.div(Nx)))), c.y);
+    const cw = cw0.sub(floor(cw0.div(289.0)).mul(289.0));
+    const center = c.add(vec2(hash(cw, 0), hash(cw, 7)).mul(0.7).add(0.15));
+    const dgx = g.x.sub(center.x);
+    const rel = vec2(dgx.sub(Nx.mul(floor(dgx.div(Nx).add(0.5)))).mul(sx), g.y.sub(center.y).mul(cell));
+    const r = cell.mul(float(0.1).add(hash(cw, 13).mul(0.32)));
+    const q = float(1.0).sub(dot(rel, rel).div(r.mul(r)));
+    const present = step(hash(cw, 29), float(GRAIN_DENSITY)).mul(step(0.0, q));
+    const sq = sqrt(max(q, 0.04));
+    const h = r.mul(sqrt(max(q, 0.0))).mul(present);
+    const higher = h.greaterThan(best).toVar();
+    // calotte h = A·r·√q : pente −A·rel / (r·√q), bornée au bord (√q ≥ 0,2)
+    gsu = select(higher, rel.x.div(r.mul(sq)).mul(-GRAIN_ASPECT), gsu).toVar();
+    gsv = select(higher, rel.y.div(r.mul(sq)).mul(-GRAIN_ASPECT), gsv).toVar();
+    core = select(higher, smoothstep(float(0.0), float(0.5), q), core).toVar();
+    best = max(best, h).toVar();
+  }
+  return { su: gsu.mul(lod), sv: gsv.mul(lod), core: core.mul(lod) };
+}
 
 /** Niveau de mip du relief : flou d'environ 8 texels (≈ 1,2 mm sur une étiquette de 30 cm, texture 2048 px). */
 const RELIEF_BLUR_LEVEL = 3;
@@ -127,6 +177,7 @@ export function buildDecalNodes(d: DecalNodeInputs): DecalNodes {
 export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | null): SurfaceNodes {
   const p = uv();
   let fog: U = float(0.0), hc: U = float(0.0), su: U = float(0.0), sv: U = float(0.0), dark: U = float(0.0);
+  let grainCore: U = null;
   const on = s ? s.enabled.greaterThan(0.5) : null;
   // Tout ce qui sert dans plusieurs expressions est déclaré ici (piège 1, _COMMUN.md).
   if (s) {
@@ -138,6 +189,16 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     // pentes (mm → m) par différences centrées, sur des mètres d'UV
     su = h(vec2(e.x, 0.0)).sub(h(vec2(e.x.negate(), 0.0))).div(e.x.mul(2.0).mul(s.metersPerUV.x)).mul(0.001).toVar('surfSu');
     sv = h(vec2(0.0, e.y)).sub(h(vec2(0.0, e.y.negate()))).div(e.y.mul(2.0).mul(s.metersPerUV.y)).mul(0.001).toVar('surfSv');
+    if (s.grain) {
+      // givre fin : sur la buée dense, hors des gouttes et des traînées ; chaque gouttelette est une fenêtre claire
+      // (voile aminci) à bord sombre (pente), qui renvoie la lumière principale (reflet)
+      const gr = grainNodes(p, s.metersPerUV, s.grain);
+      const gm = smoothstep(float(0.05), float(0.3), fog).mul(smoothstep(float(0.02), float(0.2), hc).oneMinus()).toVar('grainMask');
+      grainCore = gr.core.mul(gm).toVar('grainCoreM');
+      su = float(su).add(gr.su.mul(gm)).toVar('surfSuG');
+      sv = float(sv).add(gr.sv.mul(gm)).toVar('surfSvG');
+      fog = float(fog).mul(float(1.0).sub(grainCore.mul(GRAIN_CLEAR))).toVar('surfFogG');
+    }
     const slope = length(vec2(su, sv)).toVar('surfSlope');
     // bord sombre (C12, D) : au-delà de ~45° la lumière ressort ailleurs, la transmission chute
     dark = smoothstep(float(0.8), float(1.5), slope).toVar('surfDark');
@@ -172,7 +233,8 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     const Dn = normalize(vec4(0.0, -1.0, 0.0, 0.0).mul(cameraViewMatrix).xyz);
     const Hh = normalize(Lv.add(Vv).add(Dn.mul(0.45))).toVar('surfHalf');
     const lobe = pow(max(dot(nP, Hh), 0.0), float(160.0));
-    const mask = smoothstep(float(0.05), float(0.5), hc).mul(select(on, float(1.0), float(0.0)));
+    const wet = smoothstep(float(0.05), float(0.5), hc);
+    const mask = (grainCore ? max(wet, grainCore) : wet).mul(select(on, float(1.0), float(0.0)));
     const glintK = s.glint ? float(s.glint) : float(0.0);
     glint = vec3(lobe.mul(mask).mul(glintK)).toVar('surfGlint');
   }
