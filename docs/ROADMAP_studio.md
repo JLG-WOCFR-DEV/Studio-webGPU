@@ -216,3 +216,14 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
   lumière principale ; éteint sous ~2 px par cellule (gros plans seulement). Détail du gros plan × 2,7, luminance + 2 %,
   plan 3 inchangé, coût dans le bruit. Écarts restants : le galbe de la bouteille ; coulures verticales (rigoles claires)
   moins nombreuses et plus courtes que sur la référence.
+- Page Studio, modèles et options (T84, T85) : modèle `studio` par défaut (goulot à bague, capsule couronne à 21 plis
+  évasés, anneau imprimé), bouteille d'origine `c9` et quatre silhouettes de bouteilles de vin (Poly Haven, CC0) ; tiroir
+  « Réglages » : modèle, plaque (six matières, dont marbre, bois et béton texturés), lumière (intensité, direction,
+  teinte, ambiance), buée et gouttes masquables ; état dans l'adresse. Écarts restants : les bouteilles de vin gardent
+  le verre clair et le liquide rouge du soda ; un modèle importé ne garde que sa silhouette (pas de détails non
+  axisymétriques) ; capsule sans relief imprimé (anneau en couleur seulement). T77 et T82 mesurent la mousse et les
+  reflets sur la géométrie de C9 (`&modele=c9` des deux côtés) : leurs cadrages touchent le goulot ou l'épaule, que le
+  modèle studio dessine autrement.
+- Panneau Moteur (T86) : volet « Moteur » de la page Studio, réglages du rendu en direct (verre, liquide, diffusion,
+  buée, lumière et caustiques, décor, image). Écarts restants : réglages non gardés dans l'adresse ; pas d'export ni de
+  préréglages ; l'intensité absolue des boîtes à lumière et la GI (coupée au studio) n'y sont pas.

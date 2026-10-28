@@ -1,0 +1,162 @@
+// Panneau « Moteur » de la page Studio : les réglages du rendu (verre, liquide, diffusion, surface, lumière, décor, image),
+// sur le mini-framework du banc (src/lab/ui.ts). Chaque contrôle lit sa valeur sur la scène (matériaux, uniforms,
+// pipeline) : ouvrir le panneau ne change rien à l'image. Presque tout est en uniforms ; seuls les étages d'image, le
+// tone mapping et les échantillons du verre recompilent (la page rend en direct pendant la compilation).
+import { ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type Color, type Vector3, type WebGPURenderer } from 'three/webgpu';
+import { Panel } from '../lab/ui.js';
+import { GLASS_SAMPLE_VARIANTS, type GlassSamples } from '../glass/index.js';
+import type { ImageFlags } from '../render/pipeline.js';
+import type { BottleScene } from './assemble.js';
+
+export interface EngineContext {
+  bs: BottleScene;
+  renderer: WebGPURenderer;
+  /** Réflexions d'écran possibles (faux sous ?nossr : le compilateur refuse leur shader). */
+  ssr: boolean;
+  /** Appelé après chaque réglage (la page suspend la chorégraphie). */
+  onChange(): void;
+}
+
+export interface EnginePanel {
+  readonly panel: Panel;
+  /** Relit toutes les valeurs (après un réglage fait ailleurs, par exemple l'ambiance du tiroir). */
+  refresh(): void;
+}
+
+const hex = (c: Color): string => '#' + c.getHexString();
+const f2 = (v: number): string => v.toFixed(2);
+const f3 = (v: number): string => v.toFixed(3);
+const deg = (v: number): string => `${v.toFixed(v < 10 ? 2 : 0)}°`;
+const cm = (v: number): string => `${(v * 100).toFixed(1)} cm`;
+const pct = (v: number): string => `${Math.round(v * 100)} %`;
+
+type Tone = 'agx' | 'aces' | 'neutral';
+const TONES = { agx: AgXToneMapping, aces: ACESFilmicToneMapping, neutral: NeutralToneMapping } as const;
+
+export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EnginePanel {
+  const { bs, renderer } = ctx;
+  const g = bs.glass, U = g.glass, M = U.medium, SC = U.scatter, W = bs.wet.params, img = bs.image;
+  const panel = new Panel(root);
+
+  /** Réglage optique ou de lumière : caustiques et ombres à recalculer. */
+  const relight = (): void => { bs.scheduler.invalidate(); ctx.onChange(); };
+  /** Réglage de la surface mouillée : ses uniforms sont écrits par `update`, qui ne tourne plus quand la carte est au repos. */
+  const rewet = (): void => { if (bs.wet.idle) bs.wet.update(0); ctx.onChange(); };
+  const num = (u: { value: unknown }) => (): number => u.value as number;
+  const setNum = (u: { value: unknown }, after = ctx.onChange) => (v: number): void => { u.value = v; after(); };
+  const vec = (u: { value: unknown }) => (): number => (u.value as Vector3).x;
+  const setVec = (u: { value: unknown }) => (v: number): void => { (u.value as Vector3).set(v, v, v); ctx.onChange(); };
+  const col = (u: { value: unknown }) => (): string => hex(u.value as Color);
+  const setCol = (u: { value: unknown }, after = ctx.onChange) => (v: string): void => { (u.value as Color).set(v); after(); };
+
+  // ------------------------------------------------------------------ verre
+  const glassSec = panel.section('Verre', 'verre custom : réfraction de la capture, passe des faces arrière');
+  panel.slider(glassSec, 'Indice de réfraction', 1, 2.333, 0.001, () => g.ior, (v) => { g.setIOR(v); relight(); }, f3);
+  panel.slider(glassSec, 'Dispersion', 0, 10, 0.01, num(U.dispersion), setNum(U.dispersion, relight),
+    f2, () => (U.dispersion.value as number) > 0 ? `nombre d’Abbe ≈ ${(20 / (U.dispersion.value as number)).toFixed(1)}` : 'sans dispersion');
+  panel.slider(glassSec, 'Épaisseur', 0, 4, 0.01, num(U.thickness), setNum(U.thickness), f2);
+  panel.slider(glassSec, 'Rugosité', 0, 0.5, 0.005, () => g.roughness, (v) => { g.roughness = v; ctx.onChange(); }, f3);
+  panel.slider(glassSec, 'Reflets (environnement)', 0, 3, 0.01, () => g.envMapIntensity, (v) => { g.envMapIntensity = v; ctx.onChange(); }, (v) => `×${f2(v)}`);
+  panel.color(glassSec, 'Teinte du verre', () => hex(g.color), (v) => { g.color.set(v); ctx.onChange(); });
+  panel.color(glassSec, 'Couleur d’atténuation', col(U.attenuationColor), setCol(U.attenuationColor));
+  panel.slider(glassSec, 'Distance d’atténuation', 0.05, 10, 0.01, num(U.attenuationDistance), setNum(U.attenuationDistance), (v) => `${f2(v)} m`);
+  panel.segmented(glassSec, 'Échantillons de réfraction', GLASS_SAMPLE_VARIANTS.map((n) => ({ value: n, label: String(n) })),
+    () => g.samples, (v) => { g.samples = v as GlassSamples; ctx.onChange(); });
+  const grp = bs.group;
+  panel.toggle(glassSec, 'Passe des faces arrière', () => grp.options.backside, (v) => { bs.manager.setGroupOptions(grp, { backside: v }); ctx.onChange(); });
+  panel.slider(glassSec, 'Épaisseur arrière', 0, 3, 0.01, () => grp.options.backsideThickness,
+    (v) => { bs.manager.setGroupOptions(grp, { backsideThickness: v }); ctx.onChange(); }, f2);
+  panel.slider(glassSec, 'Résolution de la capture', 0.25, 1, 0.05, () => grp.options.backdropResolutionScale,
+    (v) => { bs.manager.setGroupOptions(grp, { backdropResolutionScale: v }); ctx.onChange(); }, (v) => `×${f2(v)}`);
+
+  // ------------------------------------------------------------------ liquide et mousse
+  const medSec = panel.section('Liquide et mousse', 'milieu composite : liquide sous la ligne de remplissage, mousse, air dans le goulot');
+  const base = bs.stage.socleTop;
+  panel.slider(medSec, 'Niveau du liquide', 0.05, 0.95, 0.005, () => (M.fillHeight.value as number) - base,
+    (v) => { M.fillHeight.value = base + v; bs.bubbles.setFillHeight(v); ctx.onChange(); }, (v) => `${f2(v)} m`);
+  panel.color(medSec, 'Couleur du liquide', col(M.liquidColor), setCol(M.liquidColor));
+  panel.slider(medSec, 'Distance d’absorption', 0.02, 2, 0.01, num(M.liquidDistance), setNum(M.liquidDistance), (v) => `${f2(v)} m`,
+    () => 'courte : couleur dense ; longue : liquide clair');
+  panel.color(medSec, 'Couleur de la mousse', col(M.foamColor), setCol(M.foamColor));
+  panel.slider(medSec, 'Densité de la mousse', 0, 30, 0.1, num(M.foamDensity), setNum(M.foamDensity), (v) => `${v.toFixed(1)} /m`);
+  panel.slider(medSec, 'Épaisseur de la mousse', 0, 0.1, 0.001, num(M.foamThickness), setNum(M.foamThickness), cm);
+  panel.slider(medSec, 'Lueur de la mousse', 0, 1, 0.01, num(M.foamAmbient), setNum(M.foamAmbient), f2);
+  panel.slider(medSec, 'Mousse vue de dessus', 0, 1, 0.01, num(M.foamTopAmount), setNum(M.foamTopAmount), pct);
+  panel.color(medSec, 'Couleur de l’air (goulot)', col(M.airColor), setCol(M.airColor));
+
+  // ------------------------------------------------------------------ diffusion
+  const scatSec = panel.section('Diffusion dans le liquide', 'la lumière du rétroéclairage entre par la base et diffuse ; la mousse s’allume');
+  panel.slider(scatSec, 'Diffusion du liquide (σs)', 0, 4, 0.01, vec(SC.liquid), setVec(SC.liquid), (v) => `${f2(v)} /m`);
+  panel.slider(scatSec, 'Diffusion de la mousse (σs)', 0, 4000, 10, vec(SC.foam), setVec(SC.foam), (v) => `${v.toFixed(0)} /m`);
+  panel.slider(scatSec, 'Phase g (vers l’avant)', 0, 0.9, 0.01, num(SC.g), setNum(SC.g), f2);
+
+  // ------------------------------------------------------------------ surface mouillée
+  const wetSec = panel.section('Buée et gouttes', 'simulation de la surface ; le givre se règle en bas de la page');
+  const wetSlider = (label: string, k: keyof typeof W, min: number, max: number, step: number, fmt = f2): void => {
+    panel.slider(wetSec, label, min, max, step, () => W[k], (v) => { W[k] = v; rewet(); }, fmt);
+  };
+  wetSlider('Condensation', 'condensation', 0.05, 3, 0.05, (v) => `${f2(v)} /s`);
+  wetSlider('Évaporation', 'evaporation', 0, 1, 0.01, (v) => `${f2(v)} /s`);
+  wetSlider('Gouttes de condensation', 'nucleation', 0, 20, 0.1, (v) => v.toFixed(1));
+  wetSlider('Pluie', 'rain', 0, 200, 1, (v) => `${v.toFixed(0)} /s·m²`);
+  wetSlider('Taille des gouttes', 'scale', 0.5, 6, 0.05, (v) => `×${f2(v)}`);
+  wetSlider('Effet loupe des gouttes', 'lensDepth', 0, 1, 0.01);
+  wetSlider('Reflet des gouttes', 'glint', 0, 4, 0.05, (v) => `×${f2(v)}`);
+  wetSlider('Opacité de la buée', 'fogOpacity', 0, 1, 0.01);
+  wetSlider('Rugosité de la buée', 'fogRoughness', 0, 1, 0.01);
+  wetSlider('Rugosité des reflets de la buée', 'fogSheen', -0.01, 1, 0.01, (v) => (v < 0 ? 'celle de la buée' : f2(v)));
+  wetSlider('Givre fin (grain)', 'grain', 0, 1, 0.01, pct);
+  wetSlider('Cellule du givre fin', 'grainCell', 0.001, 0.012, 0.0005, (v) => `${(v * 1000).toFixed(1)} mm`);
+
+  // ------------------------------------------------------------------ lumière, ombres, caustiques
+  const lightSec = panel.section('Lumière et caustiques', 'intensité, direction et teinte : tiroir « Réglages »');
+  panel.slider(lightSec, 'Élévation du soleil', 2, 89, 1, () => bs.getLight().elevation, (v) => { bs.setLight({ elevation: v }); relight(); }, deg);
+  panel.slider(lightSec, 'Douceur de l’ombre', 0, 3, 0.01, num(bs.pcss.halfAngle), setNum(bs.pcss.halfAngle), deg, () => 'demi-angle apparent du soleil');
+  const C = bs.caustics;
+  panel.toggle(lightSec, 'Caustiques', () => C.enabled, (v) => { C.enabled = v; relight(); });
+  panel.toggle(lightSec, 'Dispersion des caustiques', () => C.options.dispersion, (v) => { C.options.dispersion = v; relight(); });
+  panel.slider(lightSec, 'Flou des caustiques', 0, 1.5, 0.01, () => C.options.softness, (v) => { C.options.softness = v; relight(); }, deg);
+  panel.toggle(lightSec, 'Accumulation des caustiques', () => C.options.accumulate, (v) => { C.options.accumulate = v; relight(); });
+
+  // ------------------------------------------------------------------ décor et étiquette
+  const setSec = panel.section('Décor et étiquette', 'cyclorama, flaque, encre imprimée sur le verre');
+  const stage = bs.stage;
+  panel.color(setSec, 'Couleur du fond', () => hex(stage.materials.cyclorama.color), (v) => { stage.setBackground(v); ctx.onChange(); });
+  panel.slider(setSec, 'Flaque', 0, 12, 0.1, () => stage.puddle.volume, (v) => { stage.puddle.setVolume(v); ctx.onChange(); }, (v) => v.toFixed(1));
+  const D = g.decalU;
+  panel.toggle(setSec, 'Étiquette', () => (D.enabled.value as number) > 0.5, (v) => { D.enabled.value = v ? 1 : 0; ctx.onChange(); });
+  panel.slider(setSec, 'Relief de l’encre', 0, 0.3, 0.005, num(D.reliefMM), setNum(D.reliefMM), (v) => `${f3(v)} mm`);
+
+  // ------------------------------------------------------------------ image
+  const imgSec = panel.section('Image', 'scène en MRT → réflexions d’écran → TRAA → flou de mouvement → profondeur de champ → bloom → tone mapping');
+  panel.readout(imgSec, 'Pipeline', () => (img.ready ? 'actif' : 'compilation…'));
+  /** Étage du pipeline : reconstruit le graphe, puis le compile (rendu direct en attendant). */
+  const stageToggle = (label: string, k: keyof ImageFlags, needsSSR = false): void => {
+    panel.toggle(imgSec, label, () => img.currentFlags?.[k] ?? false, (v) => {
+      const f = img.currentFlags;
+      if (!f) return;
+      img.configure({ ...f, [k]: v });
+      void img.prepare().then(() => panel.refreshAll());
+      ctx.onChange();
+    }, needsSSR ? () => !ctx.ssr : undefined);
+  };
+  stageToggle('Anticrénelage temporel (TRAA)', 'traa');
+  stageToggle('Réflexions d’écran', 'ssr', true);
+  stageToggle('Reflet de la bouteille sur le socle', 'coatSSR', true);
+  stageToggle('Profondeur de champ', 'dof');
+  stageToggle('Flou de mouvement', 'motionBlur');
+  stageToggle('Aberration chromatique', 'chroma');
+  stageToggle('Bloom', 'bloom');
+  panel.slider(imgSec, 'Ouverture (flou)', 0, 12, 0.05, num(img.dofAperture), setNum(img.dofAperture), (v) => `×${f2(v)}`, () => 'mise au point : la cible de la caméra');
+  panel.slider(imgSec, 'Transition du flou', 0.05, 3, 0.01, num(img.dofFocalLength), setNum(img.dofFocalLength), (v) => `${f2(v)} m`);
+  panel.slider(imgSec, 'Intensité du bloom', 0, 2, 0.01, num(img.bloomStrength), setNum(img.bloomStrength), f2);
+  panel.slider(imgSec, 'Seuil du bloom', 0, 4, 0.01, num(img.bloomThreshold), setNum(img.bloomThreshold), f2);
+  panel.slider(imgSec, 'Poids du reflet du socle', 0, 0.6, 0.01, num(img.coatReflect), setNum(img.coatReflect), f2);
+  panel.slider(imgSec, 'Exposition', 0.25, 3, 0.01, () => renderer.toneMappingExposure, (v) => { renderer.toneMappingExposure = v; ctx.onChange(); }, (v) => `×${f2(v)}`);
+  const tone = (): Tone => (renderer.toneMapping === AgXToneMapping ? 'agx' : renderer.toneMapping === NeutralToneMapping ? 'neutral' : 'aces');
+  panel.segmented(imgSec, 'Tone mapping', [{ value: 'aces', label: 'ACES' }, { value: 'agx', label: 'AgX' }, { value: 'neutral', label: 'Neutral' }] as const,
+    tone, (v) => { renderer.toneMapping = TONES[v]; img.pipeline.needsUpdate = true; ctx.onChange(); });
+
+  panel.refreshAll();
+  return { panel, refresh: () => panel.refreshAll() };
+}

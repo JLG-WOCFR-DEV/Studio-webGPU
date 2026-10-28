@@ -15,6 +15,7 @@ import {
 import {
   Fn, If, uniform, renderGroup, texture, uv, normalLocal, normalView, materialColor, materialRoughness, transformNormalToView,
   vec2, vec3, vec4, float, floor, fract, sin, dot, sqrt, exp, length, max, min, clamp, select, smoothstep, step, mix, normalize,
+  normalMap,
 } from 'three/tsl';
 import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js';
 
@@ -76,6 +77,30 @@ export interface StageOptions {
   envBoxes?: readonly EnvBox[];
   /** Gain du cyclorama dans le second environnement (× celui de `environment`). Défaut 1. */
   envCycloramaGain?: number;
+  /**
+   * Plaque à matière interchangeable (`Stage.setPlate`) : textures de couleur, rugosité et normale sur le socle, coupées
+   * par un uniform tant qu'aucune n'est chargée. Absent : socle d'origine, graphe inchangé.
+   */
+  plate?: boolean;
+}
+
+/**
+ * Matière de la plaque (`Stage.setPlate`). Couleur et rugosité multiplient les textures quand il y en a ; la couleur du
+ * socle dans le second environnement (reflet de la plaque dans le verre) est `envColor`.
+ */
+export interface PlateLook {
+  color: ColorRepresentation;
+  roughness: number;
+  metalness: number;
+  /** Vernis : > 0 (un vernis nul changerait le graphe du matériau, donc une recompilation). */
+  clearcoat: number;
+  clearcoatRoughness: number;
+  /** Textures (couleur sRGB, rugosité et normale OpenGL, linéaires) ou null (matière unie). */
+  maps: { color: Texture; roughness: Texture; normal: Texture } | null;
+  /** Répétitions des textures sur le diamètre du socle (3 m). */
+  repeat: number;
+  /** Couleur moyenne de la plaque, pour son reflet dans le verre (second environnement). */
+  envColor: ColorRepresentation;
 }
 
 /** Boîte émissive de l'environnement : centre (m), largeur et hauteur (m), luminance (× blanc). Elle vise le centre de l'objet. */
@@ -205,11 +230,11 @@ export interface Stage {
   /** Flaque au pied de la bouteille (C15) : volume, rayon, séchage. */
   readonly puddle: Puddle;
   /**
-   * Environnement PMREM : à affecter à `scene.environment`. Remplacé par `setBackground` (ne pas le garder en cache) ;
+   * Environnement PMREM : à affecter à `scene.environment`. Re-rendu dans la même cible par `setBackground` (même texture) ;
    * l'intensité de l'environnement reste celle de la scène (`scene.environmentIntensity`).
    */
   environment: Texture;
-  /** Environnement avec les boîtes `envBoxes` en plus (null sans elles). Remplacé par `setBackground`, comme `environment`. */
+  /** Environnement avec les boîtes `envBoxes` en plus (null sans elles). Re-rendu par `setBackground`, comme `environment`. */
   highlightEnvironment: Texture | null;
   readonly backlight: Backlight;
   readonly materials: { readonly cyclorama: MeshStandardNodeMaterial; readonly socle: MeshPhysicalNodeMaterial };
@@ -222,6 +247,11 @@ export interface Stage {
   readonly targetY: number;
   /** Change la couleur du cyclorama et régénère l'environnement (`environment` est alors neuf). */
   setBackground(color: ColorRepresentation): void;
+  /**
+   * Matière de la plaque (option `plate`), sans recompilation : uniforms, textures échangées, second environnement rendu
+   * dans la même cible (même texture). Sans l'option : erreur.
+   */
+  setPlate(look: PlateLook): void;
   dispose(): void;
 }
 
@@ -258,7 +288,15 @@ const cellHash = (c: Node<'vec2'>, k: number) => fract(sin(dot(c, vec2(127.1 + k
  * Flaque et socle mouillé (C15) : uniformes de groupe de rendu (rayon, présence, densité des gouttelettes), matériau
  * du socle et quad de lecture. Le volume est la seule variable d'état ; tout le reste se déduit de lui.
  */
-function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>, look: PuddleLook): { puddle: Puddle; dispose(): void } {
+/** Nœuds de la plaque (option `plate`) : textures échangeables, répétition et interrupteur (0 = socle d'origine). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PN = any;
+interface PlateNodes { on: PN; repeat: PN; color: PN; roughness: PN; normal: PN }
+
+/** Force du relief des textures de la plaque (normale), sous le vernis : 1 donnait des reflets d'écran en blocs. */
+const PLATE_NORMAL_SCALE = 0.5;
+
+function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>, look: PuddleLook, plate: PlateNodes | null): { puddle: Puddle; dispose(): void } {
   // Aspect (C20) : valeurs de C15 par défaut ; les nombres sont ceux des expressions d'origine (même graphe, au bit près).
   const edgeW = look.edge ?? 0.006;
   const rimW = look.rimWidth ?? 0.012;
@@ -336,16 +374,26 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   // Socle : seule la face supérieure est mouillée (normale +y en objet). Sorties : x = W, y/z = pente, w = lueur.
   const F = fields(uv(), step(0.5, normalLocal.y)).toVar('socleFields');
   const slope = vec2(F.y, F.z);
-  socleMat.roughnessNode = mix(materialRoughness, float(wetRough), F.x);
-  socleMat.colorNode = vec3(materialColor).mul(mix(float(1), float(wetAlbedo), F.x));
+  // Plaque (option) : textures coupées par `on` (select : sans texture, valeurs d'origine au bit près).
+  let baseColor: PN = vec3(materialColor), baseRough: PN = materialRoughness, baseN: PN = normalView;
+  if (plate) {
+    const pOn = plate.on.greaterThan(0.5);
+    const pUV = uv().mul(plate.repeat);
+    baseColor = select(pOn, vec3(materialColor).mul(plate.color.sample(pUV).rgb), vec3(materialColor)).toVar('plateColor');
+    baseRough = select(pOn, materialRoughness.mul(plate.roughness.sample(pUV).g), materialRoughness).toVar('plateRough');
+    baseN = mix(normalView, normalMap(plate.normal.sample(pUV).xyz, vec2(PLATE_NORMAL_SCALE)) as PN, select(pOn, float(1), float(0))).toVar('plateNormal');
+  }
+  socleMat.roughnessNode = mix(baseRough, float(wetRough), F.x);
+  socleMat.colorNode = baseColor.mul(mix(float(1), float(wetAlbedo), F.x));
   // Reflets du film (C20, option) : intensité spéculaire mélangée sur la zone mouillée. Absente par défaut.
   if (look.specular !== undefined) socleMat.specularIntensityNode = mix(float(1), float(look.specular), F.x);
   // Normale : pente réelle de l'eau (comme src/glass/surface.ts), hors zone mouillée la normale géométrique d'origine.
   // mix et non select : select émet une branche, et `normalView` (variable du sous-bloc NORMAL) y serait assignée
   // dans un seul chemin puis lue après (piège 1, lint T42). Poids 0 : mix(a, b, 0) = a au bit près.
   const slopeN = transformNormalToView(normalize(vec3(F.y.negate(), 1, F.z.negate())));
-  socleMat.normalNode = mix(normalView, slopeN, step(float(1e-6), length(slope)));
-  if (look.coatNormal) socleMat.clearcoatNormalNode = socleMat.normalNode;
+  socleMat.normalNode = mix(baseN, slopeN, step(float(1e-6), length(slope)));
+  // Vernis : pente de l'eau seulement (la normale de la plaque reste sous le vernis, lisse comme un vrai vernis).
+  if (look.coatNormal) socleMat.clearcoatNormalNode = plate ? mix(normalView, slopeN, step(float(1e-6), length(slope))) : socleMat.normalNode;
   // Lueur du rétroéclairage : la couleur du disque porte déjà son intensité (setIntensity).
   const glow = backlightColor.mul(F.w).mul(PUDDLE_GLOW_K).toVar('puddleEmissive');
 
@@ -484,7 +532,17 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   const backlightRGB = uniform(new Vector3(...new Color(BACKLIGHT_COLOR).toArray())).setGroup(renderGroup);
   // Flaque et socle mouillé (C15) : roughnessNode, colorNode, normalNode du socle ; lueur du rétroéclairage dans l'eau.
   // Flaque vide = rendu inchangé.
-  const puddleKit = createPuddle(socleMat, backlightRGB, opts.puddle ?? {});
+  // Plaque (option) : textures 1×1 neutres tant que `setPlate` n'en donne pas (et `on` = 0 : elles ne servent pas).
+  const neutral = (r: number, g: number, b: number): DataTexture => {
+    const t = new DataTexture(new Uint8Array([r, g, b, 255]), 1, 1);
+    t.needsUpdate = true;
+    return t;
+  };
+  const plateNodes: PlateNodes | null = opts.plate ? {
+    on: uniform(0), repeat: uniform(1),
+    color: texture(neutral(255, 255, 255)), roughness: texture(neutral(255, 255, 255)), normal: texture(neutral(128, 128, 255)),
+  } : null;
+  const puddleKit = createPuddle(socleMat, backlightRGB, opts.puddle ?? {}, plateNodes);
   const diskMat = new MeshBasicNodeMaterial({ colorNode: backlightColor });
   const disk = new Mesh(new CircleGeometry(backlightRadius, 96), diskMat);
   disk.name = 'backlight';
@@ -515,7 +573,9 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   // Second environnement (envBoxes) : boîtes en plus et socle noir, que l'objet posé dessus reflète vers le bas (sans lui,
   // le bas d'un verre lisse refléterait le sol rose du cyclorama).
   let envTarget: RenderTarget | null = null;
-  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false, cycGain = 1): RenderTarget => {
+  /** Couleur du socle dans le second environnement (null : celle du matériau). */
+  let socleEnvColor: Color | null = null;
+  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false, cycGain = 1, into: RenderTarget | null = null): RenderTarget => {
     const env = new Scene();
     env.background = new Color(0x000000);
     const envMats: Material[] = [];
@@ -523,7 +583,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     envMats.push(cycEnvMat);
     env.add(new Mesh(cycGeo, cycEnvMat));
     if (withSocle) {
-      const socleEnvMat = new MeshBasicNodeMaterial({ color: socleMat.color.clone() });
+      const socleEnvMat = new MeshBasicNodeMaterial({ color: (socleEnvColor ?? socleMat.color).clone() });
       envMats.push(socleEnvMat);
       const s = new Mesh(socleGeo, socleEnvMat);
       s.position.y = SOCLE_HEIGHT / 2;
@@ -543,7 +603,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       m.lookAt(0, targetY, 0);
       env.add(m);
     }
-    const rt = pmrem.fromScene(env, 0, 0.1, 100, { size: 256, position: new Vector3(0, targetY, 0) });
+    const rt = pmrem.fromScene(env, 0, 0.1, 100, { size: 256, position: new Vector3(0, targetY, 0), ...(into ? { renderTarget: into } : {}) });
     for (const m of envMats) m.dispose();
     return rt;
   };
@@ -563,17 +623,28 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     socleTop: SOCLE_TOP,
     targetY,
     setBackground(color: ColorRepresentation) {
+      // Environnements rendus dans leurs cibles : mêmes textures, les matériaux qui les lisent ne se recompilent pas.
       cycMat.color.set(color);
-      const old = envTarget;
-      envTarget = buildEnvironment();
-      stage.environment = envTarget.texture;
-      old?.dispose();
-      if (hiTarget) {
-        const oldHi = hiTarget;
-        hiTarget = buildEnvironment(extraBoxes, true, hiCycGain);
-        stage.highlightEnvironment = hiTarget.texture;
-        oldHi.dispose();
+      if (envTarget) buildEnvironment([], false, 1, envTarget);
+      if (hiTarget) buildEnvironment(extraBoxes, true, hiCycGain, hiTarget);
+    },
+    setPlate(look: PlateLook) {
+      if (!plateNodes) throw new Error('setPlate : socle créé sans l’option plate');
+      socleMat.color.set(look.color);
+      socleMat.roughness = look.roughness;
+      socleMat.metalness = look.metalness;
+      socleMat.clearcoat = Math.max(1e-3, look.clearcoat);
+      socleMat.clearcoatRoughness = look.clearcoatRoughness;
+      plateNodes.on.value = look.maps ? 1 : 0;
+      plateNodes.repeat.value = look.repeat;
+      if (look.maps) {
+        plateNodes.color.value = look.maps.color;
+        plateNodes.roughness.value = look.maps.roughness;
+        plateNodes.normal.value = look.maps.normal;
       }
+      // Reflet de la plaque dans le verre : second environnement rendu dans la même cible (le verre garde sa texture).
+      socleEnvColor = new Color(look.envColor);
+      if (hiTarget) buildEnvironment(extraBoxes, true, hiCycGain, hiTarget);
     },
     dispose() {
       envTarget?.dispose();

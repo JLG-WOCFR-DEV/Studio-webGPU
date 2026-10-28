@@ -888,6 +888,37 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   luminance 47,9 → 49,0 ; plan 3 inchangé (2,45). Coût dans le bruit de mesure (6,4 ms par image en 1280 × 720 avec ou
   sans grain). Sans l'option (lab, `?c18`), le graphe du verre est celui de T82. Lisser la rugosité des reflets dans
   les microgouttelettes (eau lisse) n'a rien changé de visible : pas retenu.
+- **Modèles de bouteille** (T85, `createBottle({ model })`, `?modele=…`) : `studio` (défaut de la page) garde le corps
+  de C9 mais prend une épaule plus courte, un goulot conique plus large et une bague de verre (bague de transfert, lèvre
+  ronde) aux proportions d'une bague couronne de 26 mm, coiffée d'une capsule couronne : dessus plat légèrement bombé
+  avec un anneau imprimé, jupe courte à 21 plis (pli `signe(c)·|c|^0,6`, crêtes larges, creux francs) qui s'évase vers
+  le bas, bord roulé et festonné. L'ancienne capsule était un cylindre cannelé aussi haut que large. `c9` est la bouteille
+  d'origine (lab, banc, page `?c18`). Quatre silhouettes viennent de « Wine Bottles 01 » (Poly Haven, CC0) :
+  `tools/silhouettes.mjs` coupe chaque maillage en tranches horizontales (rayon extérieur maximal des intersections
+  triangle-plan) et écrit `src/studio/silhouettes.ts` ; la page refait un tour (LatheGeometry, mêmes UV) avec un fond
+  rentrant, et une capsule de surbouchage en feuille métallisée. Seules les silhouettes sont reprises : le verre, le
+  liquide, l'étiquette, le givre et les bulles restent ceux du studio, l'étiquette descend sous l'épaule sur les
+  bouteilles à corps court. `node tools/studio-models-shot.mjs` écrit `shots/studio-modeles.png`.
+- **Options du panneau** (T84) : bouton « Réglages » de la bande LIVE STUDIO. Modèle (recharge la page), plaque, lumière
+  (intensité du soleil et des boîtes, direction du soleil, teinte, ambiance = intensité de l'environnement), affichage de
+  la buée et du givre, et des gouttes. Les deux interrupteurs sont des masques au fragment (`WetGlass({ show: true })`,
+  entrée `show` de la surface) : la simulation continue, réafficher montre l'état courant. Plaques : laque noire
+  (d'origine), laque blanche, marbre, bois, béton, acier brossé ; textures 1k de Poly Haven (CC0 : Marble 01, Wood
+  Table 001, Concrete Floor Worn 001) dans `assets/plaques`, copiées dans `dist/plaques`, échangées sans recompilation
+  (`createStage({ plate: true })`, `Stage.setPlate`) ; le reflet de la plaque dans le verre suit (second environnement
+  rendu dans la même cible). Le relief des textures reste sous le vernis, à demi-force : à pleine force sur le vernis,
+  les reflets d'écran faisaient des blocs. L'état du panneau est écrit dans l'adresse (`givre`, `co2`, `retro`, `lum`,
+  `dir`, `teinte`, `amb`, `buee`, `gouttes`, `plaque`). La page `?c18` garde les graphes d'avant (pas de masque, plaque
+  fixe).
+- **Panneau Moteur** (T86) : bouton « Moteur » de la bande, volet à droite (`src/studio/engine.ts`, sur le mini-framework
+  du banc `src/lab/ui.ts`). Sept sections : verre (IOR, dispersion, épaisseur, rugosité, reflets, teinte, atténuation,
+  échantillons, passe arrière), liquide et mousse, diffusion, buée et gouttes (paramètres de `WetGlass`), lumière et
+  caustiques (élévation du soleil, douceur de l'ombre PCSS, caustiques), décor et étiquette (fond, flaque, encre), image
+  (étages du pipeline, profondeur de champ, bloom, exposition, tone mapping). Chaque contrôle lit sa valeur sur la scène :
+  ouvrir le panneau ne change pas l'image. Tout est en uniforms, sauf les étages d'image, le tone mapping et les
+  échantillons (recompilation, rendu direct en attendant). `Stage.setBackground` re-rend désormais les environnements dans
+  leurs cibles (mêmes textures, pas de recompilation des matériaux qui les lisent) ; `setBacklight` ne touche plus que la
+  source de la diffusion. Réglages de session (non gardés dans l'adresse) ; « Valeurs d'origine » recharge la page.
 - **Neutralité** (T79) : à `foamTopAmount` 0, le graphe rend au bit près comme sans le terme ; `glint` vaut 1 par défaut
   (`WET_DEFAULTS`) ; les options de `createStage` ont pour défauts les constantes de C15. Le lab est inchangé.
 - **Coût** (page, Chrome 155, mesures alternées) : +0,4 ms environ en 1440p et en 4K (4K : 2,0 à 2,6 ms contre 1,6 à

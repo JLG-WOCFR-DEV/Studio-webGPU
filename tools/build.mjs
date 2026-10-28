@@ -52,6 +52,9 @@ const spage = (base) => stpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!-
 fs.writeFileSync('dist/studio.html', spage('/node_modules/three'));
 fs.writeFileSync('dist/studio-artifact.html', spage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
 console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');
+// Textures de la plaque (Poly Haven, CC0) : chargées par la page Studio à la demande (src/studio/plates.ts).
+fs.mkdirSync('dist/plaques', { recursive: true });
+for (const f of fs.readdirSync('assets/plaques')) if (f.endsWith('.jpg')) fs.copyFileSync(`assets/plaques/${f}`, `dist/plaques/${f}`);
 
 // Page typographie en cartes volantes (C19) → dist/type.html (three local, tests et captures) et dist/type-artifact.html (CDN).
 // Polices Google chargées à l'exécution (balise <link> du modèle) : aucun fichier de police dans le dépôt.

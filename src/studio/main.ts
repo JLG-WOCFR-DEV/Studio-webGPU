@@ -5,6 +5,9 @@
 import { WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, ACESFilmicToneMapping } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildBottleScene, STUDIO_DEFAULTS, STUDIO_DEFAULTS_C18, STUDIO_REFLETS_NETS, type BottleScene, type StudioSettings } from './assemble.js';
+import { BOTTLE_MODELS, createBottle, type BottleModel } from './bottle.js';
+import { PLATES, plateLook, type PlateId } from './plates.js';
+import { mountEnginePanel } from './engine.js';
 
 // ============================================================================ chorégraphie
 /** Boucle de la chorégraphie (s) et durée d'un plan (8 plans). */
@@ -83,11 +86,55 @@ const base: StudioSettings = qs.has('c18') ? STUDIO_DEFAULTS_C18 : STUDIO_DEFAUL
 const base1: StudioSettings = qs.has('nette') ? { ...base, ...STUDIO_REFLETS_NETS } : base;
 const base2: StudioSettings = qs.has('noenvbox') ? { ...base1, envBoxes: [] } : base1;
 // ?nograin : sans le givre fin (graphe du verre de T82 ; test T83).
-const settings: StudioSettings = qs.has('nograin') ? { ...base2, wet: { ...base2.wet, grain: 0 } } : base2;
+const base3: StudioSettings = qs.has('nograin') ? { ...base2, wet: { ...base2.wet, grain: 0 } } : base2;
+// ?modele=… : modèle de bouteille (src/studio/bottle.ts) ; les autres réglages du panneau sont lus plus bas.
+const qModel = qs.get('modele') as BottleModel | null;
+const settings: StudioSettings = qModel && BOTTLE_MODELS.includes(qModel) ? { ...base3, model: qModel } : base3;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, { ssr: !qs.has('nossr'), settings });
 
 // ---------------------------------------------------------------- réglages en direct
-const S = { frost: settings.frost, co2: settings.co2, backlight: settings.backlight };
+// État du panneau, lu dans l'adresse (givre, co2, retro, lum, dir, teinte, amb, buee, gouttes, plaque) et réécrit à
+// chaque changement : un rechargement (changement de modèle) ou un lien partagé retrouve la même scène.
+const num = (k: string, d: number, lo: number, hi: number): number => {
+  const v = Number(qs.get(k));
+  return qs.has(k) && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
+};
+const qPlate = qs.get('plaque') as PlateId | null;
+const S = {
+  frost: num('givre', settings.frost, 0, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
+  light: num('lum', 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', 1, 0, 2),
+  fog: qs.get('buee') !== '0', drops: qs.get('gouttes') !== '0',
+  plate: (qPlate && qPlate in PLATES ? qPlate : 'laque') as PlateId,
+};
+/** Clés de l'adresse et valeur par défaut (une valeur égale au défaut n'est pas écrite). */
+const URL_KEYS: [string, () => string, string][] = [
+  ['givre', () => String(S.frost), String(settings.frost)], ['co2', () => String(S.co2), String(settings.co2)],
+  ['retro', () => String(S.backlight), String(settings.backlight)], ['lum', () => String(S.light), '1'],
+  ['dir', () => String(S.azimuth), String(settings.sun.az)], ['teinte', () => String(S.warmth), '0'], ['amb', () => String(S.ambient), '1'],
+  ['buee', () => (S.fog ? '1' : '0'), '1'], ['gouttes', () => (S.drops ? '1' : '0'), '1'], ['plaque', () => S.plate, 'laque'],
+];
+function saveState(): void {
+  const q = new URLSearchParams(location.search);
+  for (const [k, get, def] of URL_KEYS) { const v = get(); if (v === def) q.delete(k); else q.set(k, v); }
+  const str = q.toString();
+  history.replaceState(null, '', str ? '?' + str : location.pathname);
+}
+bs.setCO2(S.co2);
+bs.setBacklight(S.backlight);
+bs.setLight({ intensity: S.light, azimuth: S.azimuth, warmth: S.warmth });
+bs.setAmbient(S.ambient);
+if (settings.liveOptions) bs.setShow(S.fog, S.drops);
+/** Plaque : textures chargées à la demande (la dernière demande gagne). */
+let plateReq = 0;
+async function applyPlate(id: PlateId): Promise<void> {
+  if (!settings.liveOptions) return;
+  const req = ++plateReq;
+  try {
+    const look = await plateLook(id);
+    if (req === plateReq) bs.setPlate(look);
+  } catch (e) { console.warn('Plaque « ' + id + ' » indisponible : ' + (e as Error).message); }
+}
+const platePending = applyPlate(S.plate);
 let simT = 0;
 /** Fin de la suspension de la chorégraphie (s simulées) ; −1 = jamais suspendue. */
 let suspendedUntil = -1;
@@ -158,24 +205,83 @@ const sliders: Slider[] = [
   { id: 'frost', value: () => S.frost, set: (v) => { S.frost = v; }, fmt: (v) => `${Math.round(v * 100)} %` },
   { id: 'co2', value: () => S.co2, set: (v) => { S.co2 = v; bs.setCO2(v); }, fmt: (v) => `${Math.round(v * 100)} %` },
   { id: 'backlight', value: () => S.backlight, set: (v) => { S.backlight = v; bs.setBacklight(v); }, fmt: (v) => v.toFixed(2) },
+  { id: 'light', value: () => S.light, set: (v) => { S.light = v; bs.setLight({ intensity: v }); }, fmt: (v) => v.toFixed(2) },
+  { id: 'azimuth', value: () => S.azimuth, set: (v) => { S.azimuth = v; bs.setLight({ azimuth: v }); }, fmt: (v) => (Math.round(v) + '°').replace('-', '−') },
+  { id: 'warmth', value: () => S.warmth, set: (v) => { S.warmth = v; bs.setLight({ warmth: v }); },
+    fmt: (v) => (Math.abs(v) < 0.02 ? 'neutre' : v > 0 ? 'chaude ' + Math.round(v * 100) + ' %' : 'froide ' + Math.round(-v * 100) + ' %') },
+  { id: 'ambient', value: () => S.ambient, set: (v) => { S.ambient = v; bs.setAmbient(v); }, fmt: (v) => v.toFixed(2) },
 ];
 for (const sl of sliders) {
   const input = document.getElementById(`c-${sl.id}`) as HTMLInputElement;
   const out = document.getElementById(`v-${sl.id}`) as HTMLOutputElement;
   const paint = (): void => {
     out.textContent = sl.fmt(sl.value());
-    input.style.setProperty('--t', String(Number(input.value) / Number(input.max)));
+    const lo = Number(input.min), hi = Number(input.max);
+    input.style.setProperty('--t', String((Number(input.value) - lo) / (hi - lo)));
   };
   input.value = String(sl.value());
   paint();
-  input.addEventListener('input', () => { sl.set(Number(input.value)); paint(); suspend(); });
+  input.addEventListener('input', () => { sl.set(Number(input.value)); paint(); suspend(); saveState(); if (!engineEl.hidden) engine.refresh(); });
 }
+
+// ---------------------------------------------------------------- tiroir des réglages (modèle, plaque, lumière, surface)
+const MODEL_LABELS: Record<BottleModel, string> = {
+  studio: 'Soda, capsule couronne', c9: 'Soda d’origine (C9)', bordelaise: 'Bordelaise', alsacienne: 'Alsacienne',
+  bourguignonne: 'Bourguignonne', champenoise: 'Champenoise',
+};
+const more = document.getElementById('more') as HTMLButtonElement;
+const opts = document.getElementById('opts') as HTMLElement;
+more.addEventListener('click', () => {
+  const open = opts.hidden;
+  opts.hidden = !open;
+  more.setAttribute('aria-expanded', String(open));
+});
+const modelSel = document.getElementById('o-model') as HTMLSelectElement;
+for (const m of BOTTLE_MODELS) modelSel.add(new Option(MODEL_LABELS[m], m, false, m === settings.model));
+modelSel.addEventListener('change', () => {
+  // Nouvelle géométrie : la scène entière est reconstruite (rechargement, l'état reste dans l'adresse).
+  saveState();
+  const q = new URLSearchParams(location.search);
+  q.set('modele', modelSel.value);
+  location.search = q.toString();
+});
+const plateSel = document.getElementById('o-plate') as HTMLSelectElement;
+for (const [id, def] of Object.entries(PLATES)) plateSel.add(new Option(def.label, id, false, id === S.plate));
+plateSel.addEventListener('change', () => { S.plate = plateSel.value as PlateId; void applyPlate(S.plate); saveState(); });
+const fogChk = document.getElementById('o-fog') as HTMLInputElement, dropsChk = document.getElementById('o-drops') as HTMLInputElement;
+fogChk.checked = S.fog; dropsChk.checked = S.drops;
+const onShow = (): void => { S.fog = fogChk.checked; S.drops = dropsChk.checked; bs.setShow(S.fog, S.drops); saveState(); };
+fogChk.addEventListener('change', onShow);
+dropsChk.addEventListener('change', onShow);
+if (!settings.liveOptions) {
+  // Page C18 : graphes d'avant les options ; plaque et surface ne sont pas réglables.
+  plateSel.disabled = true; fogChk.disabled = true; dropsChk.disabled = true;
+}
+
+// ---------------------------------------------------------------- panneau Moteur (tous les réglages du rendu)
+const engineBtn = document.getElementById('engine-btn') as HTMLButtonElement;
+const engineEl = document.getElementById('engine') as HTMLElement;
+const engine = mountEnginePanel(document.getElementById('engine-body') as HTMLElement, {
+  bs, renderer, ssr: !qs.has('nossr'), onChange: suspend,
+});
+function showEngine(open: boolean): void {
+  engineEl.hidden = !open;
+  engineBtn.setAttribute('aria-expanded', String(open));
+  document.body.classList.toggle('engine-open', open);
+  if (open) engine.refresh();
+}
+engineBtn.addEventListener('click', () => showEngine(engineEl.hidden));
+(document.getElementById('engine-close') as HTMLButtonElement).addEventListener('click', () => { showEngine(false); engineBtn.focus(); });
+// Valeurs d'origine : la page rechargée reprend les réglages de assemble.ts (ceux du tiroir restent dans l'adresse).
+(document.getElementById('engine-reset') as HTMLButtonElement).addEventListener('click', () => location.reload());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !engineEl.hidden) { showEngine(false); engineBtn.focus(); } });
 
 // ---------------------------------------------------------------- démarrage
 status.textContent = 'Compilation des shaders…';
 status.hidden = false;
 step(0);
 await renderer.compileAsync(scene, camera);
+await platePending;
 await bs.prepare();
 status.hidden = true;
 document.documentElement.dataset.ready = '1';
@@ -217,6 +323,33 @@ const ctx = {
   sliders(): { id: string; value: number; text: string }[] {
     return sliders.map((s) => ({ id: s.id, value: s.value(), text: (document.getElementById(`v-${s.id}`) as HTMLOutputElement).textContent ?? '' }));
   },
+  /** Modèles de bouteille disponibles. */
+  models: BOTTLE_MODELS,
+  /**
+   * Géométrie d'un modèle (test T85), en mètres : profil (rayon sur l'axe aux deux bouts), haut du verre, capsule (bas et
+   * haut), remplissage, et rayon minimal sur la hauteur de l'étiquette rapporté au rayon maximal.
+   */
+  bottleInfo(m: BottleModel) {
+    const b = createBottle({ scale: 4, model: m });
+    b.cap.computeBoundingBox();
+    const box = b.cap.boundingBox!, prof = b.profile;
+    const rmax = Math.max(...prof.map((p) => p.x));
+    const top = b.labelBottom + 0.15;
+    const onLabel = prof.filter((p) => p.y >= b.labelBottom && p.y <= top).map((p) => p.x);
+    const info = {
+      modele: m, hauteur: b.height, axeBas: prof[0]!.x, axeHaut: prof[prof.length - 1]!.x, verreHaut: Math.max(...prof.map((p) => p.y)),
+      capBas: box.min.y, capHaut: box.max.y, remplissage: b.liquid.fillHeight, etiquetteBas: b.labelBottom,
+      etiquette: +(Math.min(...onLabel) / rmax).toFixed(4),
+    };
+    b.glass.dispose(); b.cap.dispose();
+    return info;
+  },
+  /** État du panneau (curseurs, lumière, plaque, affichage de la surface). */
+  state(): typeof S { return { ...S }; },
+  /** Plaque (attend le chargement des textures). */
+  async setPlate(id: PlateId): Promise<void> { S.plate = id; plateSel.value = id; await applyPlate(id); },
+  /** Panneau Moteur : ouverture et relecture des valeurs (tests). */
+  engine: { show: showEngine, refresh: () => engine.refresh(), get panel() { return engine.panel; } },
   /** Dimensions du tampon de rendu. */
   drawing(): [number, number] { const v = renderer.getDrawingBufferSize(new Vector2()); return [v.x, v.y]; },
 };

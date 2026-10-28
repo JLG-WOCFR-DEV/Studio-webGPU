@@ -1795,7 +1795,8 @@ const c20Helpers = () => {
   // La mousse seule, aussi pour les reflets : page ?nette (boîte nette d'avant T82). Les boîtes à diffuseur se reflètent
   // sur l'épaule et éclaircissent le disque (Y 112 → 143, S 0,72 → 0,21 : disque beige), ce qui n'est pas la mousse.
   const avant = await mesure('&c18');
-  const apres = await mesure('&nette');
+  // Même géométrie des deux côtés (C9) : la page ouvre maintenant le modèle studio (goulot et capsule différents, T85).
+  const apres = await mesure('&nette&modele=c9');
   const pct = (a, b) => +((b - a) / a * 100).toFixed(1);
   const ok = apres.Y <= avant.Y && apres.Y >= 0.5 * avant.Y
     && apres.S <= 0.55 * avant.S
@@ -1953,7 +1954,9 @@ const c20Helpers = () => {
     const centre = +((L[4] + L[5] + L[6] + L[7] + L[8]) / 5).toFixed(1);
     return { ...r, centre, marche: +marche.toFixed(1) };
   };
-  const doux = await mesure(''), nette = await mesure('&nette');
+  // Géométrie de C9 des deux côtés : la bande touche l'épaule, que le modèle studio (défaut de la page depuis T85) dessine
+  // autrement (bord gauche 172 → 186) ; le test mesure les reflets, pas le profil.
+  const doux = await mesure('&modele=c9'), nette = await mesure('&nette&modele=c9');
   const ok = doux.fogSheen > 0 && nette.fogSheen < 0
     && doux.corps.S >= nette.corps.S + 0.05 && doux.centre >= 1.4 * nette.centre && doux.marche <= 0.8 * nette.marche
     && doux.goulotS <= nette.goulotS + 0.03;
@@ -2008,6 +2011,173 @@ const c20Helpers = () => {
     && avec.loin.D <= 1.15 * sans.loin.D;
   rec('T83', 'Givre fin : détail du gros plan du corps × 1,8 au moins par rapport à ?nograin, luminance à ± 8 % ; plan 3 (grain éteint sous ~2 px par cellule) : détail ≤ × 1,15 ; page ?c18 sans grain',
     ok, { avec, sans, c18 });
+}
+
+// T84 — options du panneau (page normale) : masques de la buée et des gouttes, plaque, lumière, état dans l'adresse.
+// Gros plan du corps (région de T83) : couper la buée ou les gouttes change l'image (|ΔY| moyen par pixel ≥ 2 × le bruit
+// entre deux prises identiques, ~2 : TRAA, caustiques), les rétablir rend sa luminance moyenne (± 1 %). Plan large : la
+// plaque en bois change la couleur moyenne du socle à droite de la bouteille (≥ 6 sur 255) et la laque la rend (≤ 1). Lumière : intensité 0 assombrit l'image (Y ≤ 0,85 × ), teinte chaude augmente R/B
+// (+ 3 % au moins), direction : le soleil tourne (position) et l'ombre est redemandée. Page ?c18 : pas de masque, plaque
+// non réglable.
+{
+  const { browser, page } = await open({ w: 480, h: 540, qs: C20_QS, file: 'studio.html' });
+  const r = await page.evaluate(async () => {
+    const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+    S.advance(20, 1 / 30);
+    const shot = async (p, t, n = 12) => {
+      S.seek(9.4);
+      S.camera.position.set(...p); S.controls.target.set(...t); S.camera.lookAt(...t);
+      B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+      for (let k = 0; k < n; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 20)); }
+      const im = await window.__readCanvas();
+      return { w: im.w, h: im.h, b: atob(im.b64) };
+    };
+    const region = (im, fx0, fx1, fy0, fy1) => {
+      const x0 = Math.floor(fx0 * im.w), x1 = Math.floor(fx1 * im.w), y0 = Math.floor(fy0 * im.h), y1 = Math.floor(fy1 * im.h);
+      const px = [];
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * im.w + x) * 4; px.push([im.b.charCodeAt(i), im.b.charCodeAt(i + 1), im.b.charCodeAt(i + 2)]); }
+      return px;
+    };
+    const Y = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const dY = (a, b) => +(a.reduce((s, c, i) => s + Math.abs(Y(c) - Y(b[i])), 0) / a.length).toFixed(2);
+    const mean = (a) => [0, 1, 2].map((k) => a.reduce((s, c) => s + c[k], 0) / a.length);
+    const dRGB = (a, b) => { const m = mean(a), n = mean(b); return +Math.max(...[0, 1, 2].map((k) => Math.abs(m[k] - n[k]))).toFixed(2); };
+    const set = (id, v) => { const el = document.getElementById(id); el.type === 'checkbox' ? (el.checked = v) : (el.value = String(v)); el.dispatchEvent(new Event(el.type === 'checkbox' ? 'change' : 'input')); };
+    const PROCHE = [[0.12, 0.5, 0.42], [0, 0.46, 0]], LARGE = [[2.7, 1.55, 3.8], [0, 0.5, 0]];
+    const corps = async (n) => region(await shot(...PROCHE, n), 0.156, 0.854, 0.8, 0.97);
+    // socle à droite de la bouteille, hors du reflet de la boîte gauche (plan large, image 480 × 540)
+    const socle = async () => region(await shot(...LARGE), 0.6, 0.85, 0.62, 0.72);
+    const yMean = async () => { const im = await shot(...LARGE); const a = region(im, 0, 1, 0, 1); return a.reduce((s, c) => s + Y(c), 0) / a.length; };
+    const ref = await corps(30), ref2 = await corps(30);   // deux prises identiques : bruit de prise à prise
+    set('o-fog', false); const sansBuee = await corps();
+    set('o-fog', true); set('o-drops', false); const sansGouttes = await corps();
+    set('o-drops', true); const retour = await corps(30);
+    const mY = (a) => a.reduce((s, c) => s + Y(c), 0) / a.length;
+    const masques = {
+      bruit: dY(ref2, ref), sansBuee: dY(sansBuee, ref2), sansGouttes: dY(sansGouttes, ref2),
+      retour: +Math.abs(mY(retour) / mY(ref2) - 1).toFixed(4), show: B.wet.inputs.show.value.toArray(),
+    };
+    const s0 = await socle();
+    document.getElementById('o-plate').value = 'bois'; document.getElementById('o-plate').dispatchEvent(new Event('change'));
+    await S.setPlate('bois'); const bois = await socle();
+    const adresse = location.search;
+    await S.setPlate('laque'); const laque = await socle();
+    const plaque = { bois: dRGB(bois, s0), laque: dRGB(laque, s0), adresse };
+    const y1 = await yMean();
+    set('c-light', 0); const y0 = await yMean(); set('c-light', 1);
+    const rb = async () => { const m = mean(region(await shot(...LARGE), 0, 1, 0, 1)); return m[0] / m[2]; };
+    const rb0 = await rb(); set('c-warmth', 1); const rb1 = await rb(); set('c-warmth', 0);
+    const p0 = B.key.position.toArray(); B.key.shadow.needsUpdate = false;
+    set('c-azimuth', 40);
+    const lumiere = { y1: +y1.toFixed(1), y0: +y0.toFixed(1), rb0: +rb0.toFixed(4), rb1: +rb1.toFixed(4), p0, p1: B.key.position.toArray(), ombre: B.key.shadow.needsUpdate };
+    return { masques, plaque, lumiere };
+  });
+  await browser.close();
+  const { browser: b18, page: p18 } = await open({ w: 320, h: 180, qs: C20_QS + '&c18', file: 'studio.html' });
+  const c18 = await p18.evaluate(() => ({ show: 'show' in window.__studio.bs.wet.inputs, plaque: document.getElementById('o-plate').disabled }));
+  await b18.close();
+  const M = r.masques, P = r.plaque, L = r.lumiere;
+  const tourne = Math.hypot(L.p1[0] - L.p0[0], L.p1[2] - L.p0[2]) > 1;
+  const ok = M.sansBuee >= 2 * M.bruit && M.sansGouttes >= 2 * M.bruit && M.retour <= 0.01 && M.show[0] === 1 && M.show[1] === 1
+    && P.bois >= 6 && P.laque <= 1 && /plaque=bois/.test(P.adresse)
+    && L.y0 <= 0.85 * L.y1 && L.rb1 >= 1.03 * L.rb0 && tourne && L.ombre && !c18.show && c18.plaque;
+  rec('T84', 'Options du panneau : buée et gouttes masquables (image changée, puis rendue), plaque en bois puis laque, lumière (intensité, teinte, direction), état dans l’adresse ; page ?c18 sans options',
+    ok, { ...r, c18 });
+}
+
+// T85 — modèles de bouteille : les six modèles se construisent (profil fermé sur l'axe aux deux bouts, capsule au-dessus du
+// haut du corps et coiffant le goulot, remplissage sous la capsule, étiquette sur la partie droite du corps : rayon ≥ 95 %
+// du maximum sur toute sa hauteur) ; la page ?modele=champenoise se charge sans erreur et rend une image non plate.
+{
+  const { browser, page, logs } = await open({ w: 480, h: 540, qs: C20_QS + '&modele=champenoise', file: 'studio.html' });
+  const r = await page.evaluate(async () => {
+    const S = window.__studio, q = S.renderer.backend.device.queue;
+    S.advance(2, 1 / 30); S.render(); await q.onSubmittedWorkDone();
+    const im = await window.__readCanvas(); const bin = atob(im.b64);
+    const cols = new Set(); for (let i = 0; i < bin.length; i += 4 * 97) cols.add(bin.slice(i, i + 3));
+    return { modele: S.bs.bottle.model, couleurs: cols.size, infos: S.models.map((m) => S.bottleInfo(m)) };
+  });
+  await browser.close();
+  const erreurs = logs.filter((l) => /pageerror|\[error\]/.test(l));
+  const bons = r.infos.map((b) => b.axeBas < 1e-6 && b.axeHaut < 1e-6 && b.capBas > 0.6 * b.hauteur && b.capHaut >= b.verreHaut
+    && b.remplissage < b.capBas && b.etiquette >= 0.95);
+  rec('T85', 'Modèles de bouteille : six modèles (profil fermé, capsule sur le goulot, remplissage sous la capsule, étiquette sur le corps droit) ; page ?modele=champenoise sans erreur',
+    bons.every(Boolean) && r.modele === 'champenoise' && r.couleurs > 8 && erreurs.length === 0, { ...r, bons, erreurs: erreurs.slice(0, 3) });
+}
+
+// T86 — panneau Moteur (page normale) : sept sections et au moins 50 contrôles, lus sur la scène. Ouvrir le panneau et
+// relire toutes les valeurs ne change pas l'image (luminance moyenne du plan large à ± 1 %). Contrôles manipulés par
+// l'interface (événements input/change) : couleur du liquide bleue (B/R du corps × 1,5 au moins), exposition × 2 (Y
+// × 1,15 au moins), élévation du soleil (soleil plus haut, ombre redemandée), bloom coupé (étage retiré, pipeline
+// recompilé), fond vert (même texture d'environnement, sans recompilation) ; le rétroéclairage du bas de page garde la
+// diffusion réglée dans le panneau.
+{
+  const { browser, page, logs } = await open({ w: 480, h: 540, qs: C20_QS, file: 'studio.html' });
+  const r = await page.evaluate(async () => {
+    const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
+    S.advance(20, 1 / 30);
+    const shot = async (p, t, n = 12) => {
+      S.seek(9.4);
+      S.camera.position.set(...p); S.controls.target.set(...t); S.camera.lookAt(...t);
+      B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+      for (let k = 0; k < n; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 20)); }
+      const im = await window.__readCanvas();
+      return { w: im.w, h: im.h, b: atob(im.b64) };
+    };
+    const region = (im, fx0, fx1, fy0, fy1) => {
+      const x0 = Math.floor(fx0 * im.w), x1 = Math.floor(fx1 * im.w), y0 = Math.floor(fy0 * im.h), y1 = Math.floor(fy1 * im.h);
+      const m = [0, 0, 0]; let n = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * im.w + x) * 4; for (let k = 0; k < 3; k++) m[k] += im.b.charCodeAt(i + k); n++; }
+      return m.map((v) => v / n);
+    };
+    const Y = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const PROCHE = [[0.12, 0.5, 0.42], [0, 0.46, 0]], LARGE = [[2.7, 1.55, 3.8], [0, 0.5, 0]];
+    const large = async (n) => region(await shot(...LARGE, n), 0, 1, 0, 1);
+    const corps = async () => region(await shot(...PROCHE), 0.156, 0.854, 0.8, 0.97);
+    const fond = async () => region(await shot(...LARGE), 0.02, 0.2, 0.02, 0.2);
+    const rows = () => [...document.querySelectorAll('#engine-body .row')];
+    const ctl = (label) => rows().find((el) => el.querySelector('.lbl')?.textContent === label)?.querySelector('input');
+    const set = (label, v) => {
+      const el = ctl(label);
+      if (el.type === 'checkbox') { el.checked = v; el.dispatchEvent(new Event('change')); }
+      else { el.value = String(v); el.dispatchEvent(new Event('input')); }
+    };
+    const y0 = Y(await large(30));
+    S.engine.show(true); S.engine.refresh();
+    const sections = document.querySelectorAll('#engine-body .sec').length, controles = rows().length;
+    const ouvert = !document.getElementById('engine').hidden;
+    const y1 = Y(await large(30));
+    const c0 = await corps();
+    set('Couleur du liquide', '#1048c8'); const c1 = await corps(); set('Couleur du liquide', '#891f0d');
+    const e0 = Y(await large()); set('Exposition', 2); const e1 = Y(await large()); set('Exposition', 1);
+    const h0 = B.key.position.y; B.key.shadow.needsUpdate = false;
+    set('Élévation du soleil', 70);
+    const soleil = { h0: +h0.toFixed(3), h1: +B.key.position.y.toFixed(3), ombre: B.key.shadow.needsUpdate, el: B.getLight().elevation };
+    set('Bloom', false); const bloomPendant = B.image.ready;
+    for (let k = 0; k < 200 && !B.image.ready; k++) await new Promise((res) => setTimeout(res, 25));
+    const bloom = { flag: B.image.currentFlags.bloom, pendant: bloomPendant, pret: B.image.ready };
+    const env0 = B.stage.environment, hi0 = B.stage.highlightEnvironment, f0 = await fond();
+    set('Couleur du fond', '#3c8a46'); const f1 = await fond();
+    const fondR = { f0: f0.map((v) => +v.toFixed(1)), f1: f1.map((v) => +v.toFixed(1)), memeEnv: B.stage.environment === env0 && B.stage.highlightEnvironment === hi0 };
+    set('Diffusion du liquide (σs)', 0.5);
+    const rb = document.getElementById('c-backlight'); rb.value = '1.5'; rb.dispatchEvent(new Event('input'));
+    const diffusion = +B.glass.glass.scatter.liquid.value.x.toFixed(3);
+    return {
+      panneau: { sections, controles, ouvert, ecart: +Math.abs(y1 / y0 - 1).toFixed(4) },
+      liquide: { rb0: +(c0[2] / c0[0]).toFixed(3), rb1: +(c1[2] / c1[0]).toFixed(3) },
+      exposition: { y0: +e0.toFixed(1), y1: +e1.toFixed(1) }, soleil, bloom, fond: fondR, diffusion,
+    };
+  });
+  await browser.close();
+  const erreurs = logs.filter((l) => /pageerror|\[error\]/.test(l)).slice(0, 3);
+  const P = r.panneau, F = r.fond;
+  const vert = F.f1[1] - F.f1[0] > F.f0[1] - F.f0[0] + 10;
+  const ok = P.sections >= 7 && P.controles >= 50 && P.ouvert && P.ecart <= 0.01
+    && r.liquide.rb1 >= 1.5 * r.liquide.rb0 && r.exposition.y1 >= 1.15 * r.exposition.y0
+    && r.soleil.h1 > r.soleil.h0 + 1 && r.soleil.ombre && r.soleil.el === 70
+    && !r.bloom.flag && r.bloom.pret && vert && F.memeEnv && r.diffusion === 0.5 && erreurs.length === 0;
+  rec('T86', 'Panneau Moteur : sept sections, 50 contrôles au moins ; ouvert sans changer l’image ; couleur du liquide, exposition, élévation du soleil, bloom et fond réglés par l’interface ; le rétroéclairage garde la diffusion du panneau',
+    ok, { ...r, erreurs });
 }
 
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près

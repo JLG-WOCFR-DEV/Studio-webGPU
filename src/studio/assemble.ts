@@ -6,16 +6,16 @@ import {
   Color, Group, Mesh, Scene, Vector3, DirectionalLight, MeshPhysicalNodeMaterial,
   type WebGPURenderer, type PerspectiveCamera, type Texture,
 } from 'three/webgpu';
-import { add } from 'three/tsl';
+import { add, float, length, materialColor, mix, positionLocal, smoothstep, vec3 } from 'three/tsl';
 import type { Node as TslNode } from 'three/webgpu';
 import { GlassMaterial, BackdropManager, applyGlassScatter, type GlassGroup } from '../glass/index.js';
 import { WetGlass } from '../surface/WetGlass.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
 import { ImagePipeline, type ImageFlags } from '../render/pipeline.js';
-import { installPCSS } from '../render/pcssShadow.js';
-import { createBottle, type Bottle } from './bottle.js';
-import { createStage, type EnvBox, type PuddleLook, type Stage } from './stage.js';
+import { installPCSS, type PCSSHandle } from '../render/pcssShadow.js';
+import { createBottle, type Bottle, type BottleModel } from './bottle.js';
+import { createStage, type EnvBox, type PlateLook, type PuddleLook, type Stage } from './stage.js';
 import { Bubbles } from './bubbles.js';
 import { createLabelTexture, labelLayout, type LabelLayoutFull } from './label.js';
 
@@ -25,6 +25,16 @@ import { createLabelTexture, labelLayout, type LabelLayoutFull } from './label.j
  * (voile léger, gouttes nettes), mousse sans lueur forte, bulles denses, encre plus blanche, cadrages dans le décor.
  */
 export const STUDIO_DEFAULTS = {
+  /**
+   * Modèle de bouteille (src/studio/bottle.ts) : `studio`, goulot à bague et capsule couronne à plis évasés ; `c9`, la
+   * bouteille d'origine (page C18) ; quatre silhouettes de bouteilles de vin (Poly Haven, CC0).
+   */
+  model: 'studio' as BottleModel,
+  /**
+   * Options du panneau (page Studio) : masques d'affichage de la buée et des gouttes, plaque à matière interchangeable.
+   * false : graphes du verre et du socle de T83 (page C18, tests).
+   */
+  liveOptions: true as boolean,
   /** Curseurs (0–1 pour le givre et le CO₂, multiplicateur pour le rétroéclairage). */
   frost: 0.4,
   co2: 0.8,
@@ -131,6 +141,8 @@ export type StudioSettings = typeof STUDIO_DEFAULTS;
  * flaque sans aspect (valeurs de C15), reflet des gouttes à 1. Le rendu est celui de master, au bit près.
  */
 export const STUDIO_DEFAULTS_C18: StudioSettings = {
+  model: 'c9',
+  liveOptions: false,
   frost: 0.4,
   co2: 0.8,
   backlight: 1,
@@ -177,6 +189,14 @@ export const STUDIO_REFLETS_NETS: Pick<StudioSettings, 'envBoxes' | 'fogSheen' |
 const BACKLIGHT_RGB = 0xffd7a0;
 /** Capsule rouge métallisée (C9). */
 const CAP_COLOR = 0xb3121b;
+/** Couleur du soleil du studio, et teintes extrêmes du réglage « teinte » (multipliées par la couleur de base). */
+const KEY_COLOR = 0xfff4e6;
+const WARM_TINT = 0xffb877;
+const COOL_TINT = 0xb9d0ff;
+/** Capsules de surbouchage des bouteilles de vin : couleur de la feuille (linéaire, métal). */
+const SEAL_COLORS: Partial<Record<BottleModel, number>> = {
+  bordelaise: 0x4a0710, alsacienne: 0xc9a24a, bourguignonne: 0x141414, champenoise: 0xd8b25a,
+};
 
 export interface BottleSceneOptions {
   /** Taille de la carte de givre (texels, carré). */
@@ -212,6 +232,21 @@ export interface BottleScene {
   setCO2(v: number): void;
   /** Rétroéclairage (× référence) : disque, lumière de la base et diffusion dans le liquide. */
   setBacklight(v: number): void;
+  /**
+   * Lumière du studio : intensité (× réglage de la page) du soleil et des deux boîtes à lumière, azimut du soleil (degrés)
+   * et teinte (−1 froide, 0 neutre, +1 chaude). Ombres et caustiques sont recalculées.
+   */
+  setLight(o: { intensity?: number; azimuth?: number; warmth?: number; elevation?: number }): void;
+  /** Lumière du studio en cours (facteur d'intensité, azimut et élévation du soleil en degrés, teinte). */
+  getLight(): { intensity: number; azimuth: number; warmth: number; elevation: number };
+  /** Ombre douce du soleil (PCSS) : demi-angle de la source (degrés, uniform). */
+  readonly pcss: PCSSHandle;
+  /** Ambiance : intensité de l'environnement (reflets des boîtes, éclairage indirect), 1 = réglage de la page. */
+  setAmbient(v: number): void;
+  /** Affichage de la buée et du givre, et des gouttes (option liveOptions ; la simulation continue). */
+  setShow(fog: boolean, drops: boolean): void;
+  /** Matière de la plaque (option liveOptions). */
+  setPlate(look: PlateLook): void;
   /** Pas de simulation : surface mouillée, flaque et bulles. dt = 0 : état inchangé. */
   simulate(dt: number, camera: PerspectiveCamera, drawingHeight: number): void;
   /** Rendu : capture du décor, puis pipeline (ou rendu direct tant que sa compilation n'est pas finie). */
@@ -230,7 +265,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
   const stage = createStage(renderer, {
     backlightRadius: 0.10, objectHeight: 1.0, background: SET.background, cycloramaWidth: SET.cycloramaWidth, puddle: SET.puddleLook,
-    envBoxes: SET.envBoxes, envCycloramaGain: SET.envCyclorama,
+    envBoxes: SET.envBoxes, envCycloramaGain: SET.envCyclorama, plate: SET.liveOptions,
   });
   scene.add(stage.group);
   stage.backlight.setIntensity(SET.backlight);
@@ -241,7 +276,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Carte d'ombre active. L'avertissement « ShadowDepthTexture détruite » venait du premier rappel du ResizeObserver de la
   // page, qui recréait les cibles pendant la compilation (main.ts ignore désormais les redimensionnements de même taille).
   renderer.shadowMap.enabled = true;
-  const key = new DirectionalLight(0xfff4e6, SET.sun.intensity);
+  const key = new DirectionalLight(KEY_COLOR, SET.sun.intensity);
   const el = SET.sun.el * Math.PI / 180, az = SET.sun.az * Math.PI / 180;
   key.position.set(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az)).multiplyScalar(8);
   key.castShadow = true;
@@ -251,8 +286,11 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   key.shadow.camera.near = 1; key.shadow.camera.far = 20;
   key.shadow.bias = -0.0005; key.shadow.normalBias = 0.02;
   scene.add(key);
-  installPCSS(key, { halfAngleDeg: 0.27 });
+  const pcss = installPCSS(key, { halfAngleDeg: 0.27 });
   key.shadow.needsUpdate = true;
+  // Réglages de lumière du panneau (setLight) : facteurs sur les valeurs de la page.
+  const light = { intensity: 1, azimuth: SET.sun.az, warmth: 0, elevation: SET.sun.el };
+  const rectBase = stage.rectLights.map((l) => l.intensity);
 
   // Caustiques de la base et du cyclorama, lueur de la flaque dans l'eau (C15).
   const caustics = new CausticsManager(renderer, { extent: 2.6, center: new Vector3(0, 0.5, 0) });
@@ -265,7 +303,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Bouteille (C9), capsule, verre custom avec UV périodiques (couture) pour la surface mouillée (C12).
   const root = new Group();
   scene.add(root);
-  const bottle = createBottle({ scale: 4 });
+  const bottle = createBottle({ scale: 4, model: SET.model });
   const glass = new GlassMaterial({ samples: SET.glass.samples });
   glass.color.set(SET.glass.color);
   glass.roughness = SET.glass.roughness;
@@ -287,8 +325,18 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: 0.75, backsideResolutionScale: 0.5 });
   caustics.addSource(glassMesh);
 
-  const capMat = new MeshPhysicalNodeMaterial({ color: CAP_COLOR, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const seal = bottle.capKind === 'surbouchage';
+  const capMat = seal
+    ? new MeshPhysicalNodeMaterial({ color: SEAL_COLORS[bottle.model] ?? CAP_COLOR, metalness: 0.85, roughness: 0.38, clearcoat: 0.3, clearcoatRoughness: 0.2 })
+    : new MeshPhysicalNodeMaterial({ color: CAP_COLOR, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.05 });
   capMat.name = 'capsule';
+  if (bottle.model === 'studio') {
+    // Capsule couronne : anneau imprimé sur le dessus (rayon 0,041–0,044 H), plus clair, comme le cercle de la référence.
+    const H = bottle.height, r = length(positionLocal.xz).div(H);
+    const ring = smoothstep(float(0.0405), float(0.0412), r).mul(smoothstep(float(0.0436), float(0.0443), r).oneMinus());
+    const top = smoothstep(float(0.9985 * H), float(0.9995 * H), positionLocal.y);
+    capMat.colorNode = mix(materialColor, vec3(0.85, 0.62, 0.56), ring.mul(top));
+  }
   const cap = new Mesh(bottle.cap, capMat);
   cap.position.set(0, stage.socleTop, 0); cap.castShadow = true; cap.receiveShadow = true;
   root.add(cap);
@@ -319,12 +367,12 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Étiquette (C13) : marque inventée, face à l'azimut des plans de la chorégraphie.
   const decalTex: Texture = createLabelTexture();
   const labelU = (Math.atan2(0.95, 1.35) / (2 * Math.PI) + 1) % 1;
-  const label = labelLayout(bottle.profile, bottle.metersPerV, { centreU: labelU, widthM: 0.3, heightM: 0.15, yBottom: 0.36 });
+  const label = labelLayout(bottle.profile, bottle.metersPerV, { centreU: labelU, widthM: 0.3, heightM: 0.15, yBottom: bottle.labelBottom });
   glass.setDecal(decalTex, { layout: label, inkColor: new Color(...SET.ink), relief: SET.inkRelief, enabled: true });
 
   // Surface mouillée : givre et gouttes. Les coulures alimentent la flaque (C15).
   const W = SET.wet;
-  const wet = new WetGlass(renderer, glassMesh, { size: opts.wetSize ?? 1024, seed: opts.seed ?? 1234, wrapU: true, grain: W.grain > 0 });
+  const wet = new WetGlass(renderer, glassMesh, { size: opts.wetSize ?? 1024, seed: opts.seed ?? 1234, wrapU: true, grain: W.grain > 0, show: SET.liveOptions });
   Object.assign(wet.params, {
     fogTarget: 0, frost: 0, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain,
     nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale,
@@ -365,11 +413,35 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   scheduler.invalidate();
 
   return {
-    stage, bottle, caustics, glass, glassMesh, wet, bubbles, key, image, scheduler, root, label, manager, group,
+    stage, bottle, caustics, glass, glassMesh, wet, bubbles, key, image, scheduler, root, label, manager, group, pcss,
     setFrost(v) { wet.params.frost = Math.min(1, Math.max(0, v)); },
     setFog(v) { wet.params.fogTarget = Math.min(1, Math.max(0, v)); },
     setCO2(v) { bubbles.setCO2(v); },
-    setBacklight(v) { stage.backlight.setIntensity(v); applyScatterNow(v); },
+    // Seule la source de la diffusion suit le rétroéclairage : σs et g restent ceux du panneau Moteur.
+    setBacklight(v) { stage.backlight.setIntensity(v); applyGlassScatter(glass.glass, { backlight: new Color(BACKLIGHT_RGB).multiplyScalar(v) }); },
+    setLight(o) {
+      if (o.intensity !== undefined) light.intensity = Math.max(0, o.intensity);
+      if (o.azimuth !== undefined) light.azimuth = o.azimuth;
+      if (o.warmth !== undefined) light.warmth = Math.min(1, Math.max(-1, o.warmth));
+      if (o.elevation !== undefined) light.elevation = Math.min(89, Math.max(2, o.elevation));
+      const tint = (base: number): Color => {
+        const c = new Color(base), w = light.warmth;
+        return w >= 0 ? c.lerp(new Color(WARM_TINT).multiply(c), w) : c.lerp(new Color(COOL_TINT).multiply(c), -w);
+      };
+      key.intensity = SET.sun.intensity * light.intensity;
+      key.color.copy(tint(KEY_COLOR));
+      const a = light.azimuth * Math.PI / 180, e = light.elevation * Math.PI / 180;
+      key.position.set(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a)).multiplyScalar(8);
+      key.shadow.needsUpdate = true;
+      stage.rectLights.forEach((l, i) => { l.intensity = rectBase[i]! * light.intensity; l.color.copy(tint(0xffffff)); });
+    },
+    getLight() { return { ...light }; },
+    setAmbient(v) {
+      scene.environmentIntensity = Math.max(0, v);
+      glass.envMapIntensity = Math.max(0, v);
+    },
+    setShow(fog, drops) { wet.setShow(fog ? 1 : 0, drops ? 1 : 0); },
+    setPlate(look) { stage.setPlate(look); },
     simulate(dt, camera, drawingHeight) {
       const pxPerMetre = drawingHeight / (2 * Math.tan((camera.fov * Math.PI) / 360));
       bubbles.setView(camera.position, pxPerMetre);

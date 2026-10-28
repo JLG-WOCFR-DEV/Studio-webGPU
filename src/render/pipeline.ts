@@ -138,6 +138,9 @@ export class ImagePipeline {
     this.build(this.flags);
   }
 
+  /** Étages en place (null avant le premier `configure`). */
+  get currentFlags(): Readonly<Required<ImageFlags>> | null { return this.flags; }
+
   /** Sortie avant tone mapping (tests en linéaire) ou avec (affichage). */
   setOutputTransform(on: boolean): void {
     if (this.pipeline.outputColorTransform === on) return;
