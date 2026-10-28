@@ -1186,16 +1186,16 @@
         "alignementInfo": {
           "pixels": 31364,
           "rayonPx": 142.8,
-          "luminanceMoyenneRef": 0.34806,
+          "luminanceMoyenneRef": 0.34805,
           "compensationActive": {
-            "absMoyen": 0.00471,
-            "pct": 1.3531
+            "absMoyen": 0.00481,
+            "pct": 1.382
           },
           "compensationForcee0": {
-            "absMoyen": 0.005666,
-            "pct": 1.6279
+            "absMoyen": 0.00499,
+            "pct": 1.4337
           },
-          "rapport": 0.831
+          "rapport": 0.964
         }
       }
     },
@@ -1290,7 +1290,7 @@
         "pret": true,
         "statutCache": true,
         "webgpu": true,
-        "couleursDistinctes": 1280,
+        "couleursDistinctes": 1286,
         "pipeline": true,
         "reflexionsEcran": true,
         "erreurs": []
@@ -1372,11 +1372,11 @@
           "drops": 25
         },
         "apres": {
-          "gouttes1mm": 60,
-          "coulures": 11,
+          "gouttes1mm": 62,
+          "coulures": 9,
           "rayonsMm": {
-            "min": 6.48,
-            "max": 15.69
+            "min": 6.52,
+            "max": 14.12
           },
           "drops": 64
         }
@@ -1426,7 +1426,7 @@
         },
         "apres": {
           "rayon": 0.147,
-          "refletsNets": 238
+          "refletsNets": 235
         }
       }
     },
@@ -1448,12 +1448,12 @@
         "avec": {
           "rugosite": 0.04,
           "secondEnv": true,
-          "bande": 145.8
+          "bande": 145.9
         },
         "sans": {
           "rugosite": 0.04,
           "secondEnv": false,
-          "bande": 71.2
+          "bande": 72.5
         },
         "c18": {
           "secondEnv": false,
@@ -1521,27 +1521,209 @@
       "detail": {
         "avec": {
           "proche": {
-            "Y": 49,
-            "D": 2.24
+            "Y": 48.3,
+            "D": 2.21
           },
           "loin": {
-            "Y": 68.3,
-            "D": 2.51
+            "Y": 67.6,
+            "D": 3.12
           },
           "grain": 1
         },
         "sans": {
           "proche": {
-            "Y": 48,
-            "D": 0.69
+            "Y": 47.3,
+            "D": 0.86
           },
           "loin": {
-            "Y": 68.3,
-            "D": 2.51
+            "Y": 67.6,
+            "D": 3.12
           },
           "grain": null
         },
         "c18": false
+      }
+    },
+    {
+      "id": "T84",
+      "name": "Options du panneau : buée et gouttes masquables (image changée, puis rendue), plaque en bois puis laque, lumière (intensité, teinte, direction), état dans l’adresse ; page ?c18 sans options",
+      "pass": true,
+      "detail": {
+        "masques": {
+          "bruit": 1.31,
+          "sansBuee": 38.25,
+          "sansGouttes": 5.04,
+          "retour": 0.0001,
+          "show": [
+            1,
+            1
+          ]
+        },
+        "plaque": {
+          "bois": 9.42,
+          "laque": 0.06,
+          "adresse": "?nots=&noloop=&plaque=bois"
+        },
+        "lumiere": {
+          "y1": 86.3,
+          "y0": 61.1,
+          "rb0": 1.767,
+          "rb1": 2.2312,
+          "p0": [
+            -6.933802869680026,
+            3.7557725022871264,
+            -1.347794745308403
+          ],
+          "p1": [
+            4.540382181538186,
+            3.7557725022871264,
+            5.411016776598871
+          ],
+          "ombre": true
+        },
+        "c18": {
+          "show": false,
+          "plaque": true
+        }
+      }
+    },
+    {
+      "id": "T85",
+      "name": "Modèles de bouteille : six modèles (profil fermé, capsule sur le goulot, remplissage sous la capsule, étiquette sur le corps droit) ; page ?modele=champenoise sans erreur",
+      "pass": true,
+      "detail": {
+        "modele": "champenoise",
+        "couleurs": 1245,
+        "infos": [
+          {
+            "modele": "studio",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.9970000000000001,
+            "capBas": 0.9717656970024109,
+            "capHaut": 1.0008000135421753,
+            "remplissage": 0.66,
+            "etiquetteBas": 0.36,
+            "etiquette": 0.9679
+          },
+          {
+            "modele": "c9",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.946,
+            "capBas": 0.925000011920929,
+            "capHaut": 1,
+            "remplissage": 0.66,
+            "etiquetteBas": 0.36,
+            "etiquette": 0.9679
+          },
+          {
+            "modele": "bordelaise",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.9988699999999999,
+            "capBas": 0.8110700249671936,
+            "capHaut": 1.0000300407409668,
+            "remplissage": 0.7830699999999999,
+            "etiquetteBas": 0.36,
+            "etiquette": 0.9741
+          },
+          {
+            "modele": "alsacienne",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.99852,
+            "capBas": 0.8357099890708923,
+            "capHaut": 1.000290036201477,
+            "remplissage": 0.8077099999999999,
+            "etiquetteBas": 0.3082170720852788,
+            "etiquette": 0.9859
+          },
+          {
+            "modele": "bourguignonne",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.99781,
+            "capBas": 0.792169988155365,
+            "capHaut": 0.9998300075531006,
+            "remplissage": 0.76417,
+            "etiquetteBas": 0.2669089590616752,
+            "etiquette": 0.9846
+          },
+          {
+            "modele": "champenoise",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.93807,
+            "capBas": 0.7094399929046631,
+            "capHaut": 0.998960018157959,
+            "remplissage": 0.6814399999999999,
+            "etiquetteBas": 0.25108809788839737,
+            "etiquette": 0.989
+          }
+        ],
+        "bons": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "erreurs": []
+      }
+    },
+    {
+      "id": "T86",
+      "name": "Panneau Moteur : sept sections, 50 contrôles au moins ; ouvert sans changer l’image ; couleur du liquide, exposition, élévation du soleil, bloom et fond réglés par l’interface ; le rétroéclairage garde la diffusion du panneau",
+      "pass": true,
+      "detail": {
+        "panneau": {
+          "sections": 7,
+          "controles": 61,
+          "ouvert": true,
+          "ecart": 0
+        },
+        "liquide": {
+          "rb0": 0.326,
+          "rb1": 0.532
+        },
+        "exposition": {
+          "y0": 86.2,
+          "y1": 127
+        },
+        "soleil": {
+          "h0": 3.756,
+          "h1": 7.518,
+          "ombre": true,
+          "el": 70
+        },
+        "bloom": {
+          "flag": false,
+          "pendant": false,
+          "pret": true
+        },
+        "fond": {
+          "f0": [
+            72.5,
+            26,
+            23.5
+          ],
+          "f1": [
+            0,
+            36,
+            6.3
+          ],
+          "memeEnv": true
+        },
+        "diffusion": 0.5,
+        "erreurs": []
       }
     },
     {

@@ -11,8 +11,18 @@
 // met alors uv.y = j/(n-1), égal à cette abscisse normalisée. metersPerV = longueur du profil en mètres.
 
 import { BufferAttribute, BufferGeometry, LatheGeometry, Vector2 } from 'three/webgpu';
+import { SILHOUETTES } from './silhouettes.js';
+
+/**
+ * Modèles : `c9` (défaut, bouteille d'origine, tests du lab), `studio` (même corps, goulot à bague et capsule couronne
+ * à 21 plis évasés), et quatre silhouettes extraites de « Wine Bottles 01 » (Poly Haven, CC0 ; capsule de surbouchage).
+ */
+export type BottleModel = 'c9' | 'studio' | 'bordelaise' | 'alsacienne' | 'bourguignonne' | 'champenoise';
+export const BOTTLE_MODELS: readonly BottleModel[] = ['studio', 'c9', 'bordelaise', 'alsacienne', 'bourguignonne', 'champenoise'];
 
 export interface BottleOptions {
+  /** Modèle (défaut `c9`). */
+  model?: BottleModel;
   /** Hauteur totale = 0,25 m × scale (défaut 4 : ≈ 1 m dans le lab). */
   scale?: number;
   /** Nombre de crans de la jupe de la capsule (défaut 21). */
@@ -36,6 +46,12 @@ export interface Bottle {
   radius: number;
   /** Niveau de remplissage prévu (C10) : hauteur en mètres depuis la base du verre, dans l'épaule. */
   liquid: { fillHeight: number };
+  /** Modèle construit. */
+  model: BottleModel;
+  /** Capsule couronne (métal) ou de surbouchage (feuille). */
+  capKind: 'couronne' | 'surbouchage';
+  /** Bas de l'étiquette (m depuis la base du verre) : sur la partie droite du corps. */
+  labelBottom: number;
 }
 
 /** Point de profil : [rayon, hauteur, poids des crans] en fractions de H. Le poids (0..1) module les crans. */
@@ -170,7 +186,158 @@ function applyCrimp(geo: LatheGeometry, radii: readonly number[], weights: reado
   nor.needsUpdate = true;
 }
 
+/**
+ * Profil du modèle `studio` : fond et corps de C9, épaule plus courte, goulot conique plus large et bague de verre
+ * (bague de transfert puis lèvre ronde) aux proportions d'une bague couronne de 26 mm ; sommet du verre à 0,997 H,
+ * sous la capsule.
+ */
+function studioGlassProfile(): Pt[] {
+  const body: Pt[] = [];
+  for (let k = 0; k <= 110; k++) {
+    const y = 0.024 + ((0.57 - 0.024) * k) / 110;
+    body.push([0.12 + 0.004 * (bump(y, 0.22) + bump(y, 0.4)), y, 0]);
+  }
+  return join([
+    bezier([[0, 0.03, 0], [0.04, 0.024, 0], [0.09, 0, 0], [0.1, 0, 0]], 24),
+    bezier([[0.1, 0, 0], [0.116, 0, 0], [0.12, 0.012, 0], [0.12, 0.024, 0]], 12),
+    body,
+    bezier([[0.12, 0.57, 0], [0.12, 0.7, 0], [0.056, 0.74, 0], [0.054, 0.8, 0]], 64),                 // épaule
+    bezier([[0.054, 0.8, 0], [0.0525, 0.87, 0], [0.0495, 0.93, 0], [0.0495, 0.944, 0]], 24),          // goulot conique
+    bezier([[0.0495, 0.944, 0], [0.0495, 0.949, 0], [0.0556, 0.948, 0], [0.0556, 0.954, 0]], 10),     // bague de transfert
+    bezier([[0.0556, 0.954, 0], [0.0556, 0.958, 0]], 4),
+    bezier([[0.0556, 0.958, 0], [0.0556, 0.963, 0], [0.051, 0.963, 0], [0.051, 0.967, 0]], 10),
+    bezier([[0.051, 0.967, 0], [0.051, 0.975, 0]], 4),
+    bezier([[0.051, 0.975, 0], [0.051, 0.979, 0], [0.0548, 0.978, 0], [0.0548, 0.984, 0]], 10),       // lèvre
+    bezier([[0.0548, 0.984, 0], [0.0548, 0.989, 0]], 4),
+    bezier([[0.0548, 0.989, 0], [0.0548, 0.996, 0], [0.05, 0.997, 0], [0.044, 0.997, 0]], 10),
+    bezier([[0.044, 0.997, 0], [0, 0.997, 0]], 8),
+  ]);
+}
+
+/**
+ * Capsule couronne (modèle `studio`) : dessus plat légèrement bombé, arrondi, jupe courte qui s'évase vers le bas, bord
+ * roulé, tôle de 1,5 ‰ H. Poids = amplitude des plis : 0 sur le dessus, 1 au bas de la jupe (dedans comme dehors).
+ * De l'axe sous le couvercle vers l'axe au sommet (même sens que C9 : normales vers l'extérieur).
+ */
+function crownProfile(): Pt[] {
+  return join([
+    bezier([[0, 0.9985, 0], [0.055, 0.9985, 0]], 8),                                                    // dessous du couvercle
+    bezier([[0.055, 0.9985, 0], [0.0566, 0.9985, 0], [0.0566, 0.996, 0.1], [0.0566, 0.993, 0.15]], 8),
+    bezier([[0.0566, 0.993, 0.15], [0.0566, 0.985, 0.4], [0.0572, 0.979, 0.8], [0.0592, 0.9738, 1]], 18), // jupe, dedans
+    bezier([[0.0592, 0.9738, 1], [0.06, 0.9728, 1], [0.0612, 0.9732, 1], [0.0614, 0.9745, 1]], 8),       // bord roulé
+    bezier([[0.0614, 0.9745, 1], [0.06, 0.98, 0.8], [0.0594, 0.986, 0.4], [0.0594, 0.993, 0.15]], 20),   // jupe, dehors
+    bezier([[0.0594, 0.993, 0.15], [0.0594, 0.9975, 0.05], [0.0585, 1, 0], [0.054, 1, 0]], 12),          // arrondi du dessus
+    bezier([[0.054, 1, 0], [0.03, 1.0006, 0], [0, 1.0008, 0]], 10),                                      // dessus bombé
+  ]);
+}
+
+/**
+ * Plis de la capsule couronne : pli f = signe(c)·|c|^0,6 avec c = cos(dents·φ) (crêtes larges, creux francs),
+ * r = r_j · (1 + depth · w_j · f) ; le bord bas descend sous les crêtes (festons) : y −= 0,0016 · w_j³ · (f + 1) / 2.
+ */
+function applyCrown(geo: LatheGeometry, pts: readonly Pt[], H: number, teeth: number, depth: number, segments: number): void {
+  const pos = geo.attributes.position as BufferAttribute;
+  const n = pts.length;
+  for (let i = 0; i <= segments; i++) {
+    const phi = (i / segments) * Math.PI * 2;
+    const c = Math.cos(teeth * phi), f = Math.sign(c) * Math.abs(c) ** 0.6;
+    for (let j = 0; j < n; j++) {
+      const [r0, y0, w] = pts[j]!;
+      const r = r0 * H * (1 + depth * w * f);
+      const y = (y0 - 0.0016 * w ** 3 * (f + 1) / 2) * H;
+      pos.setXYZ(i * n + j, r * Math.sin(phi), y, r * Math.cos(phi));
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  seamNormals(geo, n, segments);
+}
+
+/** Normales moyennées sur la couture (sommets u = 0 et u = 1) : pas de trait au lissage. */
+function seamNormals(geo: LatheGeometry, n: number, segments: number): void {
+  const nor = geo.attributes.normal as BufferAttribute;
+  for (let j = 0; j < n; j++) {
+    const a = j, b = segments * n + j;
+    const x = nor.getX(a) + nor.getX(b), y = nor.getY(a) + nor.getY(b), z = nor.getZ(a) + nor.getZ(b);
+    const len = Math.hypot(x, y, z) || 1;
+    nor.setXYZ(a, x / len, y / len, z / len);
+    nor.setXYZ(b, x / len, y / len, z / len);
+  }
+  nor.needsUpdate = true;
+}
+
+/**
+ * Profil d'une silhouette importée : fond rentrant (piqûre) de l'axe à l'anneau d'appui, profil extérieur du modèle,
+ * fermeture sur l'axe au sommet de la lèvre.
+ */
+function silhouetteGlassProfile(glass: readonly [number, number][]): Pt[] {
+  const first = glass[0]!, last = glass[glass.length - 1]!;
+  const r0 = first[0];
+  return join([
+    bezier([[0, 0.05, 0], [0.35 * r0, 0.045, 0], [0.75 * r0, 0, 0], [0.85 * r0, 0, 0]], 24),
+    bezier([[0.85 * r0, 0, 0], [0.95 * r0, 0, 0], [r0, first[1] * 0.5, 0], [r0, first[1], 0]], 8),
+    glass.map(([r, y]): Pt => [r, y, 0]),
+    bezier([[last[0], last[1], 0], [0.7 * last[0], last[1] + 0.0015, 0], [0, last[1] + 0.0015, 0]], 8),
+  ]);
+}
+
+/** Bas de l'étiquette (m) : 0,02 H sous la fin de la partie droite du corps (rayon ≥ 97 % du maximum), au plus 0,36 H. */
+function labelBottomOf(profile: readonly Vector2[], H: number, labelHeight: number): number {
+  const rmax = Math.max(...profile.map((p) => p.x));
+  let top = 0;
+  for (const p of profile) if (p.x >= 0.97 * rmax && p.y < 0.8 * H) top = Math.max(top, p.y);
+  return Math.min(0.36 * H, Math.max(0.06 * H, top - labelHeight - 0.02 * H));
+}
+
+/** Hauteur de l'étiquette du studio (m, pour une bouteille de 1 m) : celle de assemble.ts. */
+const LABEL_HEIGHT = 0.15;
+
+/** Modèles autres que C9 : verre (LatheGeometry, mêmes résolutions) et capsule du modèle. */
+function createModel(model: Exclude<BottleModel, 'c9'>, scale: number): Bottle {
+  const H = 0.25 * scale;
+  const sil = model === 'studio' ? null : SILHOUETTES.find((s) => s.id === model);
+  if (model !== 'studio' && !sil) throw new Error(`Modèle de bouteille inconnu : ${model}`);
+  const gp = sil ? silhouetteGlassProfile(sil.glass) : studioGlassProfile();
+  const gLen = polyLength(gp);
+  const profile = resampleByArc(gp, GLASS_POINTS).map(([r, y]) => new Vector2(r * H, y * H));
+  const glass = new LatheGeometry(profile, GLASS_SEGMENTS);
+  glass.name = 'bouteille-verre';
+
+  let cap: LatheGeometry, fill: number;
+  if (!sil) {
+    const teeth = 21, segments = teeth * 24;
+    const cp = resampleByArc(crownProfile(), 128);
+    cap = new LatheGeometry(cp.map(([r, y]) => new Vector2(r * H, y * H)), segments);
+    applyCrown(cap, cp, H, teeth, 0.045, segments);
+    fill = 0.66;
+  } else {
+    // Capsule de surbouchage : profil extérieur, du bas (rayon du verre) au sommet, fermé sur l'axe.
+    const s0 = sil.seal[0]!, s1 = sil.seal[sil.seal.length - 1]!;
+    const sp: Pt[] = join([
+      [[s0[0] * 0.985, s0[1] - 0.002, 0]],
+      sil.seal.map(([r, y]): Pt => [r, y, 0]),
+      bezier([[s1[0], s1[1], 0], [s1[0] * 0.6, s1[1] + 0.002, 0], [0, s1[1] + 0.002, 0]], 8),
+    ]);
+    const cp = resampleByArc(sp, 96);
+    cap = new LatheGeometry(cp.map(([r, y]) => new Vector2(r * H, y * H)), 128);
+    seamNormals(cap, cp.length, 128);
+    // Le vin monte dans le goulot, sous la capsule : la ligne de remplissage reste visible, 0,03 H sous son bord.
+    fill = Math.min(sil.fill, s0[1] - 0.03);
+  }
+  cap.name = 'bouteille-capsule';
+  return {
+    glass, cap, profile, metersPerV: gLen * H, height: H,
+    radius: Math.max(...profile.map((p) => p.x)),
+    liquid: { fillHeight: fill * H },
+    model, capKind: sil ? 'surbouchage' : 'couronne',
+    // Le modèle studio garde le corps de C9 : même étiquette (0,36 H), celle que règlent les plans et les tests du studio.
+    labelBottom: sil ? labelBottomOf(profile, H, LABEL_HEIGHT * scale / 4) : 0.36 * H,
+  };
+}
+
 export function createBottle(opts: BottleOptions = {}): Bottle {
+  const model = opts.model ?? 'c9';
+  if (model !== 'c9') return createModel(model, opts.scale ?? 4);
   const scale = opts.scale ?? 4;
   const teeth = opts.crimpTeeth ?? 21;
   const depth = opts.crimpDepth ?? 0.04;
@@ -199,5 +366,6 @@ export function createBottle(opts: BottleOptions = {}): Bottle {
     height: H,
     radius: 0.12 * H,
     liquid: { fillHeight: 0.66 * H },
+    model: 'c9', capKind: 'couronne', labelBottom: 0.36 * scale / 4,
   };
 }

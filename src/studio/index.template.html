@@ -49,21 +49,127 @@
   .rng::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: none; }
   .rng:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
+  /* Bouton « Réglages » (à droite de l'en-tête) et tiroir des options, au-dessus de la bande. */
+  .live-head .more { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
+                     color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; cursor: pointer; }
+  .live-head .more:first-of-type { margin-left: auto; }
+  .live-head .more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  .live-head .more:focus-visible, .opts select:focus-visible, .opts input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .opts { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 8px); width: 100%; box-sizing: border-box;
+          max-height: min(70vh, 520px); overflow-y: auto; padding: 12px 16px 14px; border-radius: 6px; background: var(--glass);
+          backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line); display: grid; gap: 12px; }
+  .opts[hidden] { display: none; }
+  .opts h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .grp { display: grid; gap: 8px; }
+  .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
+  .opts select { width: 100%; font: 400 12px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .35); border: 1px solid var(--line);
+                 border-radius: 3px; padding: 6px 8px; }
+  .opts select option { background: #2a1d1c; color: var(--ink); }
+  .chk { display: flex; align-items: center; gap: 8px; font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  .chk input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
+  .note { margin: 0; font: 400 10.5px/1.4 var(--font-ui); color: var(--muted); }
+
+  /* Panneau « Moteur » : volet à droite, sur toute la hauteur, défilant ; mêmes classes que le panneau du banc (src/lab/ui.ts). */
+  .engine { position: absolute; top: 16px; right: 16px; bottom: 16px; width: min(340px, calc(100% - 32px)); box-sizing: border-box;
+            display: flex; flex-direction: column; border-radius: 6px; background: var(--glass); border: 1px solid var(--line);
+            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 2; }
+  .engine[hidden] { display: none; }
+  .engine-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px 18px; border-bottom: 1px solid var(--line); }
+  .engine-head h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
+  .engine-head .x { margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center; font: 400 16px/1 var(--font-ui); color: var(--ink);
+                    background: transparent; border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
+  .engine-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
+  .engine-foot { display: flex; gap: 8px; align-items: center; padding: 10px 18px 12px; border-top: 1px solid var(--line); }
+  .engine-foot .note { flex: 1; }
+  .engine-foot button { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); background: transparent;
+                        border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; cursor: pointer; white-space: nowrap; }
+  .engine .sec { padding: 14px 18px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
+  .engine .sec:last-child { border-bottom: none; }
+  .engine .sec-head { display: grid; gap: 3px; }
+  .engine .sec-title { margin: 0; font: 500 10px/1.2 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
+  .engine .sec-note { font: 400 10.5px/1.35 var(--font-ui); color: var(--muted); }
+  .engine .row { display: grid; gap: 6px; }
+  .engine .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .engine .lbl { font: 400 12px/1.25 var(--font-ui); color: var(--ink); }
+  .engine .val { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .engine .aux { font: 400 10px/1.3 var(--font-mono); color: var(--muted); }
+  .engine .row-toggle, .engine .row-readout { grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+  .engine .row-toggle { cursor: pointer; }
+  .engine .row-toggle.off { opacity: .45; cursor: default; }
+  .engine .row-color { grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; cursor: pointer; }
+  .engine .seg { display: flex; flex-wrap: wrap; gap: 4px; }
+  .engine .seg-btn { flex: 1 1 auto; min-width: 0; font: 500 11px/1 var(--font-mono); color: var(--ink); background: rgba(0, 0, 0, .28);
+                     border: 1px solid var(--line); border-radius: 3px; padding: 6px 6px; cursor: pointer; }
+  .engine .seg-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .engine .tgl { -webkit-appearance: none; appearance: none; width: 28px; height: 16px; border-radius: 8px; background: rgba(255, 255, 255, .22);
+                 position: relative; cursor: pointer; margin: 0; transition: background .15s; }
+  .engine .tgl::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
+  .engine .tgl:checked { background: var(--accent); }
+  .engine .tgl:checked::after { transform: translateX(12px); background: #fff; }
+  .engine .tgl:disabled { cursor: default; }
+  .engine .clr { width: 28px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: none; cursor: pointer; }
+  .engine .clr::-webkit-color-swatch-wrapper { padding: 2px; } .engine .clr::-webkit-color-swatch { border: none; border-radius: 2px; }
+  .engine .seg-btn:focus-visible, .engine .tgl:focus-visible, .engine .clr:focus-visible, .engine button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  /* Volet ouvert : la bande LIVE STUDIO se centre dans la place qui reste (écrans larges). */
+  @media (min-width: 900px) {
+    body.engine-open .live { left: calc((100% - 356px) / 2); width: min(560px, calc(100% - 388px)); }
+  }
+
   @media (max-width: 560px) {
+    .engine { top: 10px; right: 10px; bottom: 10px; width: calc(100% - 20px); }
     .live { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 8px 12px 10px; gap: 6px; width: calc(100% - 20px); }
     .ctls { gap: 10px; }
     .ctl-top { flex-direction: column; align-items: flex-start; gap: 3px; }
     .ctl label { font-size: 9.5px; letter-spacing: .04em; }
     .ctl output { font-size: 10.5px; }
+    .opts { padding: 10px 12px 12px; }
+    .row2 { gap: 10px 12px; }
   }
-  @media (prefers-reduced-motion: reduce) { .rec { box-shadow: none; } }
+  @media (prefers-reduced-motion: reduce) { .rec { box-shadow: none; } .engine .tgl, .engine .tgl::after { transition: none; } }
 </style>
 <!--IMPORTMAP-->
 <main id="viewport">
   <div id="canvas-host" aria-label="Bouteille givrée, vue 3D"></div>
   <div class="status" id="status">Initialisation WebGPU…</div>
   <section class="live" aria-label="Réglages en direct">
-    <div class="live-head"><span class="rec" aria-hidden="true"></span><span>LIVE STUDIO</span></div>
+    <div class="live-head"><span class="rec" aria-hidden="true"></span><span>LIVE STUDIO</span>
+      <button class="more" id="more" type="button" aria-expanded="false" aria-controls="opts">Réglages</button>
+      <button class="more" id="engine-btn" type="button" aria-expanded="false" aria-controls="engine">Moteur</button></div>
+    <div class="opts" id="opts" hidden>
+      <div class="row2">
+        <div class="grp"><h2><label for="o-model">Modèle</label></h2><select id="o-model"></select></div>
+        <div class="grp"><h2><label for="o-plate">Plaque</label></h2><select id="o-plate"></select></div>
+      </div>
+      <div class="grp">
+        <h2>Lumière</h2>
+        <div class="row2">
+          <div class="ctl">
+            <div class="ctl-top"><label for="c-light">Intensité</label><output id="v-light" for="c-light">1.00</output></div>
+            <input class="rng" id="c-light" type="range" min="0" max="2" step="0.01" value="1">
+          </div>
+          <div class="ctl">
+            <div class="ctl-top"><label for="c-azimuth">Direction</label><output id="v-azimuth" for="c-azimuth">−101°</output></div>
+            <input class="rng" id="c-azimuth" type="range" min="-180" max="180" step="1" value="-101">
+          </div>
+          <div class="ctl">
+            <div class="ctl-top"><label for="c-warmth">Teinte</label><output id="v-warmth" for="c-warmth">neutre</output></div>
+            <input class="rng" id="c-warmth" type="range" min="-1" max="1" step="0.01" value="0">
+          </div>
+          <div class="ctl">
+            <div class="ctl-top"><label for="c-ambient">Ambiance</label><output id="v-ambient" for="c-ambient">1.00</output></div>
+            <input class="rng" id="c-ambient" type="range" min="0" max="2" step="0.01" value="1">
+          </div>
+        </div>
+      </div>
+      <div class="grp">
+        <h2>Surface du verre</h2>
+        <div class="row2">
+          <label class="chk"><input type="checkbox" id="o-fog" checked>Buée et givre</label>
+          <label class="chk"><input type="checkbox" id="o-drops" checked>Gouttes</label>
+        </div>
+      </div>
+      <p class="note" id="o-note">Changer de modèle recharge la scène (quelques secondes). Les réglages sont gardés dans l’adresse de la page.</p>
+    </div>
     <div class="ctls">
       <div class="ctl">
         <div class="ctl-top"><label for="c-frost">Givre</label><output id="v-frost" for="c-frost">40 %</output></div>
@@ -79,6 +185,13 @@
       </div>
     </div>
   </section>
+  <aside class="engine" id="engine" aria-labelledby="engine-title" hidden>
+    <div class="engine-head"><h2 id="engine-title">Moteur de rendu</h2>
+      <button class="x" id="engine-close" type="button" aria-label="Fermer le panneau Moteur">×</button></div>
+    <div class="engine-body" id="engine-body"></div>
+    <div class="engine-foot"><p class="note">Réglages de la session, non gardés dans l’adresse.</p>
+      <button id="engine-reset" type="button">Valeurs d’origine</button></div>
+  </aside>
 </main>
 <!--SCRIPT-->
 </body>

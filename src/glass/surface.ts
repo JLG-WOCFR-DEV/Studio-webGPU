@@ -36,6 +36,8 @@ export interface GlassSurfaceInputs {
    * plus fin que la carte de hauteur (calculé au fragment). Absent : pas de grain, graphe inchangé.
    */
   grain?: U;
+  /** Affichage (vec2 uniform) : x = buée et givre, y = gouttes, de 0 (masqués) à 1. Absent : graphe inchangé. */
+  show?: U;
 }
 
 /** Rectangle d'un décalque en UV : origine (u0, v0), taille (du, dv) ; largeur et hauteur réelles en mètres. */
@@ -189,6 +191,13 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     // pentes (mm → m) par différences centrées, sur des mètres d'UV
     su = h(vec2(e.x, 0.0)).sub(h(vec2(e.x.negate(), 0.0))).div(e.x.mul(2.0).mul(s.metersPerUV.x)).mul(0.001).toVar('surfSu');
     sv = h(vec2(0.0, e.y)).sub(h(vec2(0.0, e.y.negate()))).div(e.y.mul(2.0).mul(s.metersPerUV.y)).mul(0.001).toVar('surfSv');
+    if (s.show) {
+      // masques d'affichage (la simulation continue) : buée et givre fin d'un côté, gouttes et traînées de l'autre
+      fog = float(fog).mul(s.show.x).toVar('surfFogS');
+      hc = float(hc).mul(s.show.y).toVar('surfHS');
+      su = float(su).mul(s.show.y).toVar('surfSuS');
+      sv = float(sv).mul(s.show.y).toVar('surfSvS');
+    }
     if (s.grain) {
       // givre fin : sur la buée dense, hors des gouttes et des traînées ; chaque gouttelette est une fenêtre claire
       // (voile aminci) à bord sombre (pente), qui renvoie la lumière principale (reflet)

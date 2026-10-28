@@ -56,6 +56,8 @@ export interface WetOptions {
   wrapU: boolean;
   /** Givre fin au fragment (paramètres `grain`, `grainCell`) ; faux : graphe du verre inchangé. */
   grain: boolean;
+  /** Masques d'affichage de la buée et des gouttes (`setShow`) ; faux : graphe du verre inchangé. */
+  show: boolean;
 }
 
 /** Paramètres réglables à chaud (lus à chaque update). Unités SI sauf mention. */
@@ -301,6 +303,8 @@ export class WetGlass {
   /** Givre fin : taille de cellule (m) et intensité. */
   private readonly grainU = ru(new Vector2(0.004, 0));
   private readonly grainOn: boolean;
+  private readonly showU = ru(new Vector2(1, 1));
+  private readonly showOn: boolean;
   /** (x, y, rayon m, étirement) et (x précédent, y précédent, direction x, direction y) en UV / espace mètres-UV. */
   private readonly dropA: Vector4[] = Array.from({ length: MAX_DROPS }, () => new Vector4());
   private readonly dropB: Vector4[] = Array.from({ length: MAX_DROPS }, () => new Vector4());
@@ -329,6 +333,7 @@ export class WetGlass {
     const size = options.size ?? 1024;
     this.wrapU = options.wrapU === true;
     this.grainOn = options.grain === true;
+    this.showOn = options.show === true;
     this.rand = rng(options.seed ?? 1234);
     const flow = buildFlow(mesh);
     this.flowX = flow.vx; this.flowY = flow.vy; this.rowMU = flow.rowMU;
@@ -686,6 +691,12 @@ export class WetGlass {
   /** Direction de la lumière principale (monde, vers la lumière) pour le reflet des gouttes. */
   setLight(dir: Vector3): void { (this.lightDirU.value as Vector3).copy(dir).normalize(); }
 
+  /**
+   * Affichage (option `show`) : buée et givre (x), gouttes et traînées (y), de 0 à 1. La simulation n'est pas touchée :
+   * réafficher montre l'état courant.
+   */
+  setShow(fog: number, drops: number): void { (this.showU.value as Vector2).set(fog, drops); }
+
   /** Vrai quand plus rien n'évolue : un ordonnanceur peut cesser d'appeler update(). */
   get idle(): boolean { return this.quiet > 60; }
 
@@ -708,6 +719,7 @@ export class WetGlass {
       lensDepth: this.lensU, fogOpacity: this.fogOpU, fogRoughness: this.fogRoughU, fogSheen: this.fogSheenU, enabled: this.enabledU,
       lightDir: this.lightDirU, glint: this.glintU,
       ...(this.grainOn ? { grain: this.grainU } : {}),
+      ...(this.showOn ? { show: this.showU } : {}),
     };
   }
 
