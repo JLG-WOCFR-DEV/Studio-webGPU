@@ -17,8 +17,22 @@ const map = (base) => `<script type="importmap">${JSON.stringify({ imports: {
   'three/tsl': `${base}/build/three.tsl.js`,
   'three/addons/': `${base}/examples/jsm/`,
 } })}</script>`;
+// Barre « Lab | Studio » en haut des pages locales (pas des versions CDN, qui vivent seules) : lien vers l'autre page.
+// Hors du canvas : les tests lisent l'image du canvas, la barre n'y change rien.
+const nav = (here) => `<nav class="pages-nav" aria-label="Pages">${[['local.html', 'Lab', 'lab'], ['studio.html', 'Studio', 'studio']]
+  .map(([href, label, id]) => `<a href="${href}"${id === here ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+<style>
+  .pages-nav { position: fixed; z-index: 1; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px;
+               background: rgba(12, 12, 14, .55); border: 1px solid rgba(255, 255, 255, .14); border-radius: 999px; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  .pages-nav a { display: block; padding: 8px 16px; border-radius: 999px; font: 500 11px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .14em;
+                 text-transform: uppercase; text-decoration: none; color: rgba(255, 255, 255, .72); transition: background .15s, color .15s; }
+  .pages-nav a:hover { color: #fff; background: rgba(255, 255, 255, .1); }
+  .pages-nav a[aria-current="page"] { color: #fff; background: var(--accent, #d8402c); }
+  .pages-nav a:focus-visible { outline: 2px solid var(--accent, #d8402c); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .pages-nav a { transition: none; } }
+</style>`;
 const page = (base) => tpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${js}\n</script>`);
-fs.writeFileSync('dist/local.html', `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>\n${page('/node_modules/three')}\n</body></html>`);
+fs.writeFileSync('dist/local.html', `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>\n${page('/node_modules/three')}\n${nav('lab')}\n</body></html>`);
 fs.writeFileSync('dist/artifact.html', page(`https://cdn.jsdelivr.net/npm/three@${THREE}`).replace('<!--IMPORTMAP-->', '').replace(/^/, '<meta name="dragon-url" content="dragon.b64.txt">\n'));
 fs.writeFileSync('dist/dragon.b64.txt', fs.readFileSync('assets/dragon.bin').toString('base64'));
 fs.copyFileSync('assets/dragon.bin', 'dist/dragon.bin');
@@ -49,7 +63,7 @@ await build({
 const sjs = fs.readFileSync('dist/studio.js', 'utf8');
 const stpl = fs.readFileSync('src/studio/index.template.html', 'utf8');
 const spage = (base) => stpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${sjs}\n</script>`);
-fs.writeFileSync('dist/studio.html', spage('/node_modules/three'));
+fs.writeFileSync('dist/studio.html', spage('/node_modules/three').replace('</body>', `${nav('studio')}\n</body>`));
 fs.writeFileSync('dist/studio-artifact.html', spage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
 console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');
 // Textures de la plaque (Poly Haven, CC0) : chargées par la page Studio à la demande (src/studio/plates.ts).
