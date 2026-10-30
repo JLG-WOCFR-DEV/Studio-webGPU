@@ -87,8 +87,10 @@ export interface WetParams {
   fogSheen: number;
   /**
    * Givre [0, 1] (C12) : pilote ensemble la buée cible (≥ 0,9·givre), la couverture initiale de microgouttes
-   * (0,9·givre à la remise à zéro), des cellules plus fines (1,5 mm × échelle au maximum), la nucléation et le relief
-   * des microgouttes. 0 = sans givre : résultats de la v2.6 inchangés.
+   * (0,9·givre à la remise à zéro), la nucléation et le relief des microgouttes. Les effets visibles (voile, givre fin,
+   * reflet, nucléation, relief) suivent un givre « apparent » qui rejoint ce paramètre avec l'inertie de la buée
+   * (`frostLevel`) : un curseur qu'on pousse fait monter le givre en quelques secondes, pas d'un coup.
+   * 0 = sans givre : résultats de la v2.6 inchangés.
    */
   frost: number;
   /**
@@ -119,7 +121,20 @@ interface Drop {
   trail: number; nextTrail: number;
   /** Vrai une fois la goutte sortie par le bas (v < 0,02) : l'événement n'est émis qu'une fois. */
   ended: boolean;
+  /** Âge (s) : une goutte qui naît gonfle à partir de rien (pas d'apparition d'un bloc). */
+  age: number;
 }
+
+/** Une goutte naissante gonfle de 0 à sa taille en ce temps (s). */
+const DROP_FADE_S = 0.6;
+/**
+ * Cellule des microgouttes (m, × échelle). Fixe : elle dépendait du givre, et chaque changement du givre redessinait
+ * tout le semis (les gouttelettes sautaient d'un coup ailleurs). La densité vient de la couverture, pas de la grille.
+ */
+const CELL_M = 0.0027;
+/** Taux de rattrapage du givre apparent (1/s) : montée = a + b × condensation, descente = a + b × évaporation. */
+const FROST_RISE = [0.3, 0.6] as const;
+const FROST_FALL = [0.2, 0.8] as const;
 
 /** Générateur déterministe (mulberry32). */
 function rng(seed: number): () => number {
@@ -296,6 +311,8 @@ export class WetGlass {
   private readonly wrapOnU = ru(0);
   private readonly nUU = ru(1);
   private readonly frostU = ru(0);
+  /** Givre apparent : rejoint `params.frost` avec l'inertie de la buée ; pilote tout ce qui se voit. */
+  private frostLevel = 0;
   private readonly dropletGainU = ru(300);
   /** Reflet des gouttes : direction de la lumière (monde, unitaire, vers la lumière) et intensité. */
   private readonly lightDirU = ru(new Vector3(0, 1, 0));
@@ -358,6 +375,24 @@ export class WetGlass {
     return vec2(du, d.y).mul(this.metersU);
   }
 
+  /** Facteur de rythme local de la buée, moyenne ≈ 1 : 0,35 + 1,3 × bruit (deux octaves, périodique en u). */
+  private patch(p: T): T {
+    const hash = (c: T): T => fract(sin(dot(c, vec2(127.1, 311.7))).mul(43758.5453));
+    const octave = (nx: number, ny: number, k: number): T => {
+      const g = vec2(p.x.mul(nx), p.y.mul(ny)).add(k);
+      const i = floor(g), f = g.sub(i);
+      const w = f.mul(f).mul(f.mul(-2.0).add(3.0));
+      // indice en u replié sur nx cellules : le bruit raccorde à la couture
+      const cx = (o: number): T => i.x.add(o).sub(float(nx).mul(floor(i.x.add(o).sub(k).div(nx))));
+      const h = (ox: number, oy: number): T => hash(vec2(cx(ox), i.y.add(oy)));
+      const a = h(0, 0).add(h(1, 0).sub(h(0, 0)).mul(w.x));
+      const b = h(0, 1).add(h(1, 1).sub(h(0, 1)).mul(w.x));
+      return a.add(b.sub(a).mul(w.y));
+    };
+    const n = octave(5, 8, 0).mul(0.65).add(octave(11, 17, 0).mul(0.35));
+    return n.mul(1.3).add(0.35);
+  }
+
   /** Mise à jour de l'état (buée, microgouttes, gouttelettes de pluie) à partir de l'état précédent. */
   private buildUpdate(prevTex: Texture): QuadMesh {
     const m = new MeshBasicNodeMaterial({ depthTest: false, depthWrite: false });
@@ -369,8 +404,10 @@ export class WetGlass {
       const prev = texture(prevTex, p).level(float(0));
       const f = float(prev.r).toVar(), w = float(prev.g).toVar(), b = float(prev.b).toVar();
       const target = this.fogTargetU;
-      // buée : relaxation vers la cible (condensation si elle monte, évaporation si elle descend)
-      const rate = select(target.greaterThan(f), this.condU, this.evapU);
+      // buée : relaxation vers la cible (condensation si elle monte, évaporation si elle descend). Le rythme varie par
+      // plaques (bruit de valeur à deux octaves, périodique en u) : la buée prend d'abord par îlots qui s'étendent et se
+      // rejoignent, comme sur un vrai verre froid, au lieu de monter partout à la fois.
+      const rate = select(target.greaterThan(f), this.condU, this.evapU).mul(this.patch(p)).toVar('wetRate');
       f.assign(target.add(f.sub(target).mul(exp(rate.mul(this.dtU).negate()))));
       // microgouttes : la buée dense coalesce lentement ; elles s'évaporent quand la buée disparaît (givre : beaucoup moins)
       w.addAssign(this.dtU.mul(this.nucU).mul(f).mul(float(0.7).sub(w).max(0.0)));
@@ -435,9 +472,11 @@ export class WetGlass {
         const dgx = g.x.sub(center.x);
         const dgxw = select(wrapOn, dgx.sub(Nx.mul(floor(dgx.div(Nx).add(0.5)))), dgx);
         const d = length(vec2(dgxw.mul(sx), g.y.sub(center.y).mul(cs)));
-        const r = cs.mul(float(0.16).add(hash(cw, 13).mul(0.3)));
-        const present = step(hash(cw, 29), st.g).mul(step(0.001, st.g));
-        hs.assign(max(hs, r.mul(this.dropletGainU).mul(sqrt(max(float(1).sub(d.mul(d).div(r.mul(r))), 0.0))).mul(present)));
+        // croissance : une gouttelette naît quand la couverture dépasse son seuil (hash 29), puis grossit sur 0,2 de
+        // couverture (rayon de 40 % à 100 %, hauteur de 0 au plein) ; elle apparaissait d'un bloc
+        const grow = smoothstep(hash(cw, 29), hash(cw, 29).add(0.2), st.g).mul(step(0.001, st.g));
+        const r = cs.mul(float(0.16).add(hash(cw, 13).mul(0.3))).mul(grow.mul(0.6).add(0.4));
+        hs.assign(max(hs, r.mul(this.dropletGainU).mul(sqrt(max(float(1).sub(d.mul(d).div(r.mul(r))), 0.0))).mul(grow)));
       }
       hs.assign(max(hs, st.b));
       // gouttes mobiles : calotte étirée vers l'arrière selon la vitesse
@@ -490,7 +529,7 @@ export class WetGlass {
     }
     this.drops.push({
       x, y, px: x, py: y, r, vx: 0, vy: 0, stuck: 0, phase: this.rand() * 6.28, grow: 0,
-      trail: 0, nextTrail: r * (0.8 + 1.6 * this.rand()), ended: false,
+      trail: 0, nextTrail: r * (0.8 + 1.6 * this.rand()), ended: false, age: 0,
     });
   }
 
@@ -516,6 +555,7 @@ export class WetGlass {
     this.drops.length = 0; this.fogLevel = 0; this.pendingImpacts.length = 0;
     const r = this.renderer, prev = r.getRenderTarget(), pc = r.getClearColor(new Color()), pa = r.getClearAlpha();
     const w0 = 0.9 * this.params.frost;
+    this.frostLevel = this.params.frost;
     try {
       for (const t of this.state) { r.setRenderTarget(t); r.setClearColor(new Color(0, w0, 0), 0); r.clear(); }
       r.setRenderTarget(this.height); r.setClearColor(0x000000, 0); r.clear();
@@ -526,8 +566,13 @@ export class WetGlass {
   private step(dt: number): void {
     const P = this.params, sc = P.scale, C = this.metersPerUV.x, mV = this.metersPerUV.y, area = C * mV;
     const wrap = this.wrapU;
+    // givre apparent : rejoint le givre réglé (montée au rythme de la condensation, descente à celui de l'évaporation)
+    const up = P.frost > this.frostLevel;
+    const kF = up ? FROST_RISE[0] + FROST_RISE[1] * P.condensation : FROST_FALL[0] + FROST_FALL[1] * P.evaporation;
+    this.frostLevel = P.frost + (this.frostLevel - P.frost) * Math.exp(-kF * dt);
+    const F = this.frostLevel;
     // perles de givre (C12, b) : gouttes rondes immobiles (r < rc), posées en impacts ; nombre ∝ givre × buée × surface
-    let nBead = 120 * P.frost * this.fogLevel * area * dt;
+    let nBead = 120 * F * this.fogLevel * area * dt;
     while (nBead > 0) {
       if (nBead < 1 && this.rand() > nBead) break;
       nBead -= 1;
@@ -546,18 +591,21 @@ export class WetGlass {
       else if (this.pendingImpacts.length < MAX_IMPACTS) this.pendingImpacts.push(new Vector4(u, v, r, 0));
     }
     // condensation : des gouttes naissent dans la buée dense (plus nombreuses avec le givre) et grossissent jusqu'à couler
-    let nNuc = P.nucleation * area * this.fogLevel * (1 + 3 * P.frost) * dt;
+    let nNuc = P.nucleation * area * this.fogLevel * (1 + 3 * F) * dt;
     while (nNuc > 0) {
       if (nNuc < 1 && this.rand() > nNuc) break;
       nNuc -= 1;
       const u = wrap ? this.rand() : 0.03 + 0.94 * this.rand(), v = 0.03 + 0.94 * this.rand();
-      // juste au-dessus du décrochage : la goutte coule (traînée claire) au lieu de rester immobile
-      this.spawn(u, v, this.rCritAt(this.flowAt(u, v).b) * (1.02 + 0.28 * this.rand()));
+      // sous le décrochage : la goutte naît petite (et gonfle de rien, DROP_FADE_S), grossit avec la buée, puis coule
+      // (traînée claire). Elle naissait juste au-dessus du décrochage : une grosse goutte surgissait et filait aussitôt.
+      const rc0 = this.rCritAt(this.flowAt(u, v).b);
+      this.spawn(u, v, rc0 * (0.55 + 0.2 * this.rand()));
       const d = this.drops[this.drops.length - 1];
-      if (d) d.grow = 0.0006 * sc * (0.5 + this.rand());
+      if (d) d.grow = 0.0009 * sc * (0.6 + this.rand());
     }
     for (const d of this.drops) {
       d.px = d.x; d.py = d.y;
+      d.age += dt;
       if (d.grow > 0) d.r += d.grow * dt * this.fogLevel;
       // pied (C15) : là où la gravité projetée est tombée (v < FOOT_V, intensité < 0,5 : le fond de la bouteille), la goutte
       // ne peut plus décrocher ni fondre ; elle descend droit à FOOT_SPEED jusqu'au bord (v < 0,02) et émet onDripEnd.
@@ -643,23 +691,26 @@ export class WetGlass {
     this.frostU.value = P.frost;
     // coalescence lente (dizaines de secondes) : les gouttelettes visibles n'apparaissent que si la buée dure ;
     // avec le givre, la couverture se renouvelle (équilibre w ≈ 0,5)
-    this.nucU.value = 0.03 * (0.5 + Math.min(2, P.condensation)) * (1 + 9 * P.frost);
-    const cs = P.scale * (0.0035 - 0.002 * P.frost);
+    const F = this.frostLevel;
+    this.nucU.value = 0.03 * (0.5 + Math.min(2, P.condensation)) * (1 + 9 * F);
+    const cs = P.scale * CELL_M;
     this.cellU.value = cs;
     this.nUU.value = Math.max(4, Math.round(this.metersPerUV.x / cs));
-    this.dropletGainU.value = 300 * (1 + P.frost);
-    this.glintU.value = 0.6 * P.frost * P.glint;
-    (this.grainU.value as Vector2).set(P.grainCell, P.grain * Math.min(1, 2.5 * P.frost));
+    this.dropletGainU.value = 300 * (1 + F);
+    this.glintU.value = 0.6 * F * P.glint;
+    (this.grainU.value as Vector2).set(P.grainCell, P.grain * Math.min(1, 2.5 * F));
     this.lensU.value = P.lensDepth; this.fogRoughU.value = P.fogRoughness; this.fogSheenU.value = P.fogSheen;
     // voile du givre : la buée dense réduit la transmission (le reste devient le diffus éclairé du matériau, C12)
-    this.fogOpU.value = P.fogOpacity + (0.75 - P.fogOpacity) * P.frost;
+    this.fogOpU.value = P.fogOpacity + (0.75 - P.fogOpacity) * F;
     const n = Math.min(this.drops.length, MAX_DROPS);
     for (let i = 0; i < n; i++) {
       const d = this.drops[i]!;
       const fl = this.flowAt(d.x, d.y);
       const sp = Math.hypot(d.vx, d.vy);
       const dir = sp > 1e-5 ? [d.vx / sp, d.vy / sp] : [fl.dx, fl.dy];
-      this.dropA[i]!.set(d.x, d.y, d.r, 1 + Math.min(2.5, sp * 8));
+      // naissance : la goutte gonfle de rien (rayon affiché, et capsule d'essuyage avec lui)
+      const t = Math.min(1, d.age / DROP_FADE_S), born = t * t * (3 - 2 * t);
+      this.dropA[i]!.set(d.x, d.y, d.r * born, 1 + Math.min(2.5, sp * 8));
       this.dropB[i]!.set(d.px, d.py, dir[0]!, dir[1]!);
     }
     this.dropCountU.value = n;

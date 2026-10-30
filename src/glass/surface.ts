@@ -91,7 +91,7 @@ const GRAIN_CLEAR = 0.2;
  * sur la circonférence pour la couture). Rend les pentes (m/m) et le cœur [0, 1] de la gouttelette, éteints quand une
  * cellule couvre moins de ~2 px (le voile de la buée en tient lieu).
  */
-function grainNodes(p: U, metersPerUV: U, grain: U): { su: U; sv: U; core: U } {
+function grainNodes(p: U, metersPerUV: U, grain: U, fog: U): { su: U; sv: U; core: U } {
   const cell = grain.x;
   const hash = (c: U, k: number): U => fract(sin(dot(c, vec2(127.1 + k, 311.7 - k))).mul(43758.5453));
   const Nx = max(floor(metersPerUV.x.div(cell).add(0.5)), 4.0).toVar('grainNx');
@@ -100,6 +100,9 @@ function grainNodes(p: U, metersPerUV: U, grain: U): { su: U; sv: U; core: U } {
   // empreinte : cellules par pixel ; grain plein au-delà de 4 px par cellule, nul en dessous de 2 px
   const fw = max(length(dFdx(g)), length(dFdy(g)));
   const lod = smoothstep(float(0.25), float(0.5), fw).oneMinus().mul(grain.y).toVar('grainLod');
+  // densité locale : le semis se peuple avec la buée du texel (une gouttelette naît à son seuil puis grossit), au lieu
+  // d'apparaître en bloc partout dès que le givre monte
+  const dens = smoothstep(float(0.1), float(0.7), fog).mul(GRAIN_DENSITY).toVar('grainDens');
   const gi = floor(g).toVar('grainGi');
   // repli sans assign (graphe construit hors de Fn) : gouttelette la plus haute parmi les 9 cellules voisines
   let best: U = float(0.0), gsu: U = float(0.0), gsv: U = float(0.0), core: U = float(0.0);
@@ -111,16 +114,17 @@ function grainNodes(p: U, metersPerUV: U, grain: U): { su: U; sv: U; core: U } {
     const center = c.add(vec2(hash(cw, 0), hash(cw, 7)).mul(0.7).add(0.15));
     const dgx = g.x.sub(center.x);
     const rel = vec2(dgx.sub(Nx.mul(floor(dgx.div(Nx).add(0.5)))).mul(sx), g.y.sub(center.y).mul(cell));
-    const r = cell.mul(float(0.1).add(hash(cw, 13).mul(0.32)));
+    const grow = smoothstep(hash(cw, 29), hash(cw, 29).add(0.2), dens);
+    const r = cell.mul(float(0.1).add(hash(cw, 13).mul(0.32))).mul(grow.mul(0.55).add(0.45));
     const q = float(1.0).sub(dot(rel, rel).div(r.mul(r)));
-    const present = step(hash(cw, 29), float(GRAIN_DENSITY)).mul(step(0.0, q));
+    const present = step(0.001, grow).mul(step(0.0, q));
     const sq = sqrt(max(q, 0.04));
-    const h = r.mul(sqrt(max(q, 0.0))).mul(present);
+    const h = r.mul(sqrt(max(q, 0.0))).mul(present).mul(grow);
     const higher = h.greaterThan(best).toVar();
     // calotte h = A·r·√q : pente −A·rel / (r·√q), bornée au bord (√q ≥ 0,2)
     gsu = select(higher, rel.x.div(r.mul(sq)).mul(-GRAIN_ASPECT), gsu).toVar();
     gsv = select(higher, rel.y.div(r.mul(sq)).mul(-GRAIN_ASPECT), gsv).toVar();
-    core = select(higher, smoothstep(float(0.0), float(0.5), q), core).toVar();
+    core = select(higher, smoothstep(float(0.0), float(0.5), q).mul(grow), core).toVar();
     best = max(best, h).toVar();
   }
   return { su: gsu.mul(lod), sv: gsv.mul(lod), core: core.mul(lod) };
@@ -201,7 +205,7 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     if (s.grain) {
       // givre fin : sur la buée dense, hors des gouttes et des traînées ; chaque gouttelette est une fenêtre claire
       // (voile aminci) à bord sombre (pente), qui renvoie la lumière principale (reflet)
-      const gr = grainNodes(p, s.metersPerUV, s.grain);
+      const gr = grainNodes(p, s.metersPerUV, s.grain, fog);
       const gm = smoothstep(float(0.05), float(0.3), fog).mul(smoothstep(float(0.02), float(0.2), hc).oneMinus()).toVar('grainMask');
       grainCore = gr.core.mul(gm).toVar('grainCoreM');
       su = float(su).add(gr.su.mul(gm)).toVar('surfSuG');

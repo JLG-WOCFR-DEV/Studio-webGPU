@@ -227,3 +227,12 @@ du temps Codex est libre (C4 tone mapping est absorbé par C16).
 - Panneau Moteur (T86) : volet « Moteur » de la page Studio, réglages du rendu en direct (verre, liquide, diffusion,
   buée, lumière et caustiques, décor, image). Écarts restants : réglages non gardés dans l'adresse ; pas d'export ni de
   préréglages ; l'intensité absolue des boîtes à lumière et la GI (coupée au studio) n'y sont pas.
+- Givre progressif (retouche « le givre monte trop brusquement avec les gouttes ») : (1) cellule des microgouttes fixe
+  (2,7 mm × échelle) — elle dépendait du givre et chaque variation redessinait tout le semis ; (2) microgouttes et givre
+  fin qui naissent petits et grossissent avec la couverture (seuil par cellule, rayon 40 → 100 %, hauteur 0 → plein)
+  au lieu d'apparaître d'un bloc ; le givre fin suit la buée du texel ; (3) gouttes de condensation nées sous le
+  décrochage (0,55–0,75 rc), qui gonflent de rien en 0,6 s, grossissent puis coulent — elles surgissaient à la taille de
+  décrochage et filaient aussitôt ; (4) givre apparent (`frostLevel`) : voile, givre fin, reflet, nucléation et relief
+  rejoignent le curseur avec l'inertie de la buée au lieu de le suivre instantanément (`frostU` reste le paramètre) ;
+  (5) buée qui prend par îlots (rythme local × 0,35–1,65, bruit à deux octaves raccordé à la couture) ; (6) sortie du
+  frigo en 7 s au lieu de 3 (S2 attend 9 s). Planche avant / après : `tools/givre-progression-shot.mjs`.

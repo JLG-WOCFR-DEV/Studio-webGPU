@@ -1602,7 +1602,7 @@ await p57.browser.close();
   // S2 : les trois curseurs pilotent leurs uniforms (valeur et affichage ; givre : uniform de la surface et paramètre).
   const s2 = await sl.evaluate(async () => {
     const S = window.__studio, B = S.bs;
-    S.seek(5);                                  // après le givre à la sortie du frigo (3 s)
+    S.seek(9);                                  // après le givre à la sortie du frigo (7 s)
     const set = (id, v) => { const el = document.getElementById(id); el.value = String(v); el.dispatchEvent(new Event('input')); };
     const out = {};
     set('c-frost', 0.9); S.advance(0.1, 0.1);

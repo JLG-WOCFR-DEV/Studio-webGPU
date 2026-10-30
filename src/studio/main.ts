@@ -17,8 +17,11 @@ const SHOT_S = LOOP_S / 8;
 const SUSPEND_S = 10;
 /** Fondu entre la pose de l'utilisateur et la chorégraphie à la reprise (s). */
 const BLEND_S = 1.5;
-/** Apparition du givre à la sortie du frigo (s simulées). */
-const FROST_RAMP_S = 3;
+/**
+ * Apparition du givre à la sortie du frigo (s simulées). 3 s donnaient un givre qui tombait d'un coup ; la buée et le
+ * givre apparent de WetGlass ajoutent leur propre inertie (≈ 2 s) et des îlots qui se rejoignent.
+ */
+const FROST_RAMP_S = 7;
 
 /** Poses de caméra des 8 plans : position et cible (m). L'axe des plans de face est celui de l'étiquette (atan2(x, z) ≈ 0,61 rad). */
 const SHOTS: readonly { p: readonly [number, number, number]; t: readonly [number, number, number] }[] = [
