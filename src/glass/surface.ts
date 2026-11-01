@@ -50,7 +50,7 @@ export interface DecalLayout {
   heightM: number;
 }
 
-/** Uniforms du décalque (propriété du matériau) et texture d'encre (alpha = couverture). */
+/** Uniforms du décalque (propriété du matériau) et texture d'encre (alpha = couverture, RGB = couleur × inkColor). */
 export interface DecalNodeInputs {
   tex: Texture;
   /** Rectangle en UV (float uniforms) et sa taille en mètres. */
@@ -61,6 +61,33 @@ export interface DecalNodeInputs {
   inkColor: U;
   /** Relief de l'encre (float uniform, mm) ; le relief est la couverture floutée × ce nombre. */
   reliefMM: U;
+  /**
+   * Texture de finitions (même rectangle, filtrage au plus proche) : canal R = identifiant × 40 / 255 (0 mat,
+   * 1 brillant, 2 fluo, 3 métal, 4 irisé, 5 holographique ; src/studio/layers.ts). Absente : encre mate, graphe inchangé.
+   */
+  finishTex?: Texture | null;
+  /** Finitions présentes dans la texture : seules celles-ci entrent dans le graphe (l'irisation coûte à chaque fragment). */
+  finishKinds?: DecalFinishKinds;
+}
+
+/** Finitions à compiler, en plus de la rugosité par finition (mat, brillant). */
+export interface DecalFinishKinds {
+  metal: boolean;
+  fluo: boolean;
+  irid: boolean;
+  holo: boolean;
+}
+
+/** Finitions de l'encre au fragment (poids 0/1 par finition, déduits de la texture de finitions). */
+export interface DecalFinish {
+  /** Rugosité de l'encre. */
+  rough: U;
+  /** Poids des finitions métal, fluo et irisé (null : finition absente du graphe). */
+  metal: U | null; fluo: U | null; irid: U | null;
+  /** Épaisseur de la couche irisée (nm), en bandes. */
+  iridThickness: U | null;
+  /** Holographique : poids, couleur de diffraction (vec3, varie avec l'angle de vue et la position) et paillettes (0/1). */
+  holo: { w: U; color: U; sparkle: U } | null;
 }
 
 /** Nœuds du décalque : couverture (0 hors étiquette ou désactivée), couleur, pentes du relief (m/m). */
@@ -73,12 +100,14 @@ export interface DecalNodes {
   /** Pentes du relief d'encre (m/m) dans les directions u et v. */
   slopeU: U;
   slopeV: U;
+  /** Finitions (null sans texture de finitions). */
+  finish: DecalFinish | null;
 }
 
 import * as TSLm from 'three/tsl';
 const {
   uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, negateOnBackSide,
-  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture, floor, sin, sqrt, step,
+  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture, floor, sin, sqrt, step, cos,
 } = TSLm as U;
 
 /** Givre fin : part des cellules occupées, aspect des microgouttelettes (hauteur / rayon), amincissement du voile. */
@@ -145,7 +174,7 @@ export interface SurfaceNodes {
 }
 
 /**
- * Nœuds du décalque (C13) : couverture de l'encre, couleur, pentes du relief. Le relief est la couverture floutée
+ * Nœuds du décalque (C13) : couverture de l'encre, couleur (texture × inkColor), pentes du relief. Le relief est la couverture floutée
  * (mip RELIEF_BLUR_LEVEL) × reliefMM, dérivée par différence centrée de ±1,5 mm.
  * Le rectangle est replié modulo 1 en u (fract) : une étiquette à cheval sur la couture n'est dessinée qu'une fois.
  */
@@ -159,7 +188,8 @@ export function buildDecalNodes(d: DecalNodeInputs): DecalNodes {
   const gate = inside.mul(d.enabled).toVar('decGate');
   // Canvas : y = 0 en haut, flipY : t = 1 en haut de l'étiquette.
   const tc = vec2(lu.div(d.du), lv).toVar('decTc');
-  const cover = T.sample(tc).a.mul(gate).toVar('decCover');
+  const ink = T.sample(tc).toVar('decInk');
+  const cover = ink.a.mul(gate).toVar('decCover');
   // Relief : couverture floutée, différence centrée sur ±1,5 mm (en fraction de l'étiquette : 1,5 mm / taille).
   const sx = float(RELIEF_HALF_M).div(d.wm).toVar('decSx');
   const sy = float(RELIEF_HALF_M).div(d.hm).toVar('decSy');
@@ -168,7 +198,40 @@ export function buildDecalNodes(d: DecalNodeInputs): DecalNodes {
   const k = d.reliefMM.div(3.0).toVar('decK');
   const slopeU = blur(vec2(sx, 0.0)).sub(blur(vec2(sx.negate(), 0.0))).mul(k).mul(gate).toVar('decSlopeU');
   const slopeV = blur(vec2(0.0, sy)).sub(blur(vec2(0.0, sy.negate()))).mul(k).mul(gate).toVar('decSlopeV');
-  return { enabled: d.enabled, cover, color: d.inkColor, slopeU, slopeV };
+  // Couleur : celle de la texture (blanc : l'encre du matériau seule) × couleur d'encre du matériau.
+  return { enabled: d.enabled, cover, color: vec3(d.inkColor).mul(ink.rgb), slopeU, slopeV, finish: d.finishTex ? buildFinish(d.finishTex, tc, p, d.finishKinds ?? NO_FINISH_KINDS) : null };
+}
+
+const NO_FINISH_KINDS: DecalFinishKinds = { metal: false, fluo: false, irid: false, holo: false };
+
+/** Rugosité de l'encre par finition : mat, brillant, fluo, métal, irisé, holographique. */
+const FINISH_ROUGH = [0.45, 0.1, 0.35, 0.16, 0.08, 0.12] as const;
+
+/**
+ * Finitions au fragment : identifiant lu au plus proche (pas de mélange entre deux codes), poids 0/1 par finition.
+ * Holographique : réseau de diffraction simulé, teinte arc-en-ciel qui tourne avec l'angle de vue et le long de la
+ * surface, plus des paillettes qui s'allument selon l'angle. Irisé : couche mince d'épaisseur en bandes (300–700 nm).
+ */
+function buildFinish(tex: Texture, tc: U, p: U, kinds: DecalFinishKinds): DecalFinish {
+  const id = floor(texture(tex).sample(tc).r.mul(255.0 / 40.0).add(0.5)).toVar('decFinish');
+  const is = (k: number): U => step(float(k - 0.5), id).mul(step(id, float(k + 0.5)));
+  let rough: U = float(0.0);
+  FINISH_ROUGH.forEach((r, k) => { rough = rough.add(is(k).mul(r)); });
+  let holo: DecalFinish['holo'] = null;
+  if (kinds.holo) {
+    const V = normalize(positionView.negate());
+    const ndv = dot(normalViewGeometry, V).toVar('decNdV');
+    const h = fract(ndv.mul(2.4).add(p.x.mul(31.0)).add(p.y.mul(17.0)));
+    const color = vec3(0.5).add(vec3(0.5).mul(cos(vec3(h).add(vec3(0.0, 0.333, 0.667)).mul(6.2832)))).toVar('decHolo');
+    const cell = floor(p.mul(vec2(1800.0, 3200.0)));
+    const grain = fract(sin(dot(cell, vec2(12.9898, 78.233))).mul(43758.5453));
+    holo = { w: is(5).toVar('decHoloW'), color, sparkle: step(0.985, fract(grain.add(ndv.mul(4.0)))) };
+  }
+  return {
+    rough: rough.toVar('decRough'), metal: kinds.metal ? is(3) : null, fluo: kinds.fluo ? is(2) : null,
+    irid: kinds.irid ? is(4) : null, iridThickness: kinds.irid ? float(500.0).add(sin(p.x.mul(40.0).add(p.y.mul(90.0))).mul(200.0)) : null,
+    holo,
+  };
 }
 
 /**

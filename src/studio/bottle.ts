@@ -289,6 +289,17 @@ function labelBottomOf(profile: readonly Vector2[], H: number, labelHeight: numb
   return Math.min(0.36 * H, Math.max(0.06 * H, top - labelHeight - 0.02 * H));
 }
 
+/** Jeu minimal entre la feuille de surbouchage et le verre (fraction de H). */
+const SEAL_CLEARANCE = 0.0005;
+
+/** Rayon d'un profil [rayon, hauteur] (hauteurs croissantes) à la hauteur y, interpolé ; bornes prolongées. */
+function radiusAt(profile: readonly [number, number][], y: number): number {
+  let k = 1;
+  while (k < profile.length - 1 && profile[k]![1] < y) k++;
+  const [r0, y0] = profile[k - 1]!, [r1, y1] = profile[k]!;
+  return r0 + (r1 - r0) * Math.min(1, Math.max(0, (y - y0) / (y1 - y0)));
+}
+
 /** Hauteur de l'étiquette du studio (m, pour une bouteille de 1 m) : celle de assemble.ts. */
 const LABEL_HEIGHT = 0.15;
 
@@ -312,15 +323,21 @@ function createModel(model: Exclude<BottleModel, 'c9'>, scale: number): Bottle {
     fill = 0.66;
   } else {
     // Capsule de surbouchage : profil extérieur, du bas (rayon du verre) au sommet, fermé sur l'axe.
-    const s0 = sil.seal[0]!, s1 = sil.seal[sil.seal.length - 1]!;
+    // Les deux silhouettes extraites se touchent sur la lèvre (écart ≤ 0,2 ‰ H, parfois négatif) : la feuille est
+    // repoussée à SEAL_CLEARANCE au-dessus du verre, sinon la lèvre (et ses gouttes) perce le haut de la capsule.
+    const seal = sil.seal.map(([r, y]): [number, number] => [Math.max(r, radiusAt(sil.glass, y) + SEAL_CLEARANCE), y]);
+    const s0 = seal[0]!, s1 = seal[seal.length - 1]!;
     const sp: Pt[] = join([
-      [[s0[0] * 0.985, s0[1] - 0.002, 0]],
-      sil.seal.map(([r, y]): Pt => [r, y, 0]),
+      [[s0[0] * 0.985, s0[1] - 0.002, 0]],   // bord bas rentré contre le verre
+      seal.map(([r, y]): Pt => [r, y, 0]),
       bezier([[s1[0], s1[1], 0], [s1[0] * 0.6, s1[1] + 0.002, 0], [0, s1[1] + 0.002, 0]], 8),
     ]);
     const cp = resampleByArc(sp, 96);
     cap = new LatheGeometry(cp.map(([r, y]) => new Vector2(r * H, y * H)), 128);
     seamNormals(cap, cp.length, 128);
+    // Pôle du dessus : LatheGeometry y fait tourner la normale du dernier segment avec φ (point brillant au centre).
+    const nor = cap.attributes.normal as BufferAttribute;
+    for (let i = 0; i <= 128; i++) nor.setXYZ(i * cp.length + cp.length - 1, 0, 1, 0);
     // Le vin monte dans le goulot, sous la capsule : la ligne de remplissage reste visible, 0,03 H sous son bord.
     fill = Math.min(sil.fill, s0[1] - 0.03);
   }
@@ -367,5 +384,44 @@ export function createBottle(opts: BottleOptions = {}): Bottle {
     radius: 0.12 * H,
     liquid: { fillHeight: 0.66 * H },
     model: 'c9', capKind: 'couronne', labelBottom: 0.36 * scale / 4,
+  };
+}
+
+/**
+ * Silhouette relevée sur une photo (C23, références réelles, données hors dépôt) : profil extérieur du verre en
+ * fractions de la hauteur totale H (capsule comprise), du pied vers la lèvre, hauteurs croissantes ; remplissage
+ * (fraction de H) et bas de l'étiquette (fraction de H).
+ */
+export interface CrownSilhouette {
+  glass: readonly (readonly [number, number])[];
+  fill: number;
+  labelBottom: number;
+}
+
+/**
+ * Bouteille à capsule couronne d'après une silhouette relevée : fond rentrant et fermeture de la lèvre comme les
+ * silhouettes importées, capsule couronne du modèle `studio` mise à l'échelle du rayon de la lèvre (même rapport capsule
+ * / lèvre) et posée sur le haut du verre. Modèle rendu : `c9` (capsule couronne, sans l'anneau imprimé du modèle studio).
+ */
+export function createCrownBottle(sil: CrownSilhouette, scale = 4): Bottle {
+  const H = 0.25 * scale;
+  const gp = silhouetteGlassProfile(sil.glass.map(([r, y]) => [r, y] as [number, number]));
+  const gLen = polyLength(gp);
+  const profile = resampleByArc(gp, GLASS_POINTS).map(([r, y]) => new Vector2(r * H, y * H));
+  const glass = new LatheGeometry(profile, GLASS_SEGMENTS);
+  glass.name = 'bouteille-verre';
+  const last = sil.glass[sil.glass.length - 1]!;
+  // Capsule du modèle studio : lèvre de rayon 0,0548 H, dessous de la capsule à 0,9985 H (verre à 0,997 H).
+  const k = last[0] / 0.0548, top = last[1] + 0.0015 * k;
+  const teeth = 21, segments = teeth * 24;
+  const cp = resampleByArc(crownProfile(), 128).map(([r, y, w]): Pt => [r * k, top + (y - 0.9985) * k, w]);
+  const cap = new LatheGeometry(cp.map(([r, y]) => new Vector2(r * H, y * H)), segments);
+  applyCrown(cap, cp, H, teeth, 0.045, segments);
+  cap.name = 'bouteille-capsule';
+  return {
+    glass, cap, profile, metersPerV: gLen * H, height: H,
+    radius: Math.max(...profile.map((p) => p.x)),
+    liquid: { fillHeight: sil.fill * H },
+    model: 'c9', capKind: 'couronne', labelBottom: sil.labelBottom * H,
   };
 }

@@ -17,6 +17,7 @@ import { Panel, type Control } from './ui.js';
 import { DDGIVolume } from '../gi/DDGIVolume.js';
 import { loadDragon, DRAGON_CREDIT } from './dragon.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
+import { createFreeCamera, FREE_CAMERA_HELP } from '../render/freeCamera.js';
 import { installPCSS } from '../render/pcssShadow.js';
 import { WetGlass } from '../surface/WetGlass.js';
 import { Raycaster, Vector2 as V2 } from 'three/webgpu';
@@ -189,6 +190,11 @@ controls.enableDamping = true;
 controls.minDistance = 2.5; controls.maxDistance = 14;
 controls.maxPolarAngle = Math.PI * 0.49;
 controls.update();
+// Caméra libre (src/render/freeCamera.ts, ?vue=libre) : en mode essuyage, le glisser essuie au lieu d'orienter le regard.
+const free = createFreeCamera({ camera, controls, canLook: () => !state.wet.wipeMode });
+free.active = query.get('vue') === 'libre';
+/** Orbite active : ni caméra libre, ni essuyage. */
+const orbitOn = (): boolean => !free.active && !state.wet.wipeMode;
 
 const pmrem = new PMREMGenerator(renderer);
 const studioEnv = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -858,9 +864,14 @@ function renderFrame(): void {
   }
 }
 
+let lastFrame = performance.now();
 function loop(): void {
-  controls.autoRotate = state.autoRotate;
-  controls.update();
+  const now = performance.now(), dt = Math.min((now - lastFrame) / 1000, 1 / 20);
+  lastFrame = now;
+  if (free.active) { free.step(dt); camera.lookAt(controls.target); } else {
+    controls.autoRotate = state.autoRotate;
+    controls.update();
+  }
   updatePuddle();
   renderFrame();
   frameCount++;
@@ -883,6 +894,9 @@ panel.segmented(head, '', [{ value: 'native', label: 'Natif' }, { value: 'split'
   () => state.mode, (v) => { state.mode = v; applyModeVisibility(); updateVisibilityOfSections(); updateSplitUI(); });
 const gpuReadout = panel.readout(head, 'GPU / frame', () => gpuMs === null ? 'n/d' : `${gpuMs.toFixed(2)} ms`);
 panel.toggle(head, 'Rotation auto', () => state.autoRotate, (v) => { state.autoRotate = v; });
+panel.segmented(head, 'Caméra', [{ value: 'orbite', label: 'Orbite' }, { value: 'libre', label: 'Libre' }] as const,
+  () => (free.active ? 'libre' : 'orbite'), (v) => { free.active = v === 'libre'; controls.enabled = orbitOn(); });
+panel.readout(head, 'Commandes', () => (free.active ? FREE_CAMERA_HELP.free : FREE_CAMERA_HELP.orbit));
 
 const scn = panel.section('Scène');
 panel.segmented(scn, '', SCENES, () => state.scene, (v) => { state.scene = v; buildScene(v); panel.refreshAll(); });
@@ -968,7 +982,7 @@ panel.slider(scatSec, 'Phase g (vers l’avant)', 0, 0.9, 0.01, () => state.scat
 const bubSec = panel.section('Bulles de CO₂', 'montent dans le liquide · collées à la paroi, plus nombreuses au goulot et sous la ligne');
 panel.slider(bubSec, 'CO₂', 0, 1, 0.01, () => state.bubbles.co2, (v) => { state.bubbles.co2 = v; bubbles?.setCO2(v); }, (v) => `${Math.round(v * 100)} %`);
 
-const decSec = panel.section('Étiquette', 'marque inventée (MORVELA), encre opaque imprimée sur le verre, sous la condensation');
+const decSec = panel.section('Étiquette', 'marque « La Breizh », encre opaque imprimée sur le verre, sous la condensation');
 panel.toggle(decSec, 'Étiquette', () => state.decal.on, (v) => { state.decal.on = v; applyDecal(); });
 
 const imgSec = panel.section('Image', 'pipeline : scène en MRT → réflexions d’écran (métaux) → TRAA → profondeur de champ → bloom → tone mapping');
@@ -1002,14 +1016,14 @@ panel.slider(wets, 'Gouttes de condensation', 0, 10, 0.1, () => state.wet.nuclea
 panel.slider(wets, 'Pluie', 0, 300, 1, () => state.wet.rain, (v) => wetSet('rain')(v), (v) => `${v.toFixed(0)} /s·m²`);
 panel.slider(wets, 'Effet loupe des gouttes', 0, 1, 0.01, () => state.wet.lens, (v) => wetSet('lens')(v), (v) => `${v.toFixed(2)} m`);
 panel.slider(wets, 'Échelle des gouttes', 1, 5, 0.1, () => state.wet.scale, (v) => wetSet('scale')(v), (v) => `×${v.toFixed(1)}`);
-panel.toggle(wets, 'Essuyer à la souris (orbite suspendue)', () => state.wet.wipeMode, (v) => { state.wet.wipeMode = v; controls.enabled = !v; });
+panel.toggle(wets, 'Essuyer à la souris (orbite suspendue)', () => state.wet.wipeMode, (v) => { state.wet.wipeMode = v; controls.enabled = orbitOn(); });
 panel.toggle(wets, 'Sécher le verre (remise à zéro)', () => false, () => { for (const o of objects) o.wet?.clear(); panel.refreshAll(); });
 
 const sched = panel.section('Ordonnanceur', 'passes exécutées seulement si une entrée a changé ou tant qu’une accumulation converge');
 panel.toggle(sched, 'Ombres du soleil', () => state.shadows, (v) => { state.shadows = v; });
 panel.slider(sched, 'Demi-angle du soleil (ombres et caustiques douces)', 0, 4, 0.01, () => state.sunAngle, (v) => { state.sunAngle = v; state.causticsSoftness = v; pcss.halfAngle.value = v; }, (v) => `${v.toFixed(2)}°`);
 panel.toggle(sched, 'Tout recalculer à chaque frame', () => state.forceAll, (v) => { state.forceAll = v; });
-const schedReadout = panel.readout(sched, 'Cette frame', () => scheduler.status.filter((p) => p.name !== 'gi-geometrie').map((p) => `${p.name} ${p.ran ? '●' : '○'}${p.converged === false ? '…' : ''}`).join('  '));
+const schedReadout = panel.readout(sched, 'Cette frame', () => scheduler.status.filter((p) => p.name !== 'gi-geometrie').map((p) => `${p.name} ${p.ran ? '●' : '○'}${p.converged === false ? '…' : ' '}`).join('  ')); // espace insécable : longueur constante, pas de saut de mise en page
 
 const gis = panel.section('Illumination globale', 'DDGI : sondes tracées en compute · rebonds multiples');
 panel.toggle(gis, 'GI (sinon IBL seul)', () => state.gi, (v) => { state.gi = v; if (v) gi.reset(); });
@@ -1053,7 +1067,7 @@ divider.addEventListener('pointermove', (e) => {
   state.split = Math.min(0.95, Math.max(0.05, (e.clientX - r.left) / r.width));
   updateSplitUI();
 });
-divider.addEventListener('pointerup', () => { dragging = false; controls.enabled = !state.wet.wipeMode; });
+divider.addEventListener('pointerup', () => { dragging = false; controls.enabled = orbitOn(); });
 
 // Essuyage de la buée à la souris (mode dédié : l'orbite est suspendue pendant ce mode).
 const wipeRay = new Raycaster(), wipeNdc = new V2();

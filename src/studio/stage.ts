@@ -10,7 +10,7 @@ import {
   Color, Group, Mesh, Scene, Vector3, BufferGeometry, Float32BufferAttribute, CylinderGeometry, CircleGeometry,
   PlaneGeometry, PMREMGenerator, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial,
   RectAreaLight, RectAreaLightNode, SpotLight, DoubleSide, DataTexture, LinearFilter, NoBlending, QuadMesh,
-  type ColorRepresentation, type Texture, type RenderTarget, type WebGPURenderer, type Material, type Node,
+  type ColorRepresentation, type Texture, type CubeRenderTarget, type WebGPURenderer, type Material, type Node,
 } from 'three/webgpu';
 import {
   Fn, If, uniform, renderGroup, texture, uv, normalLocal, normalView, materialColor, materialRoughness, transformNormalToView,
@@ -35,7 +35,7 @@ const COVE_RADIUS = 1.5;
 const FRONT_Z = 10;
 const WALL_TOP = 8;
 const WIDTH = 16;
-const SOCLE_RADIUS = 1.5;
+export const SOCLE_RADIUS = 1.5;
 const SOCLE_HEIGHT = 0.04;
 /** Début du quart de cylindre : 0,35 m derrière le bord arrière du socle (≥ 0,3 m demandé). */
 const COVE_START_Z = -SOCLE_RADIUS - 0.35;
@@ -50,7 +50,7 @@ const SPOT_BASE = 0.05;
  * Boîtes à lumière : position, taille (m), intensité de l'environnement. Les deux premières (gauche, droite) ont
  * aussi une RectAreaLight de mêmes position, taille et intensité. Le plafonnier n'existe que dans l'environnement.
  */
-const LIGHT_BOXES = [
+export const LIGHT_BOXES = [
   // Boîte gauche : centre (−2 ; 1,1 ; −0,4), hauteur 2 m. Abaissée et reculée pour que son reflet sur le socle tombe
   // dans la vue, devant la bouteille, à gauche (géométrie du miroir, caméra de la scène « bouteille »). Intensité inchangée.
   { name: 'gauche', pos: [-2.0, 1.1, -0.4] as const, w: 0.7, h: 2.0, intensity: 6, rect: true },
@@ -69,6 +69,8 @@ export interface StageOptions {
   cycloramaWidth?: number;
   /** Aspect du film d'eau de la flaque (C20). Absent ou valeurs par défaut : celui de C15, au bit près. */
   puddle?: PuddleLook;
+  /** Capture PMREM dédiée au socle, à la hauteur de son dessus. Défaut false (aspect historique). */
+  localFloorEnvironment?: boolean;
   /**
    * Boîtes à lumière en plus, dans un second environnement seulement (`highlightEnvironment`, pas de RectAreaLight) : à
    * donner en `envMap` aux matériaux qui doivent les refléter. `environment` (scène) ne change pas. Absent ou vide : pas
@@ -294,7 +296,7 @@ type PN = any;
 interface PlateNodes { on: PN; repeat: PN; color: PN; roughness: PN; normal: PN }
 
 /** Force du relief des textures de la plaque (normale), sous le vernis : 1 donnait des reflets d'écran en blocs. */
-const PLATE_NORMAL_SCALE = 0.5;
+export const PLATE_NORMAL_SCALE = 0.5;
 
 function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>, look: PuddleLook, plate: PlateNodes | null): { puddle: Puddle; dispose(): void } {
   // Aspect (C20) : valeurs de C15 par défaut ; les nombres sont ceux des expressions d'origine (même graphe, au bit près).
@@ -572,10 +574,11 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   // Environnement : cyclorama simplifié (sans éclairage, couleur du cyclorama) + boîtes émissives.
   // Second environnement (envBoxes) : boîtes en plus et socle noir, que l'objet posé dessus reflète vers le bas (sans lui,
   // le bas d'un verre lisse refléterait le sol rose du cyclorama).
-  let envTarget: RenderTarget | null = null;
+  let envTarget: CubeRenderTarget | null = null;
   /** Couleur du socle dans le second environnement (null : celle du matériau). */
   let socleEnvColor: Color | null = null;
-  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false, cycGain = 1, into: RenderTarget | null = null): RenderTarget => {
+  const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false, cycGain = 1, into: CubeRenderTarget | null = null,
+    captureY = targetY): CubeRenderTarget => {
     const env = new Scene();
     env.background = new Color(0x000000);
     const envMats: Material[] = [];
@@ -603,14 +606,21 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       m.lookAt(0, targetY, 0);
       env.add(m);
     }
-    const rt = pmrem.fromScene(env, 0, 0.1, 100, { size: 256, position: new Vector3(0, targetY, 0), ...(into ? { renderTarget: into } : {}) });
+    const rt = pmrem.fromScene(env, 0, 0.1, 100, { size: 256, position: new Vector3(0, captureY, 0), ...(into ? { renderTarget: into } : {}) });
     for (const m of envMats) m.dispose();
     return rt;
   };
   envTarget = buildEnvironment();
+  // Les reflets rasants du film d'eau demandent le point de capture du socle, pas celui du milieu de la bouteille.
+  // Même lumière, même résolution et même filtrage ; seul le point de vue de la capture change.
+  let floorTarget = opts.localFloorEnvironment ? buildEnvironment([], false, 1, null, SOCLE_TOP) : null;
+  if (floorTarget) {
+    floorTarget.texture.name = 'Studio.floorEnvironment';
+    socleMat.envMap = floorTarget.texture;
+  }
   const extraBoxes = opts.envBoxes ?? [];
   const hiCycGain = opts.envCycloramaGain ?? 1;
-  let hiTarget: RenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true, hiCycGain) : null;
+  let hiTarget: CubeRenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true, hiCycGain) : null;
 
   const stage: Stage = {
     group,
@@ -626,6 +636,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       // Environnements rendus dans leurs cibles : mêmes textures, les matériaux qui les lisent ne se recompilent pas.
       cycMat.color.set(color);
       if (envTarget) buildEnvironment([], false, 1, envTarget);
+      if (floorTarget) buildEnvironment([], false, 1, floorTarget, SOCLE_TOP);
       if (hiTarget) buildEnvironment(extraBoxes, true, hiCycGain, hiTarget);
     },
     setPlate(look: PlateLook) {
@@ -649,7 +660,9 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     dispose() {
       envTarget?.dispose();
       hiTarget?.dispose();
+      floorTarget?.dispose();
       envTarget = null;
+      floorTarget = null;
       pmrem.dispose();
       cycGeo.dispose(); socleGeo.dispose(); cycMat.dispose(); socleMat.dispose(); diskMat.dispose();
       disk.geometry.dispose();

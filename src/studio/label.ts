@@ -1,13 +1,14 @@
-// Étiquette imprimée sur le verre de la bouteille (C13). MARQUE INVENTÉE : « MORVELA », slogan, mentions et code-barres
-// fictifs ; aucune reproduction de logo, de typographie ou de mise en page déposés.
+// Étiquette imprimée sur le verre de la bouteille (C13), version du lab : marque « La Breizh », slogan, mentions et
+// code-barres fictifs ; aucune reproduction de logo, de typographie ou de mise en page déposés. La page Studio pose
+// une étiquette en calques (src/studio/layers.ts), dont l'étiquette d'origine reprend cette mise en page.
 //
-// La texture est un CanvasTexture 2048 × 1024 dont le CANAL ALPHA est la couverture de l'encre (1 = encre opaque) ;
-// les couleurs RGB ne servent pas (la couleur d'encre est un uniform du matériau). Le rectangle de l'étiquette est
-// placé en UV de la bouteille : `labelLayout` convertit une hauteur en mètres (repère de la bouteille, base du verre
-// à y = 0) en coordonnées de v par la longueur d'arc du profil, et une largeur en mètres en largeur de u par le rayon
-// du corps. La largeur est repliée modulo 1 (fract) : une étiquette à cheval sur la couture est dessinée une seule
-// fois, sans répétition.
-import { CanvasTexture, Vector2, type Texture } from 'three/webgpu';
+// La texture est un CanvasTexture 2048 × 1024 : le CANAL ALPHA est la couverture de l'encre (1 = encre opaque) et le
+// RGB (sRGB) sa couleur, multipliée par la couleur d'encre du matériau (ici blanc : l'encre du matériau seule). Le
+// rectangle de l'étiquette est placé en UV de la bouteille : `labelLayout` convertit une hauteur en mètres (repère de
+// la bouteille, base du verre à y = 0) en coordonnées de v par la longueur d'arc du profil, et une largeur en mètres
+// en largeur de u par le rayon du corps. La largeur est repliée modulo 1 (fract) : une étiquette à cheval sur la
+// couture est dessinée une seule fois, sans répétition.
+import { CanvasTexture, SRGBColorSpace, Vector2 } from 'three/webgpu';
 import type { DecalLayout } from '../glass/surface.js';
 
 /** Dimensions de la texture d'encre (px). */
@@ -19,7 +20,7 @@ export const LABEL_PROBE_INK = { x: 1024, y: 121 };
 
 /** Textes fictifs (marque et mentions inventées). */
 export const LABEL_TEXT = {
-  brand: 'MORVELA',
+  brand: 'La Breizh',
   slogan: 'Pétillante, sans histoire',
   mentions: [
     'Boisson gazeuse aromatisée. Marque fictive, rendu graphique.',
@@ -52,7 +53,7 @@ function drawLabel(ctx: CanvasRenderingContext2D, seed: number): void {
   // Nom de marque, grande cursive centrée
   ctx.textAlign = 'center';
   ctx.font = 'italic 290px "Segoe Script", "Brush Script MT", "Lucida Handwriting", "Monotype Corsiva", cursive';
-  ctx.fillText(LABEL_TEXT.brand, W / 2, 530);
+  ctx.fillText(LABEL_TEXT.brand, W / 2, 530, 1640);
   // Slogan
   ctx.font = '600 70px "Segoe UI", "Helvetica Neue", Arial, sans-serif';
   ctx.fillText(LABEL_TEXT.slogan, W / 2, 640);
@@ -88,6 +89,7 @@ export function createLabelTexture(opts: { seed?: number } = {}): CanvasTexture 
   drawLabel(ctx, opts.seed ?? 13);
   const tex = new CanvasTexture(canvas);
   tex.name = 'label.ink';
+  tex.colorSpace = SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }

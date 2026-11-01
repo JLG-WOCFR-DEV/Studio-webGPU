@@ -30,12 +30,12 @@
 
   /* Panneau LIVE STUDIO : bande translucide en bas, trois colonnes (libellé à gauche, valeur à droite, curseur dessous). */
   .live { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
-          width: min(560px, calc(100% - 32px)); box-sizing: border-box; padding: 10px 16px 12px; border-radius: 6px;
+          width: min(640px, calc(100% - 32px)); box-sizing: border-box; padding: 10px 16px 12px; border-radius: 6px;
           background: var(--glass); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line);
           display: grid; gap: 8px; user-select: none; }
   .live-head { display: flex; align-items: center; gap: 8px; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
-  .ctls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .ctls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
   .ctl { display: grid; gap: 6px; min-width: 0; }
   .ctl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .ctl label { font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -49,14 +49,18 @@
   .rng::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: none; }
   .rng:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
-  /* Bouton « Réglages » (à droite de l'en-tête) et tiroir des options, au-dessus de la bande. */
+  /* Bouton « Réglages » (à droite de l'en-tête) et tiroirs des options : volet à gauche, arrêté au-dessus de la bande (--live-h, mesurée en JS). */
   .live-head .more { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
                      color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; cursor: pointer; }
-  .live-head .more:first-of-type { margin-left: auto; }
+  .live-head .acts { margin-left: auto; display: flex; gap: 6px; }
+  .live-head .acts:empty { display: none; }
   .live-head .more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  /* Bouton « Caméra » : plein tant que le mode caméra est actif (objectif, mise au point au clic). */
+  .live-head .pop { border-color: var(--accent); color: var(--accent); }
+  .live-head .pop:disabled { opacity: .5; cursor: default; }
   .live-head .more:focus-visible, .opts select:focus-visible, .opts input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-  .opts { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 8px); width: 100%; box-sizing: border-box;
-          max-height: min(70vh, 520px); overflow-y: auto; padding: 12px 16px 14px; border-radius: 6px; background: var(--glass);
+  .opts { position: absolute; top: var(--opts-top, 16px); left: 16px; width: min(360px, calc(100% - 32px)); box-sizing: border-box;
+          max-height: calc(100% - var(--opts-top, 16px) - 24px - var(--live-h, 96px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; padding: 12px 16px 14px; border-radius: 6px; background: var(--glass);
           backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line); display: grid; gap: 12px; }
   .opts[hidden] { display: none; }
   .opts h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
@@ -65,12 +69,45 @@
   .opts select { width: 100%; font: 400 12px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .35); border: 1px solid var(--line);
                  border-radius: 3px; padding: 6px 8px; }
   .opts select option { background: #2a1d1c; color: var(--ink); }
+  .opts .txt { width: 100%; box-sizing: border-box; font: 400 12px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .35);
+               border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; }
+  .opts .txt::placeholder { color: var(--muted); }
+  .opts textarea.txt { resize: vertical; min-height: 56px; font-size: 11.5px; line-height: 1.35; }
+  .opts .txt:disabled, .opts select:disabled, .opts .btn:disabled, .opts .clr:disabled { opacity: .45; cursor: default; }
+  .opts textarea:focus-visible, .opts .btn:focus-visible, .opts .file:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+  .row4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .opts [hidden] { display: none !important; }
+  /* Étiquette en calques : liste (le plus haut en premier), en-tête du calque choisi, contour sur la bouteille. */
+  .layers { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 168px; overflow-y: auto; }
+  .layers li { display: flex; gap: 4px; min-width: 0; }
+  .layers button { font: 400 12px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .25); border: 1px solid var(--line);
+                   border-radius: 3px; padding: 6px 8px; cursor: pointer; }
+  .layers .sel { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .layers .sel[aria-current="true"] { border-color: var(--accent); background: rgba(224, 48, 58, .14); }
+  .layers .k { font: 500 9.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-right: 8px; }
+  .layers .eye { width: 30px; padding: 6px 0; }
+  .layers li.off .sel { opacity: .5; }
+  .layers button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .l-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .l-tools { display: flex; gap: 4px; }
+  .opts .btn.ico { width: 28px; padding: 5px 0; font-size: 11px; letter-spacing: 0; }
+  .l-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  .l-overlay polygon { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
+  .opts .btn { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; font: 500 10px/1.2 var(--font-mono);
+               letter-spacing: .1em; text-transform: uppercase; color: var(--ink); background: rgba(0, 0, 0, .25); border: 1px solid var(--line);
+               border-radius: 3px; padding: 7px 8px; cursor: pointer; }
+  .opts .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .opts .file input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .opts .clr { width: 28px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: none; cursor: pointer; }
+  .opts .clr::-webkit-color-swatch-wrapper { padding: 2px; } .opts .clr::-webkit-color-swatch { border: none; border-radius: 2px; }
+  .opts .decor-color { display: flex; align-items: center; gap: 8px; }
   .chk { display: flex; align-items: center; gap: 8px; font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
   .chk input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
   .note { margin: 0; font: 400 10.5px/1.4 var(--font-ui); color: var(--muted); }
 
   /* Panneau « Moteur » : volet à droite, sur toute la hauteur, défilant ; mêmes classes que le panneau du banc (src/lab/ui.ts). */
-  .engine { position: absolute; top: 16px; right: 16px; bottom: 16px; width: min(340px, calc(100% - 32px)); box-sizing: border-box;
+  .engine { position: absolute; top: var(--side-top); right: 16px; bottom: 16px; width: min(340px, calc(100% - 32px)); box-sizing: border-box;
             display: flex; flex-direction: column; border-radius: 6px; background: var(--glass); border: 1px solid var(--line);
             backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 2; }
   .engine[hidden] { display: none; }
@@ -78,7 +115,9 @@
   .engine-head h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
   .engine-head .x { margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center; font: 400 16px/1 var(--font-ui); color: var(--ink);
                     background: transparent; border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
-  .engine-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
+  .engine-div { margin: 0; padding: 14px 18px 0; font: 500 9.5px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  #gfx-quick .sec { background: rgba(224, 48, 58, .06); }
+  .engine-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
   .engine-foot { display: flex; gap: 8px; align-items: center; padding: 10px 18px 12px; border-top: 1px solid var(--line); }
   .engine-foot .note { flex: 1; }
   .engine-foot button { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); background: transparent;
@@ -101,6 +140,7 @@
   .engine .seg-btn { flex: 1 1 auto; min-width: 0; font: 500 11px/1 var(--font-mono); color: var(--ink); background: rgba(0, 0, 0, .28);
                      border: 1px solid var(--line); border-radius: 3px; padding: 6px 6px; cursor: pointer; }
   .engine .seg-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .engine .seg-btn:disabled { opacity: .45; cursor: default; }
   .engine .tgl { -webkit-appearance: none; appearance: none; width: 28px; height: 16px; border-radius: 8px; background: rgba(255, 255, 255, .22);
                  position: relative; cursor: pointer; margin: 0; transition: background .15s; }
   .engine .tgl::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
@@ -112,8 +152,11 @@
   .engine .seg-btn:focus-visible, .engine .tgl:focus-visible, .engine .clr:focus-visible, .engine button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   /* Volet ouvert : la bande LIVE STUDIO se centre dans la place qui reste (écrans larges). */
   @media (min-width: 900px) {
-    body.engine-open .live { left: calc((100% - 356px) / 2); width: min(560px, calc(100% - 388px)); }
+    body.engine-open .live { left: calc((100% - 356px) / 2); width: min(640px, calc(100% - 388px)); }
   }
+
+  /* Écran étroit : le volet de gauche atteindrait le sélecteur Lab / Studio, centré en haut ; il passe dessous. */
+  @media (max-width: 920px) { .opts { --opts-top: 60px; } }
 
   @media (max-width: 560px) {
     .engine { top: 10px; right: 10px; bottom: 10px; width: calc(100% - 20px); }
@@ -122,73 +165,416 @@
     .ctl-top { flex-direction: column; align-items: flex-start; gap: 3px; }
     .ctl label { font-size: 9.5px; letter-spacing: .04em; }
     .ctl output { font-size: 10.5px; }
-    .opts { padding: 10px 12px 12px; }
+    .opts { --opts-top: 56px; left: 10px; width: calc(100% - 20px); padding: 10px 12px 12px; }
     .row2 { gap: 10px 12px; }
+    /* Cinq boutons : ils passent à la ligne, sous « LIVE STUDIO », plutôt que d'élargir la page. */
+    .live-head { flex-wrap: wrap; row-gap: 6px; }
+    .live-head .more { padding: 5px 6px; letter-spacing: .08em; }
   }
-  @media (prefers-reduced-motion: reduce) { .rec { box-shadow: none; } .engine .tgl, .engine .tgl::after { transition: none; } }
+  /* Mention de licence de l'objet du lab (dragon de Stanford : crédit obligatoire). */
+  .credit { position: absolute; right: 16px; top: var(--side-top); max-width: min(300px, calc(100% - 32px)); margin: 0; pointer-events: none;
+            font: 400 10px/1.4 var(--font-ui); color: var(--muted); text-align: right; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+  .credit[hidden] { display: none; }
+  @media (max-width: 920px) { .credit { top: auto; bottom: calc(var(--live-h, 120px) + 24px); } }
+
+  /* Pictogrammes : trait de la couleur du texte. */
+  .ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* Barre en haut à droite, à la hauteur du sélecteur Lab / Studio (centré) : compteur d'images, Lumière, Graphismes. */
+  :root { --hud-top: calc(12px + env(safe-area-inset-top, 0px)); --side-top: calc(var(--hud-top) + 44px); --ok: #4cc38a; --warn: #e8a33a; }
+  .hud { position: absolute; top: var(--hud-top); right: 16px; z-index: 3; display: flex; align-items: center; gap: 6px; }
+  .hud .fps, .hud .tool { height: 33px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; border-radius: 999px; background: var(--glass);
+                          border: 1px solid var(--line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--ink); }
+  .fps { padding: 0 12px; font: 500 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+  /* Compteur cliquable : menu des options d'affichage (fil de fer) sous la barre. */
+  .hud button.fps { cursor: pointer; transition: border-color .15s; }
+  .hud button.fps:hover { border-color: rgba(255, 255, 255, .32); }
+  .hud button.fps[aria-expanded="true"] { border-color: var(--accent); }
+  .hud button.fps:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .fps-menu { position: absolute; top: 40px; right: 0; padding: 12px 14px; border-radius: 12px; background: var(--glass);
+              border: 1px solid var(--line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--ink); }
+  .fps-menu[hidden] { display: none; }
+  /* Interrupteur dans une étiquette .chk : `.chk input` (14 × 14) l'emporte sur `.sw`, le bouton sortait de sa piste. */
+  .chk input.sw { width: 22px; height: 12px; }
+  .fps .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .fps[data-level="mid"] .dot { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+  .fps[data-level="low"] .dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .fps #fps-val { min-width: 2ch; text-align: right; }
+  .hud .fps[hidden] { display: none; }
+  .fps .u, .fps .ms { color: var(--muted); }
+  .fps .ms { padding-left: 6px; border-left: 1px solid var(--line); min-width: 6ch; }
+  .tool { padding: 0 13px 0 11px; font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; transition: border-color .15s, color .15s; }
+  .tool:hover { border-color: rgba(255, 255, 255, .32); }
+  .tool[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  .tool:focus-visible, .live-head .scene:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* Bouton de la scène dans la bande : pictogramme de la catégorie, catégorie, modèle. */
+  .live-head .scene { display: flex; align-items: center; gap: 7px; min-width: 0; margin-left: 8px; padding: 4px 6px 4px 8px; border-radius: 3px; cursor: pointer;
+                      background: rgba(0, 0, 0, .22); border: 1px solid var(--line); color: var(--ink); font: 400 12px/1 var(--font-ui); letter-spacing: 0; text-transform: none; }
+  .live-head .scene:hover { border-color: rgba(255, 255, 255, .32); }
+  .live-head .scene[aria-expanded="true"] { border-color: var(--accent); }
+  .live-head .scene[aria-expanded="true"] .chev { transform: rotate(-90deg); }
+  .scene .ico { width: 14px; height: 14px; }
+  .scene .chev { width: 12px; height: 12px; color: var(--muted); transition: transform .15s; }
+  .live-title { white-space: nowrap; }
+  .scene-cat { font: 500 9.5px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .scene-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+
+  /* Interrupteur (givre) : coupé par défaut. */
+  .ctl-lead { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .sw { -webkit-appearance: none; appearance: none; flex: none; width: 22px; height: 12px; margin: 0; border-radius: 6px; background: rgba(255, 255, 255, .22);
+        position: relative; cursor: pointer; transition: background .15s; }
+  .sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
+  .sw:checked { background: var(--accent); }
+  .sw:checked::after { transform: translateX(10px); background: #fff; }
+  .sw:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .ctl.off .rng { opacity: .5; }
+
+  /* Tiroir « Caméra » : interrupteur du mode appareil photo, puis ses réglages (cachés tant qu'il est coupé). */
+  .cam-mode { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; cursor: pointer; }
+  .cam-mode .sw { margin-top: 2px; }
+  .cam-mode b { display: block; margin-bottom: 3px; font: 500 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
+  .cam-body { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .cam-body[hidden] { display: none; }
+  .lens-adv .sec { display: grid; gap: 10px; }
+  .lens-adv .sec-head { display: grid; gap: 3px; }
+  .lens-adv .sec-title { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .lens-adv .sec-note, .lens-adv .aux { font: 400 10.5px/1.35 var(--font-ui); color: var(--muted); }
+  .lens-adv .row { display: grid; gap: 6px; }
+  .lens-adv .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .lens-adv .row-readout { grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+  .lens-adv .lbl { font: 400 12px/1.25 var(--font-ui); color: var(--ink); }
+  .lens-adv .val { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ctl.off output { color: var(--muted); }
+
+  /* Volet « Lumière » : à droite, sous la barre. */
+  .side { position: absolute; top: var(--side-top); right: 16px; width: min(340px, calc(100% - 32px)); box-sizing: border-box; z-index: 2;
+          max-height: calc(100% - var(--side-top) - 24px - var(--live-h, 96px)); overflow-y: auto; padding: 12px 16px 14px; border-radius: 6px;
+          background: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid var(--line); display: grid; gap: 14px; }
+  .side[hidden] { display: none; }
+  .side h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .side .row2 { gap: 14px 16px; }
+
+  /* Choix en cartes et pastilles (tiroir Scène, ambiances) ; aria-pressed = choix en cours. */
+  .pick-val { font: 400 11px/1 var(--font-ui); color: var(--ink); }
+  .cats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .cats button, .cards button, .chips button { font: 400 11.5px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .25); border: 1px solid var(--line);
+                                               border-radius: 4px; cursor: pointer; transition: border-color .15s, background .15s; }
+  .cats button { display: grid; justify-items: center; gap: 5px; padding: 8px 2px 7px; font: 500 8.5px/1.1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+  .cats .ico { width: 20px; height: 20px; }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .cards button { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; text-align: left; }
+  .cards button .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .cards .glyph { flex: none; width: 22px; height: 30px; display: grid; place-items: center; color: var(--muted); }
+  .cards .glyph svg { width: 100%; height: 100%; }
+  .cards .glyph .ico { width: 18px; height: 18px; }
+  .cards .glyph path.sil { fill: rgba(255, 255, 255, .16); stroke: currentColor; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .cards.two button { display: grid; gap: 6px; padding: 4px 4px 7px; }
+  .cards.two .thumb { display: block; height: 44px; border-radius: 2px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chips button { padding: 6px 10px; border-radius: 999px; }
+  .swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+  .swatches button { aspect-ratio: 1; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--sw) center / cover; cursor: pointer;
+                     box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .25); max-width: 40px; }
+  .cats button:hover:not(:disabled), .cards button:hover:not(:disabled), .chips button:hover:not(:disabled) { border-color: rgba(255, 255, 255, .34); }
+  .cats button[aria-pressed="true"], .cards button[aria-pressed="true"], .chips button[aria-pressed="true"] { border-color: var(--accent); background: rgba(224, 48, 58, .16); }
+  .cats button[aria-pressed="true"], .cards button[aria-pressed="true"] .glyph { color: var(--ink); }
+  .swatches button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cats button:disabled, .cards button:disabled, .chips button:disabled, .swatches button:disabled { opacity: .4; cursor: default; }
+  .cats button:focus-visible, .cards button:focus-visible, .chips button:focus-visible, .swatches button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  /* Écran étroit : la barre passe sous le sélecteur Lab / Studio, pictogrammes seuls ; les volets s'ouvrent dessous. */
+  @media (max-width: 640px) {
+    :root { --hud-top: calc(54px + env(safe-area-inset-top, 0px)); }
+    .hud { right: 10px; }
+    .hud .tl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .tool { padding: 0 9px; }
+    .opts { --opts-top: var(--side-top); }
+    .side { right: 10px; width: calc(100% - 20px); }
+    .engine { top: var(--side-top); }
+    .scene-cat { display: none; }
+    .live-head .scene { margin-left: 4px; }
+  }
+  /* Collimateur de mise au point : se resserre pendant la course de la bague, puis s'efface. */
+  .af { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; pointer-events: none; --c: var(--ink);
+        filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8));
+        background: linear-gradient(var(--c), var(--c)) left top / 10px 1.5px, linear-gradient(var(--c), var(--c)) left top / 1.5px 10px,
+                    linear-gradient(var(--c), var(--c)) right top / 10px 1.5px, linear-gradient(var(--c), var(--c)) right top / 1.5px 10px,
+                    linear-gradient(var(--c), var(--c)) left bottom / 10px 1.5px, linear-gradient(var(--c), var(--c)) left bottom / 1.5px 10px,
+                    linear-gradient(var(--c), var(--c)) right bottom / 10px 1.5px, linear-gradient(var(--c), var(--c)) right bottom / 1.5px 10px;
+        background-repeat: no-repeat; animation: af-pull .36s ease-out, af-fade .5s ease-in 1.2s forwards; }
+  .af[hidden] { display: none; }
+  @keyframes af-pull { from { transform: scale(1.5); opacity: .4; } }
+  @keyframes af-fade { to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .rec { box-shadow: none; } .engine .tgl, .engine .tgl::after, .sw, .sw::after { transition: none; } .af { animation: af-fade .5s ease-in 1.2s forwards; } }
+
+  /* Lancer de rayons (src/studio/pathtracer.ts) : barre de progression, chargement du rendu, badge de la barre du haut.
+     Le volet Graphismes masque les réglages du temps réel pendant le calcul (attribut hidden sur ses sections). */
+  .engine [hidden] { display: none !important; }
+  .meter { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .16); overflow: hidden; }
+  .meter i { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--accent); transition: width .25s; }
+  .meter.indeterminate i { width: 30%; animation: meter-run 1.1s ease-in-out infinite; }
+  @keyframes meter-run { from { left: -30%; } to { left: 100%; } }
+  .pt-load { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(340px, calc(100% - 32px)); box-sizing: border-box;
+             z-index: 1; display: grid; gap: 10px; padding: 16px 18px; border-radius: 6px; background: var(--glass); border: 1px solid var(--line);
+             backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); pointer-events: none; }
+  .pt-load[hidden] { display: none; }
+  .pt-load-title { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
+  .pt-load-text { margin: 0; font: 400 12px/1.35 var(--font-ui); color: var(--ink); }
+  .pt-load-sub { margin: 0; font: 400 10px/1.3 var(--font-mono); color: var(--muted); }
+  #pt-badge { background: linear-gradient(to right, rgba(224, 48, 58, .4) var(--p, 0%), transparent var(--p, 0%)), var(--glass); }
+  @media (prefers-reduced-motion: reduce) { .meter i { transition: none; } .meter.indeterminate i { animation: none; width: 100%; opacity: .5; } }
+
+  /* Barre de vue, à gauche du sélecteur Lab / Studio (centré, ≈ 140 px) : mêmes pastilles que la barre de droite. Les
+     tiroirs de gauche s'ouvrent sous les barres. Écran étroit : seconde ligne, à gauche. */
+  .viewbar { position: absolute; top: var(--hud-top); right: calc(50% + 130px); z-index: 3; display: flex; align-items: center; gap: 6px; }
+  .viewbar .tool { height: 33px; box-sizing: border-box; display: flex; align-items: center; gap: 6px; border-radius: 999px; background: var(--glass);
+                   border: 1px solid var(--line); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); color: var(--ink); }
+  .viewbar button.tool { padding: 0 10px; }
+  .viewbar .tool[aria-pressed="true"] { border-color: var(--accent); background: rgba(224, 48, 58, .16); }
+  .view-sel { position: relative; display: flex; }
+  .view-sel select { -webkit-appearance: none; appearance: none; padding: 0 30px 0 14px; }
+  .view-sel::after { content: ""; position: absolute; right: 13px; top: 50%; width: 5px; height: 5px; margin-top: -4px; border: solid var(--ink);
+                     border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+  .view-sel option { background: #2a1d1c; color: var(--ink); }
+  .view-hint { position: absolute; top: calc(100% + 8px); right: 0; width: max-content; max-width: min(380px, calc(100vw - 32px)); margin: 0;
+               padding: 8px 10px; border-radius: 6px; background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(8px);
+               -webkit-backdrop-filter: blur(8px); font: 400 11px/1.4 var(--font-ui); color: var(--ink); pointer-events: none; }
+  .view-hint[hidden] { display: none; }
+  .opts { --opts-top: var(--side-top); }
+  @media (max-width: 1000px) {
+    :root { --side-top: calc(var(--hud-top) + 86px); }
+    .viewbar { right: auto; left: 10px; top: calc(var(--hud-top) + 42px); }
+    .view-hint { right: auto; left: 0; }
+  }
+  .handling { position: absolute; z-index: 4; left: 14px; top: calc(var(--hud-top) + 86px); max-width: min(390px, calc(100% - 28px));
+    box-sizing: border-box; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--glass); backdrop-filter: blur(14px); font: 12px/1.5 var(--font-ui); }
+  .handling[hidden] { display: none; }
+  .handling p { margin: 0 0 9px; }
+  .handling div { display: flex; flex-wrap: wrap; gap: 6px; }
+  .handling .btn { appearance: none; min-height: 32px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 5px;
+    background: rgba(255,255,255,.05); color: var(--ink); font: 11px/1.3 var(--font-ui); cursor: pointer; }
+  .handling .btn:hover { background: rgba(255,255,255,.12); }
+  .handling .btn[hidden] { display: none; }
+  .handling output { display: block; margin-top: 8px; color: var(--muted); }
+  #manipulate-btn[aria-pressed="true"], #manipulate-tilt[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 </style>
 <!--IMPORTMAP-->
 <main id="viewport">
   <div id="canvas-host" aria-label="Bouteille givrée, vue 3D"></div>
+  <div class="af" id="af" hidden></div>
+  <p class="credit" id="credit" hidden></p>
+  <svg class="l-overlay" id="l-overlay" aria-hidden="true" style="display: none"><polygon id="l-outline"></polygon></svg>
   <div class="status" id="status">Initialisation WebGPU…</div>
-  <section class="live" aria-label="Réglages en direct">
-    <div class="live-head"><span class="rec" aria-hidden="true"></span><span>LIVE STUDIO</span>
-      <button class="more" id="more" type="button" aria-expanded="false" aria-controls="opts">Réglages</button>
-      <button class="more" id="engine-btn" type="button" aria-expanded="false" aria-controls="engine">Moteur</button></div>
-    <div class="opts" id="opts" hidden>
-      <div class="row2">
-        <div class="grp"><h2><label for="o-model">Modèle</label></h2><select id="o-model"></select></div>
-        <div class="grp"><h2><label for="o-plate">Plaque</label></h2><select id="o-plate"></select></div>
-      </div>
-      <div class="grp">
-        <h2>Lumière</h2>
-        <div class="row2">
-          <div class="ctl">
-            <div class="ctl-top"><label for="c-light">Intensité</label><output id="v-light" for="c-light">1.00</output></div>
-            <input class="rng" id="c-light" type="range" min="0" max="2" step="0.01" value="1">
-          </div>
-          <div class="ctl">
-            <div class="ctl-top"><label for="c-azimuth">Direction</label><output id="v-azimuth" for="c-azimuth">−101°</output></div>
-            <input class="rng" id="c-azimuth" type="range" min="-180" max="180" step="1" value="-101">
-          </div>
-          <div class="ctl">
-            <div class="ctl-top"><label for="c-warmth">Teinte</label><output id="v-warmth" for="c-warmth">neutre</output></div>
-            <input class="rng" id="c-warmth" type="range" min="-1" max="1" step="0.01" value="0">
-          </div>
-          <div class="ctl">
-            <div class="ctl-top"><label for="c-ambient">Ambiance</label><output id="v-ambient" for="c-ambient">1.00</output></div>
-            <input class="rng" id="c-ambient" type="range" min="0" max="2" step="0.01" value="1">
-          </div>
-        </div>
-      </div>
-      <div class="grp">
-        <h2>Surface du verre</h2>
-        <div class="row2">
-          <label class="chk"><input type="checkbox" id="o-fog" checked>Buée et givre</label>
-          <label class="chk"><input type="checkbox" id="o-drops" checked>Gouttes</label>
-        </div>
-      </div>
-      <p class="note" id="o-note">Changer de modèle recharge la scène (quelques secondes). Les réglages sont gardés dans l’adresse de la page.</p>
+  <div class="pt-load" id="pt-load" role="status" hidden>
+    <p class="pt-load-title">Mutracer · lancer de rayons</p>
+    <p class="pt-load-text" id="pt-load-text"></p>
+    <div class="meter" id="pt-load-bar" aria-hidden="true"><i></i></div>
+    <p class="pt-load-sub">Première image après la préparation de la scène ; les suivantes affinent le rendu.</p>
+  </div>
+  <!-- Pictogrammes (trait 1,5, couleur du texte), repris par <use>. -->
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-bouteilles" viewBox="0 0 24 24"><path d="M10 2.5h4v3c0 1.2 2.5 2.6 2.5 5.5v10a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V11c0-2.9 2.5-4.3 2.5-5.5z"/><path d="M7.5 13h9M7.5 18h9"/></symbol>
+    <symbol id="i-bieres" viewBox="0 0 24 24"><path d="M5.5 4h13L17 20.2a1 1 0 0 1-1 .8H8a1 1 0 0 1-1-.8z"/><path d="M6 8.5h12"/><path d="M10 12.5v4M13.5 11.5v2"/></symbol>
+    <symbol id="i-canettes" viewBox="0 0 24 24"><path d="M7 5.5C7 4.1 9.2 3 12 3s5 1.1 5 2.5v13c0 1.4-2.2 2.5-5 2.5s-5-1.1-5-2.5z"/><path d="M7 5.5C7 6.9 9.2 8 12 8s5-1.1 5-2.5M7 17c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5"/></symbol>
+    <symbol id="i-parfums" viewBox="0 0 24 24"><path d="M9.5 2.5h5v4h-5z"/><path d="M6 10a2.5 2.5 0 0 1 2.5-2.5h7A2.5 2.5 0 0 1 18 10v8.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 18.5z"/><path d="M9 11.5v6"/></symbol>
+    <symbol id="i-objets" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
+    <symbol id="i-lumiere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
+    <symbol id="i-graphismes" viewBox="0 0 24 24"><path d="M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1"/><circle cx="15" cy="6.5" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17.5" r="2"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-appareil" viewBox="0 0 24 24"><path d="M3.5 8.5a2 2 0 0 1 2-2h2.2l1.6-2h5.4l1.6 2h2.2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-scene" viewBox="0 0 24 24"><path d="M3 19.5h18"/><path d="M4.5 19.5V7.5c0-1.7 3.4-3 7.5-3s7.5 1.3 7.5 3v12"/><path d="M8.5 19.5v-2.5h7v2.5"/><path d="M10.5 17v-5h3v5"/></symbol>
+  </svg>
+  <!-- Barre de vue, à gauche du sélecteur Lab / Studio : déplacement de la caméra, appareil photo, scène (décor et plaque). -->
+  <div class="viewbar" role="toolbar" aria-label="Vue">
+    <button class="tool" id="manipulate-btn" type="button" aria-pressed="false" aria-controls="manipulate-help">Manipuler</button>
+    <label class="sr" for="v-nav">Déplacement de la caméra</label>
+    <span class="view-sel"><select class="tool" id="v-nav">
+      <option value="orbite">Caméra orbitale</option><option value="libre">Caméra libre</option></select></span>
+    <button class="tool" id="cam-btn" type="button" aria-pressed="false" aria-expanded="false" aria-controls="cam-opts"
+      title="Appareil photo : objectif réel simulé et mise au point au clic">
+      <svg class="ico" aria-hidden="true"><use href="#i-appareil"/></svg><span class="sr">Appareil photo</span></button>
+    <button class="tool" id="scene-btn" type="button" aria-expanded="false" aria-controls="scene-opts" title="Scène : décor et plaque">
+      <svg class="ico" aria-hidden="true"><use href="#i-scene"/></svg><span class="sr">Scène</span></button>
+    <p class="view-hint" id="nav-note" role="status" hidden></p>
+  </div>
+  <div id="manipulate-help" class="handling" hidden>
+    <p>Saisissez l’objet pour le soulever. Maj + glisser pour l’incliner. Relâchez pour le reposer.</p>
+    <div><button class="btn" id="manipulate-tilt" type="button" aria-pressed="false">Geste : soulever</button>
+    <button class="btn" id="manipulate-open" type="button">Ouvrir le récipient</button>
+    <button class="btn" id="manipulate-reset" type="button">Réinitialiser</button></div>
+    <output id="manipulate-state" aria-live="polite"></output>
+  </div>
+  <!-- Barre d'outils en haut à droite : compteur d'images, lumière, options graphiques. -->
+  <div class="hud" role="toolbar" aria-label="Affichage">
+    <button class="fps" id="fps" type="button" data-level="ok" aria-expanded="false" aria-controls="fps-menu"
+      title="Images par seconde (moyenne sur 0,5 s) et durée d’une image ; cliquer : options d’affichage">
+      <span class="dot" aria-hidden="true"></span><span id="fps-val">—</span><span class="u">i/s</span><span class="ms" id="fps-ms"></span></button>
+    <div class="fps-menu" id="fps-menu" role="group" aria-label="Options d’affichage" hidden>
+      <label class="chk"><input class="sw" type="checkbox" id="o-wire">Fil de fer</label>
     </div>
+    <div class="fps" id="pt-badge" data-level="mid" title="Lancer de rayons (mutracer) : échantillons par pixel calculés et cible" role="status" hidden>
+      <span class="dot" aria-hidden="true"></span><span class="u">RT</span><span id="pt-val">—</span><span class="ms" id="pt-eta" hidden></span></div>
+    <button class="tool" id="light-btn" type="button" aria-expanded="false" aria-controls="light-opts" title="Lumière">
+      <svg class="ico" aria-hidden="true"><use href="#i-lumiere"/></svg><span class="tl">Lumière</span></button>
+    <button class="tool" id="engine-btn" type="button" aria-expanded="false" aria-controls="engine" title="Options graphiques">
+      <svg class="ico" aria-hidden="true"><use href="#i-graphismes"/></svg><span class="tl">Graphismes</span></button>
+  </div>
+  <section class="live" aria-label="Réglages en direct">
+    <div class="live-head"><span class="rec" aria-hidden="true"></span><span class="live-title">LIVE STUDIO</span>
+      <button class="scene" id="more" type="button" aria-expanded="false" aria-controls="opts" title="Changer d’objet : catégorie, modèle, boisson">
+        <svg class="ico" aria-hidden="true"><use id="scene-ico" href="#i-bouteilles"/></svg>
+        <span class="scene-cat" id="scene-cat">Bouteilles</span><span class="scene-name" id="scene-name"></span>
+        <svg class="ico chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+      <span class="acts">
+        <button class="more" id="label-btn" type="button" aria-expanded="false" aria-controls="label-opts">Étiquette</button>
+        <button class="more pop" id="pop-btn" type="button">Déboucher</button></span></div>
     <div class="ctls">
       <div class="ctl">
-        <div class="ctl-top"><label for="c-frost">Givre</label><output id="v-frost" for="c-frost">40 %</output></div>
-        <input class="rng" id="c-frost" type="range" min="0" max="1" step="0.01" value="0.4">
+        <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-frost" aria-label="Givre activé"><label for="c-frost">Givre</label></span>
+          <output id="v-frost" for="c-frost">coupé</output></div>
+        <input class="rng" id="c-frost" type="range" min="0" max="1" step="0.01" value="0">
       </div>
       <div class="ctl">
         <div class="ctl-top"><label for="c-co2">CO₂</label><output id="v-co2" for="c-co2">80 %</output></div>
         <input class="rng" id="c-co2" type="range" min="0" max="1" step="0.01" value="0.8">
+      </div>
+      <div class="ctl" id="g-melt" style="display: none">
+        <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-melt" aria-label="Fonte au fil du temps"><label for="c-melt">Fonte des glaçons</label></span>
+          <output id="v-melt" for="c-melt">givrés</output></div>
+        <input class="rng" id="c-melt" type="range" min="0" max="1" step="0.01" value="0">
+      </div>
+    </div>
+  </section>
+  <!-- Tiroir de l'objet (bouton de la barre du bas) : les choix sont des cartes et des pastilles ; les <select> cachés gardent
+       l'état (tests, adresse). -->
+  <div class="opts" id="opts" hidden>
+    <div class="grp"><h2 id="h-cat">Catégorie</h2><div class="cats" id="p-cat" role="group" aria-labelledby="h-cat"></div><select id="o-cat" hidden></select></div>
+    <div class="grp"><div class="l-head"><h2 id="h-model">Modèle</h2><span class="pick-val" id="model-count"></span></div>
+      <div class="cards" id="p-model" role="group" aria-labelledby="h-model"></div><select id="o-model" hidden></select></div>
+    <div class="grp" id="g-drink"><h2 id="h-drink">Boisson (débouchage)</h2><div class="chips" id="p-drink" role="group" aria-labelledby="h-drink"></div><select id="o-drink" hidden></select></div>
+    <div class="grp" id="g-brand" hidden><h2><label for="o-brand">Marque (bouchon)</label></h2><input class="txt" id="o-brand" type="text" maxlength="24" spellcheck="false" autocomplete="off"></div>
+    <div class="grp">
+      <h2>Surface du verre</h2>
+      <div class="row2">
+        <label class="chk"><input type="checkbox" id="o-fog" checked>Buée et givre</label>
+        <label class="chk"><input type="checkbox" id="o-drops" checked>Gouttes</label>
+      </div>
+    </div>
+    <p class="note" id="o-note">Changer de catégorie ou de modèle recharge la scène (quelques secondes). Les réglages sont gardés dans l’adresse de la page.</p>
+  </div>
+  <!-- Tiroir « Scène » (icône de la barre de vue) : environnement de l'objet, décor et plaque du socle. -->
+  <div class="opts" id="scene-opts" hidden>
+    <div class="grp"><h2 id="h-decor">Décor</h2><div class="cards two" id="p-decor" role="group" aria-labelledby="h-decor"></div><select id="o-decor" hidden></select></div>
+    <div class="grp" id="g-decor-color" hidden><div class="l-head"><h2><label for="o-decor-color">Couleur du décor</label></h2>
+      <span class="decor-color"><input class="clr" type="color" id="o-decor-color" value="#c9ab7c"><button class="btn" type="button" id="o-decor-color-reset">D'origine</button></span></div></div>
+    <div class="grp"><div class="l-head"><h2 id="h-plate">Plaque</h2><span class="pick-val" id="plate-name"></span></div>
+      <div class="swatches" id="p-plate" role="group" aria-labelledby="h-plate"></div><select id="o-plate" hidden></select></div>
+    <p class="note">Changer de décor recharge la scène (quelques secondes) ; la plaque change sur place.</p>
+  </div>
+  <!-- Volet « Lumière » (bouton en haut à droite) : ambiances prêtes, puis les curseurs. -->
+  <div class="side" id="light-opts" role="region" aria-label="Lumière" hidden>
+    <div class="grp"><h2 id="h-mood">Ambiances</h2><div class="chips" id="p-mood" role="group" aria-labelledby="h-mood"></div></div>
+    <div class="row2">
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-light">Intensité</label><output id="v-light" for="c-light">1.00</output></div>
+        <input class="rng" id="c-light" type="range" min="0" max="2" step="0.01" value="1">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-azimuth">Direction</label><output id="v-azimuth" for="c-azimuth">−101°</output></div>
+        <input class="rng" id="c-azimuth" type="range" min="-180" max="180" step="1" value="-101">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-warmth">Teinte</label><output id="v-warmth" for="c-warmth">neutre</output></div>
+        <input class="rng" id="c-warmth" type="range" min="-1" max="1" step="0.01" value="0">
+      </div>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-ambient">Ambiance</label><output id="v-ambient" for="c-ambient">1.00</output></div>
+        <input class="rng" id="c-ambient" type="range" min="0" max="2" step="0.01" value="1">
       </div>
       <div class="ctl">
         <div class="ctl-top"><label for="c-backlight">Rétroéclairage</label><output id="v-backlight" for="c-backlight">1.00</output></div>
         <input class="rng" id="c-backlight" type="range" min="0" max="2" step="0.01" value="1">
       </div>
     </div>
-  </section>
+    <p class="note">Soleil (élévation, ombres) et caustiques : Graphismes, section « Lumière et caustiques ».</p>
+  </div>
+  <div class="opts" id="cam-opts" hidden>
+    <!-- Mode appareil photo : coupé, la vue reste la caméra virtuelle (orbite) et les réglages ci-dessous sont cachés. -->
+    <label class="cam-mode"><input class="sw" type="checkbox" id="o-cammode"><span><b>Mode appareil photo</b>
+      <span class="note">Objectif réel simulé (bokeh, distorsion, vignetage) et mise au point au clic dans l’image.</span></span></label>
+    <div class="cam-body" id="cam-body" hidden>
+    <div class="grp">
+      <h2><label for="o-lens">Objectif</label></h2>
+      <select id="o-lens"></select>
+      <div class="row2">
+        <div class="ctl">
+          <div class="ctl-top"><label for="c-fstop">Ouverture</label><output id="v-fstop" for="c-fstop">f/1.8</output></div>
+          <input class="rng" id="c-fstop" type="range" min="0" max="7" step="0.3333333" value="0">
+        </div>
+        <label class="chk"><input type="checkbox" id="o-frame" checked>Garder le cadrage</label>
+      </div>
+    </div>
+    <div class="grp">
+      <h2>Mise au point</h2>
+      <p class="note">Clic dans l’image : mise au point sur ce point, suivie quand la caméra bouge. Double-clic : retour au centre. Glisser et molette : orbite et zoom, comme dans la vue par défaut.</p>
+    </div>
+    <div class="lens-adv" id="lens-adv"></div>
+    </div>
+  </div>
+  <div class="opts" id="label-opts" hidden>
+    <div class="grp">
+      <h2>Calques</h2>
+      <ol class="layers" id="l-list" aria-label="Calques de l’étiquette, le plus haut en premier"></ol>
+      <div class="row2">
+        <button class="btn" id="l-add-text" type="button">+ Texte</button>
+        <label class="btn file">+ Image<input type="file" id="l-add-image" accept="image/png,image/jpeg,image/webp,image/svg+xml"></label>
+        <button class="btn" id="l-add-rule" type="button">+ Filet</button>
+        <button class="btn" id="l-add-barcode" type="button">+ Code-barres</button>
+      </div>
+    </div>
+    <div class="grp" id="l-edit" hidden>
+      <div class="l-head"><h2 id="l-title">Calque</h2>
+        <span class="l-tools">
+          <button class="btn ico" id="l-up" type="button" title="Monter" aria-label="Monter le calque">▲</button>
+          <button class="btn ico" id="l-down" type="button" title="Descendre" aria-label="Descendre le calque">▼</button>
+          <button class="btn ico" id="l-dup" type="button" title="Dupliquer" aria-label="Dupliquer le calque">⧉</button>
+          <button class="btn ico" id="l-del" type="button" title="Supprimer" aria-label="Supprimer le calque">✕</button>
+        </span></div>
+      <textarea class="txt" id="l-text" rows="2" spellcheck="false" aria-label="Texte du calque" data-kinds="text"></textarea>
+      <select id="l-font" aria-label="Police" data-kinds="text"></select>
+      <div class="row2" data-kinds="text">
+          <select id="l-weight" aria-label="Graisse">
+            <option value="300">Light</option><option value="400">Normal</option><option value="500">Medium</option><option value="600">Demi-gras</option>
+            <option value="700">Gras</option><option value="800">Extra-gras</option><option value="900">Black</option></select>
+          <select id="l-align" aria-label="Alignement des lignes">
+            <option value="left">Gauche</option><option value="center">Centre</option><option value="right">Droite</option></select>
+      </div>
+      <div class="row2" data-kinds="text">
+        <label class="chk"><input type="checkbox" id="l-italic">Italique</label>
+        <label class="btn file">Importer une police…<input type="file" id="l-font-file" accept=".ttf,.otf,.woff,.woff2"></label>
+      </div>
+      <div class="row2">
+        <select id="l-finish" aria-label="Finition"></select>
+        <label class="chk" data-kinds="text rule barcode"><input class="clr" type="color" id="l-color" value="#ffffff">Couleur</label>
+      </div>
+      <div class="row2" id="l-look"></div>
+      <h2>Position sur la bouteille</h2>
+      <div class="row2" id="l-place"></div>
+    </div>
+    <div class="row3">
+      <label class="btn file">Importer…<input type="file" id="l-import" accept="application/json,.json"></label>
+      <button class="btn" id="l-export" type="button">Exporter</button>
+      <button class="btn" id="l-reset" type="button">D’origine</button>
+    </div>
+    <p class="note" id="l-status" aria-live="polite"></p>
+    <p class="note">Glisser un calque sur la bouteille pour le déplacer ; Maj + molette : taille, Alt + molette : angle. L’étiquette est gardée dans ce navigateur ; « Exporter » en fait un fichier.</p>
+  </div>
   <aside class="engine" id="engine" aria-labelledby="engine-title" hidden>
-    <div class="engine-head"><h2 id="engine-title">Moteur de rendu</h2>
-      <button class="x" id="engine-close" type="button" aria-label="Fermer le panneau Moteur">×</button></div>
-    <div class="engine-body" id="engine-body"></div>
+    <div class="engine-head"><h2 id="engine-title">Graphismes</h2>
+      <button class="x" id="engine-close" type="button" aria-label="Fermer le panneau Graphismes">×</button></div>
+    <div class="engine-scroll"><div id="gfx-quick"></div><p class="engine-div">Moteur de rendu, en détail</p><div id="engine-body"></div></div>
     <div class="engine-foot"><p class="note">Réglages de la session, non gardés dans l’adresse.</p>
       <button id="engine-reset" type="button">Valeurs d’origine</button></div>
   </aside>

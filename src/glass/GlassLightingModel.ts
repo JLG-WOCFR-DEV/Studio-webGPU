@@ -2,8 +2,8 @@ import { PhysicalLightingModel, type Node, type NodeBuilder } from 'three/webgpu
 import { diffuseColor, float, mix, transmission } from 'three/tsl';
 
 /**
- * Couche épinglée three@0.186.1 (src/nodes/functions/PhysicalLightingModel.js:544–574, branche transmission de
- * start() ; structure inchangée depuis r185, alors aux lignes 484–564).
+ * Couche épinglée three@0.187.0 (src/nodes/functions/PhysicalLightingModel.js:557–587, branche transmission de
+ * start() ; structure de composition conservée depuis r185).
  *
  * - Le flag `transmission` du parent est FORCÉ à false : la branche native (getIBLVolumeRefraction,
  *   viewportOpaqueMipTexture/viewportMipTexture, alpha natif) n'est jamais construite.
