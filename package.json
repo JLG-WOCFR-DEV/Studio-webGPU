@@ -8,6 +8,13 @@
     "build": "node tools/build.mjs",
     "serve": "node tools/serve.mjs .",
     "test": "node tools/run-tests.mjs tools/tests.mjs",
+    "test:r187": "node tools/run-tests.mjs tools/tests-r187.mjs",
+    "test:features": "node tools/run-tests.mjs tools/tests-features.mjs",
+    "test:manipulation": "node tools/run-tests.mjs tools/tests-manipulation.mjs",
+    "test:preview": "node tools/run-tests.mjs tools/tests-preview.mjs",
+    "test:puddle": "node tools/run-tests.mjs tools/check-puddle.mjs",
+    "test:lightmap": "node tools/run-tests.mjs tools/tests-lightmap.mjs",
+    "prepare:preview": "node tools/prepare-preview.mjs",
     "test:gi": "node tools/run-tests.mjs tools/tests-gi.mjs all",
     "test:gi:19": "node tools/run-tests.mjs tools/tests-gi.mjs 19"
   },
@@ -15,10 +22,11 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "three": "0.186.1"
+    "@meimu/mutracer": "0.2.0",
+    "three": "0.187.0"
   },
   "devDependencies": {
-    "@types/three": "0.186.0",
+    "@types/three": "0.187.0",
     "esbuild": "0.25.10",
     "lil-gui": "0.20.0",
     "playwright": "^1.55.0",
