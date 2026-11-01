@@ -107,12 +107,16 @@ export function writePNG(path, w, h, rgba) {
   fs.writeFileSync(path, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
 
+/** Journaux de toutes les pages ouvertes par `open()` (verdict global de la suite : erreurs de page). */
+export const pageLogs = [];
+
 /** `file` : page de dist/ (local.html par défaut ; studio.html pour la page Studio). */
 export async function open({ w = 960, h = 540, qs = '?nots&noloop', file = 'local.html' } = {}) {
   const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   await page.addInitScript(initScript);
   const logs = [];
+  pageLogs.push(logs);
   const t0 = Date.now();
   page.on('console', (m) => { const t = m.text(); if (!/TUNNEL|404|experimental/.test(t)) logs.push(`${((Date.now() - t0) / 1000).toFixed(1)}s [${m.type()}] ${t.slice(0, 400)}`); });
   // Une page sans WebGPU (repli WebGL, adaptateur absent) le signale par une erreur : échec immédiat, pas après 300 s.

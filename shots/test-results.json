@@ -9,12 +9,12 @@
           "textureDimensions": 0,
           "bicubicWeights": 0,
           "glassLodSamples": 8,
-          "textures": 4
+          "textures": 3
         },
         "native": {
-          "textureDimensions": 4,
-          "bicubicWeights": 40,
-          "textures": 3
+          "textureDimensions": 2,
+          "bicubicWeights": 4,
+          "textures": 2
         }
       }
     },
@@ -35,14 +35,14 @@
         "native": {
           "n": 46224,
           "mean": [
-            1,
-            1,
-            1
+            0.9998,
+            0.9998,
+            0.9998
           ],
           "min": [
-            1,
-            1,
-            1
+            0.99951,
+            0.99951,
+            0.99951
           ],
           "max": [
             1,
@@ -54,14 +54,14 @@
         "custom": {
           "n": 46224,
           "mean": [
-            1,
-            1,
-            1
+            0.99978,
+            0.99978,
+            0.99978
           ],
           "min": [
-            1,
-            1,
-            1
+            0.99951,
+            0.99951,
+            0.99951
           ],
           "max": [
             1,
@@ -72,8 +72,8 @@
         },
         "cmp": {
           "violFrac": 0,
-          "maxAbs": 0,
-          "meanSigned": 0,
+          "maxAbs": 0.00049,
+          "meanSigned": -0.000019,
           "samples": 138672
         }
       }
@@ -86,14 +86,14 @@
         "native": {
           "n": 46224,
           "mean": [
-            1,
-            1,
-            1
+            0.9998,
+            0.9998,
+            0.9998
           ],
           "min": [
-            1,
-            1,
-            1
+            0.99951,
+            0.99951,
+            0.99951
           ],
           "max": [
             1,
@@ -105,14 +105,14 @@
         "custom": {
           "n": 46224,
           "mean": [
-            1,
-            1,
-            1
+            0.99963,
+            0.99963,
+            0.99963
           ],
           "min": [
-            1,
-            1,
-            1
+            0.99951,
+            0.99951,
+            0.99951
           ],
           "max": [
             1,
@@ -123,8 +123,8 @@
         },
         "cmp": {
           "violFrac": 0,
-          "maxAbs": 0,
-          "meanSigned": 0,
+          "maxAbs": 0.00049,
+          "meanSigned": -0.000172,
           "samples": 138672
         }
       }
@@ -135,19 +135,19 @@
       "pass": true,
       "detail": {
         "native": [
-          0.38801,
-          0.37923,
-          0.36554
+          0.38485,
+          0.37634,
+          0.36288
         ],
         "custom": [
-          0.38764,
-          0.37889,
-          0.36524
+          0.38482,
+          0.37631,
+          0.36286
         ],
         "cmp": {
-          "violFrac": 0.07772,
-          "maxAbs": 15.75,
-          "meanSigned": -0.000335,
+          "violFrac": 0.06944,
+          "maxAbs": 0.3125,
+          "meanSigned": -0.000028,
           "samples": 138672
         }
       }
@@ -160,8 +160,8 @@
         "displacement_ior1": {
           "n": 51820,
           "mean": [
-            0.00098,
-            0.00101,
+            0.00006,
+            0.00006,
             0
           ],
           "min": [
@@ -170,8 +170,8 @@
             0
           ],
           "max": [
-            0.00285,
-            0.00299,
+            0.00018,
+            0.00018,
             0
           ],
           "nonFinite": 0
@@ -179,31 +179,31 @@
         "displacement_ior15": {
           "n": 51820,
           "mean": [
-            2.275,
-            2.36244,
+            2.27424,
+            2.36162,
             0
           ],
           "min": [
-            0.01741,
-            0.01697,
+            0.01749,
+            0.01808,
             0
           ],
           "max": [
             6.21875,
-            6.45703,
+            6.45313,
             0
           ],
           "nonFinite": 0
         },
         "lod_ior1_r0": [
-          0.00065,
-          0.00065,
-          0.00065
+          0.00004,
+          0.00004,
+          0.00004
         ],
         "lod_ior1_r06": [
-          0.00065,
-          0.00065,
-          0.00065
+          0.00004,
+          0.00004,
+          0.00004
         ],
         "lod_ior15_r06": [
           0.77783,
@@ -228,9 +228,9 @@
           0.7998
         ],
         "L2": [
-          0.04001,
+          0.03998,
           0.25,
-          0.64014
+          0.63965
         ],
         "infinite_darkColor_L2": [
           1,
@@ -264,9 +264,9 @@
       "pass": true,
       "detail": {
         "transmission_0_vs_0": 0,
-        "transmission_0_vs_1_meanDiff": -0.226521,
+        "transmission_0_vs_1_meanDiff": -0.226283,
         "dispersion_0_vs_0": 0,
-        "dispersion_0_vs_2_maxDiff": 0.4832763671875,
+        "dispersion_0_vs_2_maxDiff": 0.48370361328125,
         "materialVersions_before": [
           0,
           0
@@ -318,8 +318,8 @@
       "name": "Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle",
       "pass": true,
       "detail": {
-        "texturesBefore": 35,
-        "texturesAfter": 35,
+        "texturesBefore": 31,
+        "texturesAfter": 31,
         "cleanSize": [
           405,
           390
@@ -344,13 +344,13 @@
       "pass": true,
       "detail": {
         "corrige": {
-          "scale1_vs_scale05": 0.00854,
-          "natif_vs_scale1": 0.01084,
-          "natif_vs_scale05": 0.01659
+          "scale1_vs_scale05": 0.00856,
+          "natif_vs_scale1": 0.01086,
+          "natif_vs_scale05": 0.01662
         },
         "heuristiquePlan": {
-          "scale1_vs_scale05": 0.02312,
-          "natif_vs_scale05": 0.01864
+          "scale1_vs_scale05": 0.02303,
+          "natif_vs_scale05": 0.01855
         }
       }
     },
@@ -416,12 +416,12 @@
       "name": "Caustiques : conservation de l’énergie du splat (poids unitaires) et transmission physique plausible (Fresnel ×2)",
       "pass": true,
       "detail": {
-        "E_moyen_poidsUnitaires": 0.99607,
-        "E_moyen_physique": 0.98501,
+        "E_moyen_poidsUnitaires": 0.99594,
+        "E_moyen_physique": 0.98491,
         "fractionVerre": 0.0839,
-        "pixelsReflexionTotaleSphere": 7,
-        "energieTransmiseParLeVerre": 0.8213,
-        "energieConserveeSplat": 0.9531
+        "pixelsReflexionTotaleSphere": 0,
+        "energieTransmiseParLeVerre": 0.8202,
+        "energieConserveeSplat": 0.9516
       }
     },
     {
@@ -429,11 +429,11 @@
       "name": "Caustiques à ior = 1 : carte uniforme sous le verre (médiane |E − 1| < 0,005 ; < 3 % des pixels au-delà de 0,02)",
       "pass": true,
       "detail": {
-        "pixelsVerre": 87967,
-        "ecartMedian": 0.00391,
-        "ecartP99": 0.02295,
-        "ecartMax": 0.2715,
-        "fractionAuDela002": 0.012
+        "pixelsVerre": 87961,
+        "ecartMedian": 0.00098,
+        "ecartP99": 0.01904,
+        "ecartMax": 0.2285,
+        "fractionAuDela002": 0.0098
       }
     },
     {
@@ -444,12 +444,12 @@
         "foyerA": {
           "x": 0.434,
           "z": -0.576,
-          "Emax": 1524
+          "Emax": 1522
         },
         "foyerB": {
           "x": -0.576,
           "z": -0.434,
-          "Emax": 1524
+          "Emax": 1522
         },
         "deplacement": 1.021
       }
@@ -459,14 +459,14 @@
       "name": "Caustiques douces : énergie conservée (±2 %), E max plus faible, carte stable après convergence (< 1 %), invalidation au déplacement du soleil",
       "pass": true,
       "detail": {
-        "energieDur": 1032859.4,
-        "energieDoux": 1032811.1,
-        "ecartEnergie": 0,
-        "EmaxDur": 1524,
-        "EmaxDoux": 1321,
+        "energieDur": 1032756.9,
+        "energieDoux": 1031786.2,
+        "ecartEnergie": -0.0009,
+        "EmaxDur": 1522,
+        "EmaxDoux": 1312,
         "variationInterFrame": [
-          0.00097,
-          0.00085,
+          0.00098,
+          0.00086,
           0.0012
         ],
         "age": 48,
@@ -526,20 +526,20 @@
         "measured": {
           "centre": [
             1,
-            0.00976,
+            0.00981,
             0.0002
           ],
           "bord": [
             1,
-            0.03248,
-            0.00186
+            0.03265,
+            0.00188
           ],
           "rapportCentreBord_vert": 0.3005
         },
         "plaque_mesuree": {
-          "epaisseur": 0.14013,
-          "min": 0.13879,
-          "max": 0.14124,
+          "epaisseur": 0.1379,
+          "min": 0.13599,
+          "max": 0.14014,
           "fractionMesuree": 1
         },
         "plaque_uniforme": {
@@ -569,12 +569,12 @@
         "attacheSec_maxAbs": 0.00048828125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2062,
-          "buee": 0.0805
+          "sec": 0.2088,
+          "buee": 0.0849
         },
         "moyenne": {
-          "sec": 0.3541,
-          "buee": 0.5095
+          "sec": 0.3589,
+          "buee": 0.5218
         },
         "goutte": {
           "v0": 0.85,
@@ -582,7 +582,7 @@
           "r_mm": 14.05
         },
         "bueeSurTrajet": 0.015,
-        "bueeTemoin": 0.842
+        "bueeTemoin": 0.83
       }
     },
     {
@@ -593,12 +593,12 @@
         "attacheSec_maxAbs": 0.00048828125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2062,
-          "buee": 0.0805
+          "sec": 0.2088,
+          "buee": 0.0849
         },
         "moyenne": {
-          "sec": 0.3541,
-          "buee": 0.5095
+          "sec": 0.3589,
+          "buee": 0.5218
         },
         "goutte": {
           "v0": 0.85,
@@ -606,7 +606,7 @@
           "r_mm": 14.05
         },
         "bueeSurTrajet": 0.015,
-        "bueeTemoin": 0.842
+        "bueeTemoin": 0.83
       }
     },
     {
@@ -617,12 +617,12 @@
         "attacheSec_maxAbs": 0.00048828125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2062,
-          "buee": 0.0805
+          "sec": 0.2088,
+          "buee": 0.0849
         },
         "moyenne": {
-          "sec": 0.3541,
-          "buee": 0.5095
+          "sec": 0.3589,
+          "buee": 0.5218
         },
         "goutte": {
           "v0": 0.85,
@@ -630,7 +630,7 @@
           "r_mm": 14.05
         },
         "bueeSurTrajet": 0.015,
-        "bueeTemoin": 0.842
+        "bueeTemoin": 0.83
       }
     },
     {
@@ -698,9 +698,9 @@
           285,
           364
         ],
-        "Y0": 0.00962,
-        "Y2": 0.06067,
-        "ratio": 6.307,
+        "Y0": 0.00976,
+        "Y2": 0.06386,
+        "ratio": 6.545,
         "erreursPipeline": 0
       }
     },
@@ -779,11 +779,11 @@
       "name": "Couture : goutte à u = 0,995 (à cheval) ≡ goutte à u = 0,495 au même décalage : écart de hauteur < 5 % (couture comme ailleurs)",
       "pass": true,
       "detail": {
-        "hauteur_max_mm": 2.725,
+        "hauteur_max_mm": 2.723,
         "echantillons": 33,
-        "ecart_couture": 0,
+        "ecart_couture": 0.0008,
         "ecart_hors_couture": 0,
-        "somme_mm": 60.52,
+        "somme_mm": 60.49,
         "goutte_v": 0.4724,
         "goutte_vB": 0.4724
       }
@@ -813,9 +813,9 @@
       "name": "Milieu désactivé : sortie « bouteille » identique au bit près au graphe sans milieu (même machine), deux rendus identiques, 0 valeur non finie",
       "pass": true,
       "detail": {
-        "milieuCoupe": 268394453,
-        "milieuCoupeBis": 268394453,
-        "sansMilieu": 268394453,
+        "milieuCoupe": 742207692,
+        "milieuCoupeBis": 742207692,
+        "sansMilieu": 742207692,
         "nonFini": 0,
         "medium": 0,
         "taille": [
@@ -830,9 +830,9 @@
       "name": "ior effectif : déplacement UV du goulot (air) < 25 % de celui du corps (liquide)",
       "pass": true,
       "detail": {
-        "corps": 0.01269,
+        "corps": 0.01264,
         "goulot": 0.00025,
-        "ratio": 0.0193,
+        "ratio": 0.0198,
         "pixels": [
           646,
           77
@@ -844,10 +844,10 @@
       "name": "Absorption : transmittance au centre du corps < 0,5 × celle du bord ; au goulot > 0,8",
       "pass": true,
       "detail": {
-        "centre": 0.06666,
-        "bord": 0.15491,
-        "goulot": 0.99665,
-        "centreSurBord": 0.4303
+        "centre": 0.0672,
+        "bord": 0.15653,
+        "goulot": 0.99645,
+        "centreSurBord": 0.4293
       }
     },
     {
@@ -865,9 +865,9 @@
           1,
           1
         ],
-        "bande": 0.7345,
-        "dessous": 0.1364,
-        "rapport": 5.383,
+        "bande": 0.7343,
+        "dessous": 0.1371,
+        "rapport": 5.358,
         "rFill": 0.1145,
         "fondBlanc": true
       }
@@ -879,17 +879,17 @@
       "detail": {
         "cas": {
           "mousse C10": {
-            "sigmaNulle": 2596353743,
-            "sigmaNulleBis": 2596353743,
-            "sansNoeud": 2596353743,
-            "ecartControle": 0.50772,
+            "sigmaNulle": 2518997259,
+            "sigmaNulleBis": 2518997259,
+            "sansNoeud": 2518997259,
+            "ecartControle": 0.50762,
             "nonFini": 0
           },
           "mousse nulle": {
-            "sigmaNulle": 3795486399,
-            "sigmaNulleBis": 3795486399,
-            "sansNoeud": 3795486399,
-            "ecartControle": 0.50772,
+            "sigmaNulle": 300031719,
+            "sigmaNulleBis": 300031719,
+            "sansNoeud": 300031719,
+            "ecartControle": 0.50762,
             "nonFini": 0
           }
         },
@@ -902,22 +902,22 @@
       "pass": true,
       "detail": {
         "Y0": {
-          "bas": 0.00898,
-          "milieu": 0.01957,
-          "haut": 0.02088
+          "bas": 0.00907,
+          "milieu": 0.01842,
+          "haut": 0.02034
         },
         "Y2": {
-          "bas": 0.03585,
-          "milieu": 0.02225,
-          "haut": 0.02128
+          "bas": 0.0359,
+          "milieu": 0.0211,
+          "haut": 0.02074
         },
         "rapport": {
-          "bas": 3.994,
-          "milieu": 1.137,
-          "haut": 1.019
+          "bas": 3.959,
+          "milieu": 1.145,
+          "haut": 1.02
         },
         "ajoutDiffusion": {
-          "bas": 0.02687,
+          "bas": 0.02683,
           "milieu": 0.00268,
           "haut": 0.0004
         }
@@ -929,21 +929,21 @@
       "pass": true,
       "detail": {
         "sec": {
-          "absent": 2567409524,
-          "absentBis": 2567409524,
-          "presentDesactive": 2567409524,
-          "variante": 2567409524,
-          "actif": 3000212624
+          "absent": 1022745200,
+          "absentBis": 1022745200,
+          "presentDesactive": 1022745200,
+          "variante": 1022745200,
+          "actif": 3802134520
         },
-        "pixelsDiffActif": 1547,
+        "pixelsDiffActif": 1484,
         "nonFinis": 0,
         "givre": {
-          "absent": 2014593377,
-          "presentDesactive": 2014593377,
-          "variante": 2014593377,
-          "actif": 3000212624
+          "absent": 397976048,
+          "presentDesactive": 397976048,
+          "variante": 397976048,
+          "actif": 3802134520
         },
-        "pixelsDiffActifGivre": 1537,
+        "pixelsDiffActifGivre": 1482,
         "empreinteV26ReferenceRTX40": null
       }
     },
@@ -960,11 +960,11 @@
           270,
           154.2
         ],
-        "transmissionInk": 0.0286,
+        "transmissionInk": 0.03,
         "transmissionGlass": 1,
-        "Yink": 0.14942,
-        "Yglass": 0.00038,
-        "contraste": 398.353,
+        "Yink": 0.146,
+        "Yglass": 0.00039,
+        "contraste": 370.682,
         "taille": [
           540,
           520
@@ -985,11 +985,11 @@
             270,
             154.2
           ],
-          "transmissionInk": 0.0286,
+          "transmissionInk": 0.03,
           "transmissionGlass": 1,
-          "Yink": 0.14942,
-          "Yglass": 0.00038,
-          "contraste": 398.353,
+          "Yink": 0.146,
+          "Yglass": 0.00039,
+          "contraste": 370.682,
           "taille": [
             540,
             520
@@ -1004,11 +1004,11 @@
             270,
             154.2
           ],
-          "transmissionInk": 0.0707,
-          "transmissionGlass": 0.5142,
-          "Yink": 0.1369,
-          "Yglass": 0.0777,
-          "contraste": 1.762,
+          "transmissionInk": 0.058,
+          "transmissionGlass": 0.7006,
+          "Yink": 0.15355,
+          "Yglass": 0.04765,
+          "contraste": 3.222,
           "taille": [
             540,
             520
@@ -1018,7 +1018,7 @@
     },
     {
       "id": "T55",
-      "name": "Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres toutes sous la ligne de remplissage, sites collés au-dessus de la ligne seulement dans la zone d’air ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non",
+      "name": "Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres et sites collés tous sous la ligne de remplissage ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non",
       "pass": true,
       "detail": {
         "a": {
@@ -1026,42 +1026,42 @@
           "compteDessin": 0
         },
         "b": {
-          "instancesActives": 218,
-          "dansProfil": 218,
+          "instancesActives": 220,
+          "dansProfil": 220,
           "horsProfil": 0,
           "pireDepassementMm": 0,
-          "yMaxLocal": 0.8989,
+          "yMaxLocal": 0.6549,
           "fillLocal": 0.66,
-          "libresTotal": 71,
-          "libresSousLigne": 71,
+          "libresTotal": 74,
+          "libresSousLigne": 74,
           "libresHorsProfil": 0,
           "sitesCollesTotal": 150,
           "sitesCollesHorsProfil": 0,
-          "sitesCollesSousLigne": 87,
-          "sitesCollesAuDessusLigne": 60,
-          "sitesCollesAuDessusZoneAir": 60
+          "sitesCollesSousLigne": 146,
+          "sitesCollesAuDessusLigne": 0,
+          "sitesCollesAuDessusZoneAir": 0
         },
         "c": {
           "tiers": [
-            2.442,
-            4.064,
-            5.41
+            2.328,
+            3.796,
+            5.368
           ],
           "vitessesMoyennes": [
-            0.03904,
-            0.05024,
-            0.05852
+            0.03766,
+            0.04834,
+            0.05783
           ],
           "effectifs": [
-            23,
             24,
-            24
+            25,
+            25
           ]
         },
         "d": {
-          "capturesDiffTexels": 989,
+          "capturesDiffTexels": 933,
           "principalSansVerreDiff": 0,
-          "temoinCouche0Diff": 1729,
+          "temoinCouche0Diff": 1632,
           "dim": [
             540,
             520
@@ -1071,7 +1071,7 @@
           "zeroActif": true,
           "dansRayonInterieur": true,
           "libresSousLigne": true,
-          "sitesAirZone": true,
+          "sousLigne": true,
           "vitesseCroissante": true,
           "couche30": true
         }
@@ -1099,25 +1099,25 @@
         "R0": 0,
         "R10": 0.25072476172971436,
         "inW": 1,
-        "meanRoughWet": 0.040008544921875,
+        "meanRoughWet": 0.03997802734375,
         "glowInFrac": 1,
         "outN": 192984,
         "outViol": 0,
         "vol0Glow": 0,
         "vol0Wet": 0,
-        "dropFrac": 0.1446843853820598,
-        "dropPx": 871,
+        "dropFrac": 0.14318936877076413,
+        "dropPx": 862,
         "edgeMin": 0.238,
         "edgeMax": 0.27349999999999997,
         "edgeN": 72,
-        "changed": 5528,
+        "changed": 5323,
         "changedOut": 0,
         "changedVerre": 1,
         "horsAnneau": [],
         "bbox": [
           181,
-          188,
-          358,
+          184,
+          356,
           407
         ],
         "ringBox": [
@@ -1126,9 +1126,9 @@
           402,
           450
         ],
-        "lumBacklight0": 0.02863,
-        "lumBacklight2": 0.07028,
-        "ratioBacklight": 2.455,
+        "lumBacklight0": 0.02861,
+        "lumBacklight2": 0.0699,
+        "ratioBacklight": 2.4429,
         "vApres100": 3.6788,
         "vAttendu": 3.6788,
         "rApres100": 0.1837
@@ -1140,9 +1140,9 @@
       "pass": true,
       "detail": {
         "simulees": 60,
-        "coulures": 178,
-        "recues": 178,
-        "volume": 178,
+        "coulures": 179,
+        "recues": 179,
+        "volume": 179,
         "rayon": 0.26,
         "v0": 0,
         "r0": 0
@@ -1154,7 +1154,7 @@
       "pass": true,
       "detail": {
         "lineaire": {
-          "maxAbs": 0.000030517578125,
+          "maxAbs": 0,
           "nonFinite": 0
         },
         "affichage8bits": {
@@ -1186,16 +1186,16 @@
         "alignementInfo": {
           "pixels": 31364,
           "rayonPx": 142.8,
-          "luminanceMoyenneRef": 0.34805,
+          "luminanceMoyenneRef": 0.34842,
           "compensationActive": {
-            "absMoyen": 0.00481,
-            "pct": 1.382
+            "absMoyen": 0.000593,
+            "pct": 0.1701
           },
           "compensationForcee0": {
-            "absMoyen": 0.00499,
-            "pct": 1.4337
+            "absMoyen": 0.000595,
+            "pct": 0.1708
           },
-          "rapport": 0.964
+          "rapport": 0.996
         }
       }
     },
@@ -1206,18 +1206,18 @@
       "detail": {
         "pic": 40,
         "pixelPic": [
-          518,
-          101
+          517,
+          103
         ],
         "anneau4_7": {
-          "coupe": 3.132711,
-          "active": 4.202128
+          "coupe": 1.592926,
+          "active": 2.678874
         },
         "anneau9_13": {
-          "coupe": 0.060468,
-          "active": 0.347724
+          "coupe": 0.056666,
+          "active": 0.331478
         },
-        "gainAnneau4_7": 1.341
+        "gainAnneau4_7": 1.682
       }
     },
     {
@@ -1229,48 +1229,48 @@
           "boule": {
             "meshesVisibles": 8,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 24,
-            "dont_calcul": 4,
+            "shadersAnalyses": 20,
+            "dont_calcul": 3,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "noeud": {
             "meshesVisibles": 8,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 24,
-            "dont_calcul": 4,
+            "shadersAnalyses": 20,
+            "dont_calcul": 3,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "atelier": {
             "meshesVisibles": 12,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 24,
-            "dont_calcul": 4,
+            "shadersAnalyses": 20,
+            "dont_calcul": 3,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "vitre": {
             "meshesVisibles": 6,
             "passesPleinEcran": 9,
-            "shadersAnalyses": 26,
-            "dont_calcul": 4,
+            "shadersAnalyses": 22,
+            "dont_calcul": 3,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "dragon": {
             "meshesVisibles": 8,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 24,
-            "dont_calcul": 4,
+            "shadersAnalyses": 20,
+            "dont_calcul": 3,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "bouteille": {
             "meshesVisibles": 12,
             "passesPleinEcran": 9,
-            "shadersAnalyses": 32,
-            "dont_calcul": 4,
+            "shadersAnalyses": 28,
+            "dont_calcul": 3,
             "signalements": 0,
             "erreursCompilation": 0
           },
@@ -1290,7 +1290,7 @@
         "pret": true,
         "statutCache": true,
         "webgpu": true,
-        "couleursDistinctes": 1286,
+        "couleursDistinctes": 1359,
         "pipeline": true,
         "reflexionsEcran": true,
         "erreurs": []
@@ -1354,7 +1354,7 @@
         "echantillons": 60,
         "pixelsFond": 0,
         "parTemps": {},
-        "controleCyclorama16m": 6011
+        "controleCyclorama16m": 6026
       }
     },
     {
@@ -1384,49 +1384,49 @@
     },
     {
       "id": "T77",
-      "name": "Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≤ avant et ≥ 50 % de avant ; saturation après ≤ 55 % de avant (plus de disque orange lumineux) ; contrôle de côté (plan 4) : teinte 15–60° avant et après",
+      "name": "Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≥ 90 % de avant et ≤ 235 (mousse claire, ni disque noir ni blanc brûlé) ; saturation après ≤ 55 % de avant (beige, plus de disque orange) ; contrôle de côté (plan 4) : teinte 15–60° avant et après",
       "pass": true,
       "detail": {
         "avant": {
-          "Y": 111.73,
-          "S": 0.7231,
-          "teinteDeg": 17.6,
+          "Y": 111.32,
+          "S": 0.7245,
+          "teinteDeg": 17.7,
           "rgb": [
-            191.8,
-            93.8,
-            53.1
+            191.3,
+            93.5,
+            52.7
           ],
-          "bandeTeinteDeg": 20.1
+          "bandeTeinteDeg": 20
         },
         "apres": {
-          "Y": 110.37,
-          "S": 0.3461,
-          "teinteDeg": 11.5,
+          "Y": 158.6,
+          "S": 0.2978,
+          "teinteDeg": 30.7,
           "rgb": [
-            141.8,
-            102.7,
-            93.5
+            181.2,
+            155,
+            127.5
           ],
-          "bandeTeinteDeg": 24.6
+          "bandeTeinteDeg": 32.5
         },
         "variationPct": {
-          "Y": -1.2,
-          "S": -52.1
+          "Y": 42.5,
+          "S": -58.9
         }
       }
     },
     {
       "id": "T78",
       "name": "Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)",
-      "pass": true,
+      "pass": false,
       "detail": {
         "avant": {
           "rayon": 0.2248,
-          "refletsNets": 114
+          "refletsNets": 261
         },
         "apres": {
           "rayon": 0.147,
-          "refletsNets": 235
+          "refletsNets": 212
         }
       }
     },
@@ -1435,9 +1435,9 @@
       "name": "Socle verni : les réflexions d’écran (coatSSR) ajoutent le reflet de la bouteille sous le pied (luminance de la zone + 1,5 au moins) ; étage coupé, retour à l’image sans reflet",
       "pass": true,
       "detail": {
-        "sans": 77.19,
-        "avec": 80.2,
-        "sansBis": 77.19
+        "sans": 78.81,
+        "avec": 81.78,
+        "sansBis": 78.81
       }
     },
     {
@@ -1448,12 +1448,12 @@
         "avec": {
           "rugosite": 0.04,
           "secondEnv": true,
-          "bande": 145.9
+          "bande": 136.9
         },
         "sans": {
           "rugosite": 0.04,
           "secondEnv": false,
-          "bande": 72.5
+          "bande": 57.6
         },
         "c18": {
           "secondEnv": false,
@@ -1469,48 +1469,48 @@
         "doux": {
           "corps": {
             "L": [
-              172,
-              128.1,
-              143.1,
-              120.3,
-              77.5,
+              162.4,
+              125,
+              138.3,
+              121.9,
               77.3,
-              92.7,
-              98.6,
-              75.6,
-              56.1,
-              81.1,
-              55.1
+              74.6,
+              90.8,
+              89.9,
+              71.4,
+              53.4,
+              74.8,
+              53.1
             ],
-            "S": 0.444
+            "S": 0.448
           },
-          "goulotS": 0.252,
+          "goulotS": 0.255,
           "fogSheen": 0.6,
-          "centre": 84.3,
-          "marche": 43.9
+          "centre": 80.8,
+          "marche": 44.6
         },
         "nette": {
           "corps": {
             "L": [
-              181.4,
-              165.7,
-              150.5,
-              76.1,
-              61.8,
-              54.4,
-              46.8,
-              41.3,
-              39.2,
-              41.3,
-              80,
-              73.2
+              173.7,
+              164,
+              146.3,
+              78.8,
+              63,
+              54.6,
+              45.1,
+              38.6,
+              35.2,
+              35.1,
+              68.8,
+              68.9
             ],
-            "S": 0.345
+            "S": 0.342
           },
-          "goulotS": 0.325,
+          "goulotS": 0.332,
           "fogSheen": -1,
-          "centre": 48.7,
-          "marche": 74.4
+          "centre": 47.3,
+          "marche": 67.5
         }
       }
     },
@@ -1521,23 +1521,23 @@
       "detail": {
         "avec": {
           "proche": {
-            "Y": 48.3,
-            "D": 2.21
+            "Y": 48,
+            "D": 2.53
           },
           "loin": {
-            "Y": 67.6,
-            "D": 3.12
+            "Y": 63.4,
+            "D": 2.94
           },
           "grain": 1
         },
         "sans": {
           "proche": {
-            "Y": 47.3,
-            "D": 0.86
+            "Y": 47.6,
+            "D": 1.3
           },
           "loin": {
-            "Y": 67.6,
-            "D": 3.12
+            "Y": 63.4,
+            "D": 2.94
           },
           "grain": null
         },
@@ -1550,25 +1550,25 @@
       "pass": true,
       "detail": {
         "masques": {
-          "bruit": 1.31,
-          "sansBuee": 38.25,
-          "sansGouttes": 5.04,
-          "retour": 0.0001,
+          "bruit": 0.46,
+          "sansBuee": 37.3,
+          "sansGouttes": 4.98,
+          "retour": 0.0054,
           "show": [
             1,
             1
           ]
         },
         "plaque": {
-          "bois": 9.42,
-          "laque": 0.06,
-          "adresse": "?nots=&noloop=&plaque=bois"
+          "bois": 8.93,
+          "laque": 0.08,
+          "adresse": "?nots=&noloop=&givre=0.4&plaque=bois"
         },
         "lumiere": {
-          "y1": 86.3,
-          "y0": 61.1,
-          "rb0": 1.767,
-          "rb1": 2.2312,
+          "y1": 83.2,
+          "y0": 58.1,
+          "rb0": 1.7676,
+          "rb1": 2.2477,
           "p0": [
             -6.933802869680026,
             3.7557725022871264,
@@ -1593,7 +1593,7 @@
       "pass": true,
       "detail": {
         "modele": "champenoise",
-        "couleurs": 1245,
+        "couleurs": 1302,
         "infos": [
           {
             "modele": "studio",
@@ -1685,18 +1685,18 @@
       "pass": true,
       "detail": {
         "panneau": {
-          "sections": 7,
-          "controles": 61,
+          "sections": 8,
+          "controles": 69,
           "ouvert": true,
-          "ecart": 0
+          "ecart": 0.0001
         },
         "liquide": {
-          "rb0": 0.326,
-          "rb1": 0.532
+          "rb0": 0.332,
+          "rb1": 0.521
         },
         "exposition": {
-          "y0": 86.2,
-          "y1": 127
+          "y0": 83.3,
+          "y1": 122.6
         },
         "soleil": {
           "h0": 3.756,
@@ -1711,19 +1711,130 @@
         },
         "fond": {
           "f0": [
-            72.5,
-            26,
-            23.5
+            61,
+            19,
+            17
           ],
           "f1": [
             0,
-            36,
-            6.3
+            28,
+            4
           ],
           "memeEnv": true
         },
         "diffusion": 0.5,
         "erreurs": []
+      }
+    },
+    {
+      "id": "T87",
+      "name": "Canette et bac : corps fermé sur l’axe, 115,8 × Ø 66,2 mm à l’échelle, bande imprimée sur le corps, couvercle et languette sur le panneau ; ≥ 40 glaçons dans le bac, hors de la canette, tas sous 70 % de sa hauteur ; surface mouillée sur le corps (périmètre 2πR)",
+      "pass": true,
+      "detail": {
+        "mm": {
+          "hauteur": 115.8,
+          "rayon": 33.1,
+          "axeBas": 0,
+          "axeHaut": 0,
+          "bandeMin": 30.45,
+          "couvercleYMin": 109.12,
+          "couvercleRMax": 27.23,
+          "languetteR": 15.5,
+          "languetteYMin": 111.12,
+          "panneau": 111.1
+        },
+        "glacons": {
+          "n": 53,
+          "rMax": 0.4444,
+          "yMin": 0.007,
+          "yMax": 0.225,
+          "dansCanette": 0,
+          "fond": 0.006
+        },
+        "posCanette": 0.006,
+        "hauteurCanette": 0.4632,
+        "perimetre": 0.8319,
+        "attendu": 0.8319,
+        "verreVisible": true,
+        "verreGlace": true,
+        "erreurs": []
+      }
+    },
+    {
+      "id": "T88",
+      "name": "Canettes : quatre variantes sans erreur, image non plate ; bac → glaçons visibles, caustiques, fond bleu froid ; sans bac → verre caché, caustiques coupées ; imprimée → vernis et corps bleu ; brute → sans vernis, pas bleue ; reflets anisotropes",
+      "pass": true,
+      "detail": {
+        "canette-glacons": {
+          "couleurs": 1701,
+          "bleu": 0.888,
+          "verre": true,
+          "caustiques": true,
+          "fond": "#6d8ba6",
+          "vernis": true,
+          "aniso": true,
+          "bon": true,
+          "erreurs": []
+        },
+        "canette": {
+          "couleurs": 1636,
+          "bleu": 0.757,
+          "verre": false,
+          "caustiques": false,
+          "fond": "#b67971",
+          "vernis": true,
+          "aniso": true,
+          "bon": true,
+          "erreurs": []
+        },
+        "canette-alu": {
+          "couleurs": 1569,
+          "bleu": 0,
+          "verre": false,
+          "caustiques": false,
+          "fond": "#b67971",
+          "vernis": false,
+          "aniso": true,
+          "bon": true,
+          "erreurs": []
+        },
+        "canette-alu-glacons": {
+          "couleurs": 1673,
+          "bleu": 0.584,
+          "verre": true,
+          "caustiques": true,
+          "fond": "#6d8ba6",
+          "vernis": false,
+          "aniso": true,
+          "bon": true,
+          "erreurs": []
+        }
+      }
+    },
+    {
+      "id": "T89",
+      "name": "Canette mouillée : buée et gouttes sur le métal (givre 0,6, 30 s), image changée par la condensation, buée et gouttes masquables puis rendues ; coulures au pied, flaque remplie",
+      "pass": true,
+      "detail": {
+        "buee": 0.6,
+        "gouttes": 48,
+        "coulures": 7,
+        "flaque": 6.17,
+        "bruit": 1.18,
+        "mouille": 20.37,
+        "sansBuee": 12.63,
+        "sansGouttes": 10.13,
+        "retour": 0.0045
+      }
+    },
+    {
+      "id": "T90",
+      "name": "Canette dans le bac : coulures émises, flaque du socle vide (l’eau reste dans le bac)",
+      "pass": true,
+      "detail": {
+        "coulures": 16,
+        "flaque": 0,
+        "gouttes": 41
       }
     },
     {
@@ -1734,9 +1845,57 @@
         "octetsAbsentDeuxFois": 0,
         "octetsAbsentVsNeutre": 0,
         "octetsDeuxRendus": 0,
-        "octetsActifVsNeutre": 9870,
+        "octetsActifVsNeutre": 9789,
         "octetsRetourVsAbsent": 0,
         "longueur": 921600
+      }
+    },
+    {
+      "id": "S6",
+      "name": "Balayage Studio : 26 scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire",
+      "pass": true,
+      "detail": {
+        "scenes": 26,
+        "detail": [
+          "modele=studio:661",
+          "modele=c9:662",
+          "modele=bordelaise:662",
+          "modele=alsacienne:660",
+          "modele=bourguignonne:657",
+          "modele=champenoise:663",
+          "decor=or:1127",
+          "objet=dragon:800",
+          "objet=boule:778",
+          "objet=cube:778",
+          "objet=noeud:836",
+          "objet=loupe:653",
+          "objet=biere-blonde:911",
+          "objet=biere-blanche:912",
+          "objet=biere-ambree:912",
+          "objet=biere-rousse:910",
+          "objet=biere-brune:911",
+          "objet=canette-glacons:920",
+          "objet=canette:957",
+          "objet=canette-alu:935",
+          "objet=canette-alu-glacons:901",
+          "objet=parfum-for-her-edp:780",
+          "objet=parfum-for-her:787",
+          "objet=parfum-for-her-diamonds:782",
+          "objet=lady-million:817",
+          "objet=lady-million-royal:816"
+        ]
+      }
+    },
+    {
+      "id": "S7",
+      "name": "Repli des réflexions d’écran : sous FXC, l’étage est coupé au premier refus du shader, puis aucune erreur ; ailleurs, il reste actif sans erreur ; image non plate",
+      "pass": true,
+      "detail": {
+        "fxc": false,
+        "ssrApresChargement": true,
+        "avertissementRepli": false,
+        "erreursApres": 0,
+        "couleurs": 881
       }
     },
     {
@@ -1866,21 +2025,21 @@
         "maxHorsBords": 0,
         "pixelsDifferentsHorsBords": 0,
         "pixelsEcartSupUnHorsBords": 0,
-        "maxSurBords": 220,
+        "maxSurBords": 219,
         "encre": {
           "cartes": [
-            392.6730660820545,
-            208.41951143125587,
-            31930
+            392.68998340482824,
+            208.36997839496507,
+            31937
           ],
           "plan": [
-            392.660758463032,
-            208.39163248050605,
-            31933
+            392.68571339115186,
+            208.37847146122294,
+            31939
           ],
           "decalage": [
-            0.012307619022521976,
-            0.02787895074982316
+            0.004270013676375584,
+            -0.008493066257869941
           ]
         }
       }
@@ -1891,32 +2050,32 @@
       "pass": true,
       "detail": {
         "repos": {
-          "n": 43,
+          "n": 13,
           "mean": 1.1920928955078125e-7,
           "max": 1.1920928955078125e-7
         },
         "reposSansCorrection": {
-          "n": 20139,
-          "mean": 0.622062061671064,
-          "max": 1.4624439978677521
+          "n": 20182,
+          "mean": 0.6248965145165913,
+          "max": 1.4616387464117826
         },
         "enVol": {
-          "n": 10058,
-          "mean": 0.02542481647403372,
-          "max": 0.16015565685999755
+          "n": 10068,
+          "mean": 0.02546830710678053,
+          "max": 0.16028132148948587
         },
         "enVolSansCorrection": {
-          "n": 10058,
-          "mean": 0.46479956208723466,
-          "max": 1.3334521101657872
+          "n": 10068,
+          "mean": 0.4643642348618635,
+          "max": 1.3323720009538558
         },
         "attenduCentres": {
           "n": 36,
           "max": 0.05894031955608653,
           "moyenne": 0.01896134999989122
         },
-        "rapportMax": 8.325975718306623,
-        "ratioMoyenneMesureeSurAttendue": 1.341
+        "rapportMax": 8.31270910778744,
+        "ratioMoyenneMesureeSurAttendue": 1.343
       }
     },
     {
@@ -1925,14 +2084,14 @@
       "pass": true,
       "detail": {
         "seul": {
-          "n": 10058,
-          "mean": 0.02542481647403372,
-          "max": 0.16015565685999755
+          "n": 10068,
+          "mean": 0.02546830710678053,
+          "max": 0.16028132148948587
         },
         "enchaine": {
-          "n": 10058,
-          "mean": 0.02542481647403372,
-          "max": 0.16015565685999755
+          "n": 10068,
+          "mean": 0.02546830710678053,
+          "max": 0.16028132148948587
         }
       }
     },
@@ -1958,13 +2117,13 @@
           "pixelsMesures": 360000
         },
         "proche_flou": {
-          "maxLSB": 168,
-          "pixelsAu_dessus2LSB": 11610,
+          "maxLSB": 169,
+          "pixelsAu_dessus2LSB": 11702,
           "pixelsMesures": 360000
         },
         "proche_flou_avec_bloom": {
-          "maxLSB": 168,
-          "pixelsAu_dessus2LSB": 11609,
+          "maxLSB": 169,
+          "pixelsAu_dessus2LSB": 11702,
           "pixelsMesures": 360000
         }
       }
@@ -1976,7 +2135,7 @@
       "detail": {
         "ecartAC_LSB": 0,
         "ecartAD_LSB": 0,
-        "temoinFlouEnVol_LSB": 181
+        "temoinFlouEnVol_LSB": 179
       }
     },
     {
@@ -1986,6 +2145,136 @@
       "detail": {
         "shaders": 2,
         "signalements": []
+      }
+    },
+    {
+      "id": "E1",
+      "name": "Serveur : un dossier voisin au nom préfixé par la racine (/..%2fsite-voisin/…) n’est pas servi ; un fichier de la racine l’est",
+      "pass": true,
+      "detail": {
+        "voisin": 404,
+        "remontee": 404,
+        "fichier": 200
+      }
+    },
+    {
+      "id": "E2",
+      "name": "Serveur : une URL malformée (/%) et un dossier (/dossier) reçoivent une réponse HTTP d’erreur, le serveur continue de servir",
+      "pass": true,
+      "detail": {
+        "malforme": 400,
+        "dossier": 404,
+        "apres": 200,
+        "sortie": null
+      }
+    },
+    {
+      "id": "E3",
+      "name": "Pipeline : un graphe reconfiguré pendant une compilation ne devient prêt qu’après sa propre compilation (avec ou sans second prepare)",
+      "pass": true,
+      "detail": {
+        "avecSecond": {
+          "compilations": 2,
+          "memePromesse": false,
+          "pretApresAncienne": false,
+          "pret": true
+        },
+        "sansSecond": {
+          "compilations": 2,
+          "pretApresAncienne": false,
+          "pret": true
+        }
+      }
+    },
+    {
+      "id": "E4",
+      "name": "Pipeline : après un échec de compilation (erreur remontée), une nouvelle tentative recompile et le pipeline redevient prêt",
+      "pass": true,
+      "detail": {
+        "erreur": "compilation injectée",
+        "compilations": 3,
+        "pretMemeGraphe": true,
+        "pretReconfigure": true
+      }
+    },
+    {
+      "id": "E5",
+      "name": "Pipeline : dispose() détruit la cible MRT de la passe de scène (une destruction)",
+      "pass": true,
+      "detail": {
+        "destructions": 1
+      }
+    },
+    {
+      "id": "E6",
+      "name": "Ordonnanceur : une dépendance changée pendant la désactivation d’une passe la fait tourner à la réactivation (2 exécutions), puis plus",
+      "pass": true,
+      "detail": {
+        "executionsReactivation": 2,
+        "executionsApres": 2
+      }
+    },
+    {
+      "id": "E7",
+      "name": "Mutracer : activer, couper puis réactiver pendant le premier chargement du module donne une seule session ; à l’arrêt, ni canevas ni objet pt-* dans la scène",
+      "pass": true,
+      "detail": {
+        "pendant": {
+          "canevas": 1,
+          "actif": true
+        },
+        "apres": {
+          "canevas": 0,
+          "proxys": 0
+        }
+      }
+    },
+    {
+      "id": "E8",
+      "name": "Étiquette : export puis import fidèles pour 0, 1 et 7 calques (y compris l’étiquette vide)",
+      "pass": true,
+      "detail": {
+        "cas": [
+          {
+            "calques": 0,
+            "fidele": true,
+            "message": "aller-retour-0.json : étiquette vide."
+          },
+          {
+            "calques": 1,
+            "fidele": true,
+            "message": "aller-retour-1.json : 1 calques."
+          },
+          {
+            "calques": 7,
+            "fidele": true,
+            "message": "aller-retour-7.json : 7 calques."
+          }
+        ]
+      }
+    },
+    {
+      "id": "E9",
+      "name": "Étiquette : un import refusé (image invalide après une valide, police invalide) laisse calques, polices et sauvegarde identiques, et le dit",
+      "pass": true,
+      "detail": {
+        "imageCassee": "Fichier d’étiquette illisible (JSON exporté par cette page attendu).",
+        "policeCassee": "Fichier d’étiquette illisible (JSON exporté par cette page attendu).",
+        "inchangeImage": true,
+        "inchangePolice": true
+      }
+    },
+    {
+      "id": "E10",
+      "name": "Scène Studio : dispose() détruit décor et caustiques, retire ses groupes et sa lumière de la scène et lui rend son environnement",
+      "pass": true,
+      "detail": {
+        "appels": {
+          "stage": 1,
+          "caustics": 1
+        },
+        "attaches": 0,
+        "environnement": false
       }
     }
   ],

@@ -80,8 +80,9 @@ export class FrameScheduler {
     }
     for (const p of this.passes) {
       p.lastRan = false;
-      if (p.enabled && !p.enabled()) continue;
+      // Invalidation avant le test d'activation : un changement pendant la désactivation vaut pour la réactivation.
       if (p.deps?.some((d) => this.trackers.get(d)?.changed)) p.dirty = true;
+      if (p.enabled && !p.enabled()) continue;
       const due = this.forceAll || p.always || p.dirty || (p.converged ? !p.converged() : false);
       if (!due) { p.skips++; continue; }
       p.run();
