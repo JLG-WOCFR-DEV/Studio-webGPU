@@ -91,7 +91,7 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   panel.slider(scatSec, 'Phase g (vers l’avant)', 0, 0.9, 0.01, num(SC.g), setNum(SC.g), f2);
 
   // ------------------------------------------------------------------ surface mouillée
-  const wetSec = panel.section('Buée et gouttes', 'simulation de la surface ; le givre se règle en bas de la page');
+  const wetSec = panel.section('Buée et gouttes', 'simulation de la surface ; le givre se règle dans la bande du bas (interrupteur et curseur)');
   const wetSlider = (label: string, k: keyof typeof W, min: number, max: number, step: number, fmt = f2): void => {
     panel.slider(wetSec, label, min, max, step, () => W[k], (v) => { W[k] = v; rewet(); }, fmt);
   };
@@ -108,8 +108,22 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   wetSlider('Givre fin (grain)', 'grain', 0, 1, 0.01, pct);
   wetSlider('Cellule du givre fin', 'grainCell', 0.001, 0.012, 0.0005, (v) => `${(v * 1000).toFixed(1)} mm`);
 
+  // ------------------------------------------------------------------ débouchage
+  // Lus au prochain débouchage (bouton « Déboucher ») ; la pression suit le curseur CO₂.
+  const F = bs.foam.params;
+  const foamSec = panel.section('Débouchage', 'jet de mousse, film sur le verre, flaque ; pression : curseur CO₂ ; pris au prochain débouchage');
+  const foamSlider = (label: string, k: 'shake' | 'corkSpeed' | 'hold' | 'size' | 'tilt', min: number, max: number, step: number, fmt: (v: number) => string): void => {
+    panel.slider(foamSec, label, min, max, step, () => F[k], (v) => { F[k] = v; ctx.onChange(); }, fmt);
+  };
+  foamSlider('Secousse', 'shake', 0, 1, 0.01, pct);
+  foamSlider('Vitesse du bouchon', 'corkSpeed', 0, 14, 0.1, (v) => `${v.toFixed(1)} m/s`);
+  foamSlider('Tenue de la mousse', 'hold', 1, 20, 0.1, (v) => `${v.toFixed(1)} s`);
+  foamSlider('Taille des paquets', 'size', 0.5, 2, 0.01, (v) => `×${f2(v)}`);
+  foamSlider('Inclinaison du jet', 'tilt', 0, 45, 0.5, (v) => `${v.toFixed(1)}°`);
+  panel.color(foamSec, 'Couleur de la mousse', () => hex(bs.foam.color), (v) => { bs.foam.color.set(v); ctx.onChange(); });
+
   // ------------------------------------------------------------------ lumière, ombres, caustiques
-  const lightSec = panel.section('Lumière et caustiques', 'intensité, direction et teinte : tiroir « Réglages »');
+  const lightSec = panel.section('Lumière et caustiques', 'intensité, direction, teinte et ambiances : bouton « Lumière », en haut à droite');
   panel.slider(lightSec, 'Élévation du soleil', 2, 89, 1, () => bs.getLight().elevation, (v) => { bs.setLight({ elevation: v }); relight(); }, deg);
   panel.slider(lightSec, 'Douceur de l’ombre', 0, 3, 0.01, num(bs.pcss.halfAngle), setNum(bs.pcss.halfAngle), deg, () => 'demi-angle apparent du soleil');
   const C = bs.caustics;
@@ -147,6 +161,9 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   stageToggle('Flou de mouvement', 'motionBlur');
   stageToggle('Aberration chromatique', 'chroma');
   stageToggle('Bloom', 'bloom');
+  stageToggle('Poussières sur l’objectif', 'lensDirt');
+  panel.slider(imgSec, 'Intensité des poussières', 0, 8, 0.05, num(img.lensDirtIntensity), setNum(img.lensDirtIntensity), f2,
+    () => img.currentFlags?.bloom ? 'révélées par les zones lumineuses' : 'activer le bloom pour voir cet effet');
   panel.slider(imgSec, 'Ouverture (flou)', 0, 12, 0.05, num(img.dofAperture), setNum(img.dofAperture), (v) => `×${f2(v)}`, () => 'mise au point : la cible de la caméra');
   panel.slider(imgSec, 'Transition du flou', 0.05, 3, 0.01, num(img.dofFocalLength), setNum(img.dofFocalLength), (v) => `${f2(v)} m`);
   panel.slider(imgSec, 'Intensité du bloom', 0, 2, 0.01, num(img.bloomStrength), setNum(img.bloomStrength), f2);
@@ -156,6 +173,31 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   const tone = (): Tone => (renderer.toneMapping === AgXToneMapping ? 'agx' : renderer.toneMapping === NeutralToneMapping ? 'neutral' : 'aces');
   panel.segmented(imgSec, 'Tone mapping', [{ value: 'aces', label: 'ACES' }, { value: 'agx', label: 'AgX' }, { value: 'neutral', label: 'Neutral' }] as const,
     tone, (v) => { renderer.toneMapping = TONES[v]; img.pipeline.needsUpdate = true; ctx.onChange(); });
+
+  panel.refreshAll();
+  return { panel, refresh: () => panel.refreshAll() };
+}
+
+/**
+ * Réglages fins de l'objectif simulé (lens.ts) : relevés et gains, montés dans le tiroir « Caméra » et montrés seulement
+ * en mode appareil photo (le panneau Graphismes ne les porte pas).
+ */
+export function mountLensPanel(root: HTMLElement, ctx: Pick<EngineContext, 'bs' | 'onChange'>): EnginePanel {
+  const img = ctx.bs.image, L = img.lens;
+  const panel = new Panel(root);
+  const lensSec = panel.section('Réglages de l’objectif', 'calibrations Lensfun (CC BY-SA 3.0)');
+  panel.readout(lensSec, 'Objectif', () => (img.currentFlags?.lens ? `${L.profile.label}, f/${L.fNumber.toFixed(1)}` : 'aucun (caméra virtuelle)'));
+  panel.readout(lensSec, 'Champ (h × v)', () => `${L.readout.hfov.toFixed(1)}° × ${L.readout.vfov.toFixed(1)}°`);
+  panel.readout(lensSec, 'Mise au point', () => `${L.readout.focusM.toFixed(2)} m, recul ×${L.readout.dolly.toFixed(2)}`);
+  panel.readout(lensSec, 'Flou à l’infini', () => `${L.readout.farBlurPx.toFixed(1)} px (borné à ${L.readout.maxBlurPx.toFixed(1)})`);
+  panel.slider(lensSec, 'Taille réelle de la bouteille', 0.1, 1, 0.01, () => L.metersPerUnit, (v) => { L.metersPerUnit = v; ctx.onChange(); },
+    (v) => `${Math.round(v * 100)} cm`, () => 'échelle de la scène pour la profondeur de champ');
+  panel.slider(lensSec, 'Distorsion', 0, 4, 0.05, () => L.distortionGain, (v) => { L.distortionGain = v; ctx.onChange(); }, (v) => `×${f2(v)}`);
+  panel.slider(lensSec, 'Vignetage', 0, 2, 0.05, () => L.vignettingGain, (v) => { L.vignettingGain = v; ctx.onChange(); }, (v) => `×${f2(v)}`);
+  panel.slider(lensSec, 'Aberration chromatique latérale', 0, 40, 0.5, () => L.tcaGain, (v) => { L.tcaGain = v; ctx.onChange(); },
+    (v) => `×${v.toFixed(1)}`, () => 'mesurée : moins d’un pixel au coin');
+  panel.slider(lensSec, 'Flou maximal', 0.01, 0.08, 0.005, () => L.maxBlur, (v) => { L.maxBlur = v; ctx.onChange(); },
+    (v) => `${(v * 100).toFixed(1)} % de la hauteur`, () => 'borne le coût du bokeh (96 échantillons)');
 
   panel.refreshAll();
   return { panel, refresh: () => panel.refreshAll() };

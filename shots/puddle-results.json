@@ -1,0 +1,17 @@
+[
+  {
+    "id": "T78",
+    "name": "Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)",
+    "pass": true,
+    "detail": {
+      "avant": {
+        "rayon": 0.2248,
+        "refletsNets": 261
+      },
+      "apres": {
+        "rayon": 0.147,
+        "refletsNets": 424
+      }
+    }
+  }
+]

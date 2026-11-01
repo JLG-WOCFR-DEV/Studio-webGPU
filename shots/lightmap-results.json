@@ -1,0 +1,90 @@
+{
+  "report": {
+    "initial": {
+      "bakes": 1,
+      "volumeUpdates": 1,
+      "sampleUpdates": 8,
+      "totalMs": 625.4000000003725,
+      "unwrapMs": 23.5,
+      "backend": true,
+      "meshes": 8,
+      "uv": true
+    },
+    "comparison": {
+      "meanDelta": 0.010069936889016794,
+      "changed": 43573,
+      "bad": 0
+    },
+    "idle": {
+      "before": {
+        "bakes": 1,
+        "volumeUpdates": 1,
+        "sampleUpdates": 8,
+        "totalMs": 625.4000000003725,
+        "unwrapMs": 23.5
+      },
+      "after": {
+        "bakes": 1,
+        "volumeUpdates": 1,
+        "sampleUpdates": 8,
+        "totalMs": 625.4000000003725,
+        "unwrapMs": 23.5
+      }
+    },
+    "wall": {
+      "bakes": 2,
+      "volumeUpdates": 2,
+      "sampleUpdates": 16,
+      "totalMs": 87.40000000037253,
+      "unwrapMs": 23.5
+    },
+    "light": {
+      "bakes": 3,
+      "volumeUpdates": 3,
+      "sampleUpdates": 24,
+      "totalMs": 66.90000000037253,
+      "unwrapMs": 23.5,
+      "quality": "quick",
+      "label": "Rapide",
+      "resolution": 256,
+      "voxels": 32,
+      "samples": 8
+    },
+    "balanced": {
+      "bakes": 4,
+      "volumeUpdates": 4,
+      "sampleUpdates": 48,
+      "totalMs": 482.19999999925494,
+      "unwrapMs": 11,
+      "quality": "balanced",
+      "label": "Équilibré",
+      "resolution": 512,
+      "voxels": 64,
+      "samples": 24
+    },
+    "fine": {
+      "bakes": 5,
+      "volumeUpdates": 5,
+      "sampleUpdates": 96,
+      "totalMs": 682.2999999988824,
+      "unwrapMs": 10.800000000745058,
+      "quality": "fine",
+      "label": "Fin",
+      "resolution": 1024,
+      "voxels": 96,
+      "samples": 48
+    },
+    "dark": {
+      "peak": 0
+    },
+    "gpuErrors": [],
+    "disposal": {
+      "disposed": true,
+      "restored": true
+    },
+    "unsupported": "Le moteur de test est indisponible. WebGPU est requis sur ce navigateur.\nLe lien « Retour au Studio » reste accessible.",
+    "studioEntry": true
+  },
+  "errors": [],
+  "warnings": []
+}

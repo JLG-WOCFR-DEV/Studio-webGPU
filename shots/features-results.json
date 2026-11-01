@@ -1,0 +1,95 @@
+{
+  "dirt": {
+    "neutral": 0,
+    "gain": 2805.2470703125,
+    "alpha": 0,
+    "finite": true
+  },
+  "exr": {
+    "values": [
+      {
+        "compression": "piz",
+        "size": 711376,
+        "width": 800,
+        "height": 500,
+        "targetWidth": 800,
+        "targetHeight": 500,
+        "error": 0,
+        "peak": 2.80078125,
+        "bad": 0
+      },
+      {
+        "compression": "rle",
+        "size": 1083783,
+        "width": 800,
+        "height": 500,
+        "targetWidth": 800,
+        "targetHeight": 500,
+        "error": 0,
+        "peak": 2.80078125,
+        "bad": 0
+      }
+    ],
+    "unchanged": true
+  },
+  "motion": [
+    {
+      "count": 1,
+      "speed": 0,
+      "rgba": [
+        2,
+        0.5,
+        0.25,
+        1
+      ]
+    },
+    {
+      "count": 1,
+      "speed": 0.4,
+      "rgba": [
+        2,
+        0.5,
+        0.25,
+        1
+      ]
+    },
+    {
+      "count": 16,
+      "speed": 0,
+      "rgba": [
+        2,
+        0.5,
+        0.25,
+        1
+      ]
+    },
+    {
+      "count": 16,
+      "speed": 0.4,
+      "rgba": [
+        2,
+        0.5,
+        0.25,
+        1
+      ]
+    }
+  ],
+  "traa": {
+    "copies": [],
+    "swaps": [
+      131,
+      130,
+      131,
+      130
+    ],
+    "ids": [
+      130,
+      131
+    ]
+  },
+  "exportRace": {
+    "rejected": true,
+    "peak": 2.798828125
+  },
+  "errors": []
+}

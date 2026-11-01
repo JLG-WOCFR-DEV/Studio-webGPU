@@ -5,8 +5,8 @@
 // profil à la hauteur courante moins une épaisseur de paroi nominale (3 mm × échelle), et toute bulle reste dans ce rayon.
 //
 // Deux familles, un seul InstancedMesh (≤ 400 instances) :
-//   - sites collés (150) : fixes sur la paroi intérieure (goulot, juste sous la ligne de remplissage, corps) ; ils se
-//     décrochent de temps en temps quand le CO₂ est fort, puis se réattachent. Ceux du goulot sont dans la zone d'air ;
+//   - sites collés (150) : fixes sur la paroi intérieure, tous dans le liquide (juste sous la ligne de remplissage,
+//     corps) ; ils se décrochent de temps en temps quand le CO₂ est fort, puis se réattachent ;
 //   - bulles libres : naissent au fond, montent à vitesse ∝ √rayon avec une oscillation latérale, croissent un peu, et
 //     crèvent quand leur sommet atteint la ligne de remplissage (`onPop`).
 //
@@ -45,6 +45,11 @@ export interface BubblesOptions {
   specPower?: number;
   /** Saturation du reflet d'environnement, 0 = gris, 1 = PMREM brut (défaut 0,5 : le PMREM du studio est chaud). */
   saturation?: number;
+  /**
+   * Fond du liquide (m, repère de la bouteille) : les bulles libres y naissent, les sites collés sont au-dessus (défaut
+   * 0,04 : au-dessus de l'anneau d'appui de la bouteille). Verre à pied : le haut de la jambe, où commence le bol.
+   */
+  bottom?: number;
   /** Graine du générateur pseudo-aléatoire (défaut 1) : résultats reproductibles. */
   seed?: number;
   /** Environnement PMREM pour les reflets (peut être changé ensuite par `setEnvironment`). */
@@ -60,7 +65,7 @@ const MM = 1e-3;
 const TWO_PI = Math.PI * 2;
 /** Pas de calcul maximal (s) : la dynamique reste stable quel que soit le pas de rendu. */
 const STEP_MAX = 1 / 60;
-/** Hauteur de naissance des bulles libres (m, repère de la bouteille) : le fond, au-dessus de l'anneau d'appui. */
+/** Hauteur de naissance des bulles libres par défaut (m, repère de la bouteille) : le fond, au-dessus de l'anneau d'appui. */
 const SPAWN_Y = 0.04;
 /** Croissance relative entre le fond et la ligne de remplissage (détente). */
 const GROWTH = 0.12;
@@ -95,13 +100,15 @@ export class Bubbles {
   private readonly rnd: () => number;
   private readonly scale: number;
   private readonly wall: number;
-  private readonly rMin: number;
-  private readonly rMax: number;
+  /** Hauteur de naissance des bulles libres (option `bottom`). */
+  private readonly spawnY: number;
+  private rMin: number;
+  private rMax: number;
   private readonly rRef: number;
   private readonly attachedCount: number;
-  private readonly birthRate: number;
+  private birthRate: number;
   private readonly detachRate: number;
-  private readonly riseSpeed: number;
+  private riseSpeed: number;
   private readonly gain: number;
   private readonly specGain: number;
   private readonly specPower: number;
@@ -120,11 +127,15 @@ export class Bubbles {
   private readonly sites: Site[] = [];
   private free: (Free | null)[];
   private birthAcc = 0;
+  /** Sites de nucléation (setStyle) : les bulles libres y naissent en trains ; vide = naissances au hasard sur le fond. */
+  private streams: { y: number; d: number; th: number }[] = [];
+  private streamNext = 0;
   private readonly m = new Matrix4();
 
   constructor(profile: readonly { readonly x: number; readonly y: number }[], fillHeight: number, opts: BubblesOptions = {}) {
     this.scale = opts.scale ?? 4;
     this.wall = (opts.wallThicknessMm ?? 3) * MM * this.scale;
+    this.spawnY = opts.bottom ?? SPAWN_Y;
     this.rMin = 0.4 * MM * this.scale;
     this.rMax = 1.5 * MM * this.scale;
     this.rRef = 1 * MM * this.scale;
@@ -202,6 +213,30 @@ export class Bubbles {
   get CO2(): number { return this.co2; }
 
   /** Ligne de remplissage (m, repère de la bouteille). Les sites collés sont répartis à nouveau. */
+  /**
+   * Style des bulles libres (C22b, boissons) : taux de naissance à CO₂ = 1 (bulles/s), rayons (mm réels), vitesse de montée
+   * d'une bulle de 1 mm × échelle (m/s) et nombre de sites de nucléation (0 : naissances au hasard sur le fond, comme C14).
+   * Les sites sont sur la paroi (deux tiers) et au fond : chaque site émet un train de bulles, comme le perlage d'une bière
+   * ou d'un champagne. Les bulles libres en cours sont retirées.
+   */
+  setStyle(o: { birthRate: number; rMinMM: number; rMaxMM: number; riseSpeed: number; streams: number }): void {
+    this.birthRate = o.birthRate;
+    this.rMin = o.rMinMM * MM * this.scale;
+    this.rMax = o.rMaxMM * MM * this.scale;
+    this.riseSpeed = o.riseSpeed;
+    this.streams = [];
+    this.streamNext = 0;
+    for (let i = 0; i < o.streams; i++) {
+      const wall = i % 3 !== 0;
+      const y = wall ? this.spawnY + (Math.max(this.spawnY, this.fill * 0.75) - this.spawnY) * this.rnd() : this.spawnY;
+      const rin = this.innerRadius(y);
+      this.streams.push({ y, d: wall ? rin : Math.sqrt(this.rnd()) * rin * 0.9, th: TWO_PI * this.rnd() });
+    }
+    this.free.fill(null);
+    this.birthAcc = 0;
+    this.write();
+  }
+
   setFillHeight(h: number): void {
     if (h === this.fill) return;
     this.fill = h;
@@ -315,19 +350,21 @@ export class Bubbles {
     };
   }
 
-  /** Sites collés : 40 % au goulot (air, au-dessus de la ligne), 33 % juste sous la ligne, le reste dans le corps. */
+  /**
+   * Sites collés, tous dans le liquide : le CO₂ ne s'accroche à la paroi que mouillée. Moitié en couronne juste sous la
+   * ligne (là où les bulles s'amassent), le reste dans le corps. Il n'y en a plus dans l'air du goulot : des bulles
+   * au-dessus du liquide n'ont pas de sens (ce qu'on y voit sur une vraie bouteille, ce sont des gouttes de condensation).
+   */
   private buildSites(): void {
     this.sites.length = 0;
     const S = this.attachedCount;
-    const nNeck = Math.round(S * 0.4), nNear = Math.round(S * 0.33), nBody = S - nNeck - nNear;
+    const nNear = Math.round(S * 0.5), nBody = S - nNear;
     const add = (y: number) => {
       const r = this.radius();
       this.sites.push({ y, d: Math.max(0, this.innerRadius(y) - r), th: TWO_PI * this.rnd(), r, away: false, timer: 0 });
     };
-    const neckLo = Math.min(this.fill + 0.02, 0.88), neckHi = 0.9;
-    for (let i = 0; i < nNeck; i++) add(neckLo + (neckHi - neckLo) * this.rnd());
     for (let i = 0; i < nNear; i++) add(this.fill - 0.03 + 0.025 * this.rnd());
-    const bodyLo = 0.05, bodyHi = Math.max(bodyLo, this.fill - 0.03);
+    const bodyLo = this.spawnY + 0.01, bodyHi = Math.max(bodyLo, this.fill - 0.03);
     for (let i = 0; i < nBody; i++) add(bodyLo + (bodyHi - bodyLo) * this.rnd());
   }
 
@@ -340,15 +377,20 @@ export class Bubbles {
 
   private step(h: number): void {
     const fill = this.fill, co2 = this.co2;
-    // Naissances au fond (taux × CO₂, plafonnées par les emplacements libres).
+    // Naissances (taux × CO₂, plafonnées par les emplacements libres) : au hasard sur le fond, ou à tour de rôle sur les
+    // sites de nucléation (trains de bulles).
     this.birthAcc += this.birthRate * co2 * h;
     while (this.birthAcc >= 1) {
       this.birthAcc -= 1;
       const k = this.free.indexOf(null);
       if (k < 0) { this.birthAcc = 0; break; }
       const r0 = this.radius();
-      const rmax = Math.max(0, this.innerRadius(SPAWN_Y) - r0);
-      this.free[k] = this.newFree(SPAWN_Y, Math.sqrt(this.rnd()) * rmax, TWO_PI * this.rnd(), r0);
+      const site = this.streams.length ? this.streams[this.streamNext++ % this.streams.length]! : null;
+      if (site && site.y < fill) this.free[k] = this.newFree(site.y, Math.max(0, site.d - r0), site.th, r0);
+      else {
+        const rmax = Math.max(0, this.innerRadius(this.spawnY) - r0);
+        this.free[k] = this.newFree(this.spawnY, Math.sqrt(this.rnd()) * rmax, TWO_PI * this.rnd(), r0);
+      }
     }
     // Sites : décrochage (sous la ligne seulement) et réattachement après un délai.
     for (const s of this.sites) {
@@ -366,7 +408,7 @@ export class Bubbles {
       const b = this.free[k];
       if (!b) continue;
       b.age += h;
-      const frac = Math.min(1, Math.max(0, (b.y - SPAWN_Y) / (fill - SPAWN_Y)));
+      const frac = Math.min(1, Math.max(0, (b.y - this.spawnY) / (fill - this.spawnY)));
       b.r = b.r0 * (1 + GROWTH * frac);
       b.y += this.speed(b) * h;
       if (b.y + b.r >= fill) {

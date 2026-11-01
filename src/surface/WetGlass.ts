@@ -46,6 +46,12 @@ const SHEET_COS = 0.8;
 const FOOT_V = 0.12;
 /** Vitesse de descente au pied (m/s, dans le sens de −v) : elle atteint le bord en quelques secondes. */
 const FOOT_SPEED = 0.03;
+/**
+ * Rayon maximal d'une goutte (m, × échelle) : un peu plus que le décrochage sur une paroi presque horizontale
+ * (rCritAt(0,05) ≈ 0,0098 × échelle). Borne la fusion et la croissance : sans elle, une goutte immobile grossissait
+ * sans fin et avalait toutes les coulures (rayon mesuré de 0,8 m après 10 min, loupe et liquide noircis).
+ */
+const MAX_DROP_R = 0.012;
 
 export interface WetOptions {
   /** Résolution des cartes (carré). */
@@ -119,6 +125,11 @@ interface Drop {
   trail: number; nextTrail: number;
   /** Vrai une fois la goutte sortie par le bas (v < 0,02) : l'événement n'est émis qu'une fois. */
   ended: boolean;
+  /**
+   * Vrai une fois la goutte entrée au pied : elle y reste jusqu'à la sortie. Sinon, au bord du pied (intensité ≈ 0,5),
+   * elle descendait au pied puis remontait avec l'écoulement, piégée sur place.
+   */
+  foot: boolean;
 }
 
 /** Générateur déterministe (mulberry32). */
@@ -490,7 +501,7 @@ export class WetGlass {
     }
     this.drops.push({
       x, y, px: x, py: y, r, vx: 0, vy: 0, stuck: 0, phase: this.rand() * 6.28, grow: 0,
-      trail: 0, nextTrail: r * (0.8 + 1.6 * this.rand()), ended: false,
+      trail: 0, nextTrail: r * (0.8 + 1.6 * this.rand()), ended: false, foot: false,
     });
   }
 
@@ -525,7 +536,7 @@ export class WetGlass {
 
   private step(dt: number): void {
     const P = this.params, sc = P.scale, C = this.metersPerUV.x, mV = this.metersPerUV.y, area = C * mV;
-    const wrap = this.wrapU;
+    const wrap = this.wrapU, rMax = MAX_DROP_R * sc;
     // perles de givre (C12, b) : gouttes rondes immobiles (r < rc), posées en impacts ; nombre ∝ givre × buée × surface
     let nBead = 120 * P.frost * this.fogLevel * area * dt;
     while (nBead > 0) {
@@ -558,11 +569,11 @@ export class WetGlass {
     }
     for (const d of this.drops) {
       d.px = d.x; d.py = d.y;
-      if (d.grow > 0) d.r += d.grow * dt * this.fogLevel;
+      if (d.grow > 0) d.r = Math.min(d.r + d.grow * dt * this.fogLevel, rMax);
       // pied (C15) : là où la gravité projetée est tombée (v < FOOT_V, intensité < 0,5 : le fond de la bouteille), la goutte
       // ne peut plus décrocher ni fondre ; elle descend droit à FOOT_SPEED jusqu'au bord (v < 0,02) et émet onDripEnd.
       const fl0 = this.flowAt(d.x, d.y);
-      const foot = d.y < FOOT_V && fl0.b < 0.5;
+      const foot = d.foot ||= d.y < FOOT_V && fl0.b < 0.5;
       const fl = foot ? { dx: 0, dy: -1, b: 1 } : fl0, B = fl.b;
       const rc = this.rCritAt(B);
       const mUL = this.metersLocal(d.y);
@@ -589,7 +600,7 @@ export class WetGlass {
       if (dist > 0 && !foot) {
         const gain = 0.5 * this.fogLevel + (P.rain > 0 ? 0.4 : 0);
         const v3 = d.r ** 3 + dist * d.r * d.r * (gain - 0.35) * 0.9;
-        d.r = Math.cbrt(Math.max(v3, 0));
+        d.r = Math.min(Math.cbrt(Math.max(v3, 0)), rMax);
       }
       // traînée perlée (C12) : une gouttelette posée à intervalles irréguliers, 2,5 rayons derrière la goutte (hors de
       // la capsule de la frame suivante, donc conservée)
@@ -618,7 +629,8 @@ export class WetGlass {
       const dm = Math.hypot(dxu * C, (a.y - b.y) * mV);
       if (dm < (a.r + b.r) * 0.85) {
         const keep = a.r >= b.r ? a : b, gone = keep === a ? b : a;
-        keep.r = Math.cbrt(a.r ** 3 + b.r ** 3);
+        keep.r = Math.min(Math.cbrt(a.r ** 3 + b.r ** 3), rMax);
+        keep.foot ||= gone.foot;
         gone.r = 0;
       }
     }

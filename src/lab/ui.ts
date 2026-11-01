@@ -94,6 +94,36 @@ export class Panel {
     return this.add(parent, wrap(row, () => { const v = get(); input.value = v; val.textContent = v; }));
   }
 
+  /** `disabled` (optionnel) : bouton grisé et inopérant quand il renvoie vrai. */
+  button(parent: HTMLElement, label: string, run: () => void, disabled?: Getter<boolean>): Control {
+    const row = h('div', 'row row-button');
+    const b = h('button', 'seg-btn', label); b.type = 'button';
+    b.addEventListener('click', () => { run(); this.refreshAll(); });
+    row.append(b);
+    return this.add(parent, wrap(row, () => { b.disabled = disabled?.() ?? false; }));
+  }
+
+  /** Barre de progression : `value` 0..1, ou null (avancement inconnu : barre animée) ; `text` dessous, sur plusieurs lignes. */
+  meter(parent: HTMLElement, label: string, get: Getter<{ value: number | null; text: string }>): Control {
+    const row = h('div', 'row row-meter');
+    const val = h('span', 'val');
+    const top = h('div', 'row-top'); top.append(h('span', 'lbl', label), val);
+    const bar = h('div', 'meter'); const fill = h('i'); bar.append(fill);
+    bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', label);
+    bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
+    const auxEl = h('span', 'aux');
+    row.append(top, bar, auxEl);
+    return this.add(parent, wrap(row, () => {
+      const m = get();
+      const pct = Math.round(Math.min(1, Math.max(0, m.value ?? 0)) * 100);
+      val.textContent = m.value === null ? '' : `${pct} %`;
+      auxEl.textContent = m.text;
+      bar.classList.toggle('indeterminate', m.value === null);
+      fill.style.width = m.value === null ? '' : `${pct}%`;
+      if (m.value === null) bar.removeAttribute('aria-valuenow'); else bar.setAttribute('aria-valuenow', String(pct));
+    }));
+  }
+
   readout(parent: HTMLElement, label: string, get: Getter<string>): Control {
     const row = h('div', 'row row-readout');
     const val = h('span', 'val');

@@ -1,10 +1,13 @@
 import {
-  MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Color,
+  MeshPhysicalNodeMaterial, DataTexture, RGBAFormat, FrontSide, Vector2, Vector3, Color,
   type Node, type TextureNode, type MeshPhysicalNodeMaterialParameters, type Side, type Texture, type ColorRepresentation,
 } from 'three/webgpu';
-import { texture, uniform, mrt, vec4, vec3, float, length, positionView, max, mix, select, clamp, positionWorld, materialRoughness, materialColor } from 'three/tsl';
 import {
-  buildDecalNodes, buildLayerNodes, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
+  texture, uniform, mrt, vec4, vec3, float, length, positionView, max, mix, select, clamp, positionWorld, materialRoughness, materialColor,
+  materialMetalness,
+} from 'three/tsl';
+import {
+  buildDecalNodes, buildLayerNodes, type DecalFinishKinds, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
 } from './surface.js';
 import { GlassLightingModel } from './GlassLightingModel.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
@@ -50,6 +53,13 @@ export interface GlassDecalOptions {
   /** Relief de l'encre (mm). Défaut 0,05. */
   relief?: number;
   enabled?: boolean;
+  /**
+   * Texture de finitions (src/glass/surface.ts, DecalNodeInputs.finishTex) : rugosité, métal, irisation et émission
+   * de l'encre. Absente : encre mate (graphe d'avant les finitions).
+   */
+  finish?: Texture | null;
+  /** Finitions présentes dans la texture de finitions ; changer cet ensemble recompile (une fois par combinaison). */
+  finishKinds?: DecalFinishKinds;
 }
 
 let placeholder: DataTexture | null = null;
@@ -102,11 +112,15 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   private _mediumGraph = true;
   private _scatterGraph = true;
   private _foamTopGraph = false;
+  private _foamDetailGraph = false;
   private surfaceIn: GlassSurfaceInputs | null = null;
   private surfaceNodes: SurfaceNodes | null = null;
   private _decalGraph = true;
   private decalIn: { texture: Texture; opts: GlassDecalOptions } | null = null;
   private decalTex: Texture | null = null;
+  private decalFinishTex: Texture | null = null;
+  private decalFinishKey = '';
+  private decalFinishKinds: DecalFinishKinds | null = null;
   private decalNodes: DecalNodes | null = null;
   /** Incrémenté à chaque reconstruction des nœuds du décalque (identité de la texture). */
   private decalKey = 0;
@@ -136,7 +150,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (this.role === 'back') {
       // Distance le long du rayon de vue (pas −z) : la différence avec celle du fragment avant, sur le même
       // pixel, est la longueur de la corde traversée. Fusionnée avec le MRT posé par le BackdropManager.
-      this.mrtNode = mrt({ [GLASS_DEPTH_OUTPUT]: vec4(length(positionView), 0.0, 0.0, 1.0) });
+      // g : distance de la surface visible, comme le décor (BackdropManager, BACKSIDE_MRT).
+      this.mrtNode = mrt({ [GLASS_DEPTH_OUTPUT]: vec4(length(positionView), length(positionView), 0.0, 1.0) });
     }
     this._samples = options.samples ?? 8;
     this.transmissionNode = this.glass.transmission;
@@ -181,6 +196,22 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (on !== this._foamTopGraph) { this._foamTopGraph = on; this.needsUpdate = true; }
   }
 
+  get foamDetailGraph(): boolean { return this._foamDetailGraph; }
+  /**
+   * Mousse détaillée (C25) dans le graphe : alvéoles, lumière principale, bas ondulé (`foamDetail`, `foamCellSize`,
+   * `setFoamLight`). Défaut false : graphe inchangé. Recompile.
+   */
+  set foamDetailGraph(on: boolean) {
+    if (on !== this._foamDetailGraph) { this._foamDetailGraph = on; this.needsUpdate = true; }
+  }
+
+  /** Lumière vue par la mousse détaillée : direction vers la lumière (monde) et couleur × intensité relative. */
+  setFoamLight(dir: { x: number; y: number; z: number }, color: { r: number; g: number; b: number }): void {
+    const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    (this.glass.medium.foamLightDir.value as Vector3).set(dir.x / len, dir.y / len, dir.z / len);
+    (this.glass.medium.foamLightColor.value as Vector3).set(color.r, color.g, color.b);
+  }
+
   /** Affectation validée des paramètres verre (uniforms — aucune recompilation). */
   setGlassParams(p: Partial<GlassParams>): this {
     const u = this.glass;
@@ -219,6 +250,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     const md = this.glass.medium;
     if (m.enabled !== undefined) md.enabled.value = m.enabled ? 1 : 0;
     if (m.fillHeight !== undefined) { assertFinite('medium.fillHeight', m.fillHeight, Number.NEGATIVE_INFINITY); md.fillHeight.value = m.fillHeight; }
+    if (m.liquidBottom !== undefined) { assertFinite('medium.liquidBottom', m.liquidBottom, Number.NEGATIVE_INFINITY); md.liquidBottom.value = m.liquidBottom; }
+    if (m.liquidBottomCurve !== undefined) { assertFinite('medium.liquidBottomCurve', m.liquidBottomCurve, 0); md.liquidBottomCurve.value = m.liquidBottomCurve; }
     if (m.foamThickness !== undefined) { assertFinite('medium.foamThickness', m.foamThickness, 0); md.foamThickness.value = m.foamThickness; }
     for (const [key, color] of [['liquidColor', md.liquidColor], ['airColor', md.airColor], ['foamColor', md.foamColor]] as const) {
       const c = m[key];
@@ -238,6 +271,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (m.foamTopDensity !== undefined) { assertFinite('medium.foamTopDensity', m.foamTopDensity, 0); md.foamTopDensity.value = m.foamTopDensity; }
     if (m.foamTopScatter !== undefined) { assertFinite('medium.foamTopScatter', m.foamTopScatter, 0); md.foamTopScatter.value = m.foamTopScatter; }
     if (m.foamTopAmount !== undefined) { assertFinite('medium.foamTopAmount', m.foamTopAmount, 0, 1); md.foamTopAmount.value = m.foamTopAmount; }
+    if (m.foamDetail !== undefined) { assertFinite('medium.foamDetail', m.foamDetail, 0, 1); md.foamDetail.value = m.foamDetail; }
+    if (m.foamCellSize !== undefined) { assertFinite('medium.foamCellSize', m.foamCellSize, Number.MIN_VALUE); md.foamCellSize.value = m.foamCellSize; }
     if (m.iorLiquid !== undefined) { assertFinite('medium.iorLiquid', m.iorLiquid, 1, 2.333); md.iorLiquid.value = m.iorLiquid; }
     if (m.iorAir !== undefined) { assertFinite('medium.iorAir', m.iorAir, 1, 2.333); md.iorAir.value = m.iorAir; }
     return this;
@@ -271,7 +306,13 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       U.enabled.value = opts.enabled === false ? 0 : 1;
       (U.inkColor.value as Color).set(opts.inkColor ?? '#ffffff');
       U.reliefMM.value = opts.relief ?? 0.05;
-      if (texture !== this.decalTex) { this.decalTex = texture; this.decalNodes = null; this.decalKey++; }
+      const finish = opts.finish ?? null;
+      const fk = opts.finishKinds;
+      const finishKey = finish && fk ? `${+fk.metal}${+fk.fluo}${+fk.irid}${+fk.holo}` : '';
+      if (texture !== this.decalTex || finish !== this.decalFinishTex || finishKey !== this.decalFinishKey) {
+        this.decalTex = texture; this.decalFinishTex = finish; this.decalFinishKey = finishKey;
+        this.decalFinishKinds = fk ?? null; this.decalNodes = null; this.decalKey++;
+      }
     }
     if (this.composeLayers()) this.needsUpdate = true;
     return this;
@@ -335,7 +376,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       const U = this.decalU;
       this.decalNodes = buildDecalNodes({
         tex: this.decalTex, u0: U.u0, v0: U.v0, du: U.du, dv: U.dv, wm: U.wm, hm: U.hm,
-        enabled: U.enabled, inkColor: U.inkColor, reliefMM: U.reliefMM,
+        enabled: U.enabled, inkColor: U.inkColor, reliefMM: U.reliefMM, finishTex: this.decalFinishTex,
+        finishKinds: this.decalFinishKinds ?? undefined,
       });
     }
     const dec = wantDecal ? this.decalNodes : null;
@@ -351,6 +393,9 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       this.transmissionNode = this.glass.transmission;
       this.colorNode = null;
       this.emissiveNode = null;
+      this.metalnessNode = null;
+      this.iridescenceNode = null;
+      this.iridescenceThicknessNode = null;
       this.outputNode = this._debugTransmission ? debugTransmissionOutput(this.glass.transmission) : null;
       return changed;
     }
@@ -371,7 +416,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       const sheen = s.fogSheen ? select(float(s.fogSheen).lessThan(0), s.fogRoughness, s.fogSheen) : s.fogRoughness;
       rough = max(materialRoughness, fog.mul(sheen));
     }
-    if (ink) rough = max(rough ?? materialRoughness, ink.mul(0.45));
+    const F = dec?.finish ?? null;
+    if (ink) rough = max(rough ?? materialRoughness, ink.mul(F ? F.rough : 0.45));
     // Couleur : bord sombre des gouttes (pente > ~45°), puis mélange vers l'encre (teinte d'encre assombrie aussi).
     let col: ColorNode | null = null;
     if (s) {
@@ -379,14 +425,17 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       if (tint) {
         // Liquide sous fillHeight − mousse, air au-dessus de fillHeight (positions monde, comme le milieu composite).
         const md = this.glass.medium;
-        const wLiq = clamp(md.fillHeight.sub(positionWorld.y).div(max(md.foamThickness, 1e-4)), 0.0, 1.0);
+        const mediumY = select(md.motion.greaterThan(0.5), md.inverseMotion.mul(vec4(positionWorld, 1)).xyz.dot(md.surfaceNormal), positionWorld.y);
+        const wLiq = clamp(md.fillHeight.sub(mediumY).div(max(md.foamThickness, 1e-4)), 0.0, 1.0);
         veilCol = mix(materialColor, vec3(this.veilTintU as unknown as Node<'vec3'>), wLiq);
       }
       col = veilCol.mul(ln.dark.mul(0.75).oneMinus());
     }
     if (dec && ink) {
       const base: ColorNode = col ?? materialColor;
-      const inkCol = vec3(dec.color).mul(ln.dark.mul(0.75).oneMinus());
+      // Holographique : la teinte de diffraction remplace celle de l'encre (feuille métallique arc-en-ciel).
+      const inkBase = F?.holo ? mix(vec3(dec.color), F.holo.color, F.holo.w) : vec3(dec.color);
+      const inkCol = inkBase.mul(ln.dark.mul(0.75).oneMinus());
       col = mix(base, inkCol, ink);
     }
     this.surfaceNodes = s ? ln : null;
@@ -394,7 +443,19 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     this.roughnessNode = rough;
     this.transmissionNode = tr;
     this.colorNode = col;
-    this.emissiveNode = s ? ln.glint : null;
+    // Finitions : métal (métal et holographique), couche irisée, lueur du fluo et reflets de diffraction.
+    let emissive = s ? ln.glint : null;
+    if (F && ink && (F.fluo || F.holo)) {
+      let glow = F.fluo ? vec3(dec!.color).mul(F.fluo.mul(0.8)) : vec3(0.0);
+      if (F.holo) glow = glow.add(F.holo.color.mul(F.holo.w.mul(0.12))).add(vec3(F.holo.sparkle.mul(F.holo.w).mul(2.5)));
+      glow = glow.mul(ink);
+      emissive = emissive ? emissive.add(glow) : glow;
+    }
+    this.emissiveNode = emissive;
+    const metal = F?.metal && F.holo ? F.metal.add(F.holo.w) : F?.metal ?? F?.holo?.w ?? null;
+    this.metalnessNode = metal && ink ? mix(materialMetalness, float(1.0), ink.mul(metal)) : null;
+    this.iridescenceNode = F?.irid && ink ? ink.mul(F.irid) : null;
+    this.iridescenceThicknessNode = F?.irid && ink ? F.iridThickness : null;
     this.outputNode = this._debugTransmission ? debugTransmissionOutput(tr) : null;
     return changed;
   }
@@ -410,8 +471,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     target.color.copy(this.color);
     target.specularColor.copy(this.specularColor);
     target.sheenColor.copy(this.sheenColor);
-    target.iridescenceThicknessRange[0] = this.iridescenceThicknessRange[0];
-    target.iridescenceThicknessRange[1] = this.iridescenceThicknessRange[1];
+    target.iridescenceThicknessMinimum = this.iridescenceThicknessMinimum;
+    target.iridescenceThicknessMaximum = this.iridescenceThicknessMaximum;
     target.envMap = this.envMap;
     // Volontairement PAS de recopie de `samples` : la passe arrière reste à 1 échantillon, sans jitter,
     // sinon internalBlur serait appliqué deux fois (passe arrière + faces avant).
@@ -430,9 +491,9 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         texSize: this.backdropSize,
         mipCount: this.backdropMipCount,
         refSize: this.backdropRefSize,
-        backDepth: this.role === 'front'
-          ? { texture: this.backsideDepthNode, size: this.backsideDepthSize, enabled: this.backsideDepthEnabled }
-          : null,
+        // Faces avant : profondeur de la passe arrière (épaisseur mesurée, occultation). Faces arrière : distances de la
+        // capture du décor (r = 0 partout : l'épaisseur reste uniforme ; g sert à l'occultation).
+        backDepth: { texture: this.backsideDepthNode, size: this.backsideDepthSize, enabled: this.backsideDepthEnabled },
         surface: this.surfaceNodes && this.surfaceIn
           ? { fog: this.surfaceNodes.fog, lens: this.surfaceNodes.lens, fogRoughness: this.surfaceIn.fogRoughness }
           : null,
@@ -440,6 +501,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         medium: this.role === 'front' && this._mediumGraph,
         scatter: this.role === 'front' && this._scatterGraph,
         foamTop: this.role === 'front' && this._foamTopGraph,
+        foamDetail: this.role === 'front' && this._foamDetailGraph,
       }),
     );
   }

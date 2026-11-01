@@ -1,0 +1,197 @@
+{
+  "baseline": "0.187.0",
+  "recipes": [
+    {
+      "pr": 35228,
+      "repo": "bhouston/three.js",
+      "head": "3210e46f672ccf880f3ed8af53d623e8abc54264",
+      "base": "a08da1e9ffed13b81a68d9c836a9bfda089c66c8",
+      "files": [
+        {
+          "path": "examples/jsm/tsl/display/CoverageDenoiseNode.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/display/HiZNode.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/display/ImportanceSampledEnvironment.js",
+          "status": "modified"
+        },
+        {
+          "path": "examples/jsm/tsl/display/JointBilateralUpsample.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/display/RecurrentDenoiseNode.js",
+          "status": "removed"
+        },
+        {
+          "path": "examples/jsm/tsl/display/ReprojectedRadianceNode.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/display/SSRNode.js",
+          "status": "modified"
+        },
+        {
+          "path": "examples/jsm/tsl/display/ScreenSpaceGBufferNode.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/display/TRAANode.js",
+          "status": "modified"
+        },
+        {
+          "path": "examples/jsm/tsl/display/TemporalReprojectNode.js",
+          "status": "removed"
+        },
+        {
+          "path": "examples/jsm/tsl/utils/FASTNoise.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/utils/SpecularHelpers.js",
+          "status": "modified"
+        },
+        {
+          "path": "examples/jsm/tsl/utils/TAAUtils.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/materials/nodes/MeshStandardNodeMaterial.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/materials/nodes/manager/NodeMaterialObserver.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/Nodes.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/TSL.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/accessors/VelocityNode.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/core/NodeBuilder.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/display/PassNode.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/functions/PhysicalLightingModel.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/lighting/EnvironmentNode.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/lighting/IndirectSpecularNode.js",
+          "status": "added"
+        },
+        {
+          "path": "src/nodes/lighting/LightingContextNode.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/common/RenderContext.js",
+          "status": "modified"
+        }
+      ]
+    },
+    {
+      "pr": 35046,
+      "repo": "bhouston/three.js",
+      "head": "d035669b18153c623a941e27f74cb28fe7bed6e4",
+      "base": "ad4f951a8643638482f9e40435c653782e8b9541",
+      "files": [
+        {
+          "path": "examples/jsm/helpers/ReflectionProbesHelper.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/lighting/ReflectionProbes.js",
+          "status": "added"
+        },
+        {
+          "path": "examples/jsm/tsl/lighting/ReflectionProbesNode.js",
+          "status": "added"
+        },
+        {
+          "path": "src/Three.Core.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/TSL.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/functions/material/getParallaxCorrectNormal.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/webgpu/nodes/WGSLNodeBuilder.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/webgpu/utils/WebGPUBindingUtils.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/webgpu/utils/WebGPUTextureUtils.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/textures/CubeArrayTexture.js",
+          "status": "added"
+        }
+      ]
+    },
+    {
+      "pr": 35130,
+      "repo": "DennisSmolek/three.js",
+      "head": "64248d0cc7b823d559abb3af6c6e8fca3c79a954",
+      "base": "e8088f939f3099a2155fd504b6acf597443be1eb",
+      "files": [
+        {
+          "path": "src/nodes/accessors/TextureSizeNode.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/core/NodeBuilder.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/nodes/pmrem/PMREMUtils.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/common/extras/PMREMGenerator.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/webgl-fallback/nodes/GLSLNodeBuilder.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/webgpu/nodes/WGSLNodeBuilder.js",
+          "status": "modified"
+        },
+        {
+          "path": "src/renderers/webgpu/utils/WebGPUBindingUtils.js",
+          "status": "modified"
+        }
+      ]
+    }
+  ]
+}

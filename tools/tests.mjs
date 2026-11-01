@@ -1,8 +1,10 @@
+import { runPuddleTest } from './tests-puddle.mjs';
 // Suite de validation du plan v2.1 §11, exécutée dans Chromium headless (WebGPU SwiftShader).
 // Toutes les mesures numériques sont faites en LINÉAIRE (cible HalfFloat, avant tone mapping).
-import { open, FXC_FALLBACK } from './harness.mjs';
+import { open, FXC_FALLBACK, pageLogs } from './harness.mjs';
 import { lintWGSL } from './wgsl-lint.mjs';
 import { runTypeTests } from './tests-type.mjs';
+import { runStateTests } from './tests-etats.mjs';
 import fs from 'node:fs';
 
 const { browser, page, logs } = await open({ w: 900, h: 520, qs: '?nots&noloop&gi=low' });
@@ -1086,9 +1088,8 @@ const LABEL_READ = `(args) => {
 // simulation avance par pas de 1/60 s (stepBubbles). Profil relu ici depuis `L.bottle.profile` (indépendant du module).
 //  (a) CO₂ = 0 : aucune instance active (échelle nulle, compte de dessin 0).
 //  (b) CO₂ = 1, 5 s simulées : toute instance active est dans le rayon intérieur (rayon du profil à sa hauteur − 3 mm
-//      × 4). Toutes les bulles LIBRES (montantes) sont sous la ligne de remplissage. Les sites COLLÉS sont dans le rayon
-//      intérieur, et ceux au-dessus de la ligne ne sont admis que dans la zone d'air (de la ligne jusqu'au goulot, y ≤ 0,92).
-//      (Le critère « toutes sous la ligne » du ticket C14 était une erreur : les sites du goulot sont au-dessus par construction.)
+//      × 4). Toutes les bulles, LIBRES (montantes) et COLLÉES, sont sous la ligne de remplissage : plus de sites dans
+//      l'air du goulot (des bulles au-dessus du liquide n'ont pas de sens).
 //  (c) vitesse de montée des bulles libres : moyenne par tiers de rayon, croissante avec le rayon.
 //  (d) couche BACKDROP_ONLY : les captures du verre incluent les bulles ; le rendu principal sans verre est identique
 //      avec et sans bulles ; témoin : sur la couche 0, les bulles apparaissent dans le rendu principal.
@@ -1171,11 +1172,11 @@ const LABEL_READ = `(args) => {
   }, MEDIUM_SETUP);
   await p55.browser.close();
   const bOk = r.b.libresHorsProfil === 0 && r.b.sitesCollesHorsProfil === 0 && r.b.horsProfil === 0;
-  const sousLigneOk = r.b.libresSousLigne === r.b.libresTotal && r.b.sitesCollesAuDessusZoneAir === r.b.sitesCollesAuDessusLigne;
+  const sousLigneOk = r.b.libresSousLigne === r.b.libresTotal && r.b.sitesCollesAuDessusLigne === 0;
   const cOk = r.c.vitessesMoyennes[0] < r.c.vitessesMoyennes[1] && r.c.vitessesMoyennes[1] < r.c.vitessesMoyennes[2];
   const dOk = r.d.capturesDiffTexels > 0 && r.d.principalSansVerreDiff === 0 && r.d.temoinCouche0Diff > 0;
-  rec('T55', 'Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres toutes sous la ligne de remplissage, sites collés au-dessus de la ligne seulement dans la zone d’air ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non',
-    r.a.actives === 0 && r.a.compteDessin === 0 && bOk && sousLigneOk && cOk && dOk, { ...r, verdicts: { zeroActif: r.a.actives === 0, dansRayonInterieur: bOk, libresSousLigne: r.b.libresSousLigne === r.b.libresTotal, sitesAirZone: sousLigneOk, vitesseCroissante: cOk, couche30: dOk } });
+  rec('T55', 'Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres et sites collés tous sous la ligne de remplissage ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non',
+    r.a.actives === 0 && r.a.compteDessin === 0 && bOk && sousLigneOk && cOk && dOk, { ...r, verdicts: { zeroActif: r.a.actives === 0, dansRayonInterieur: bOk, libresSousLigne: r.b.libresSousLigne === r.b.libresTotal, sousLigne: sousLigneOk, vitesseCroissante: cOk, couche30: dOk } });
 }
 
 // ------------------------------------------------------------------ T56 flaque et socle mouillé (C15, src/studio/stage.ts)
@@ -1579,7 +1580,7 @@ await p57.browser.close();
 // Comparaisons dans la même page (jamais une empreinte figée).
 {
   // FXC (GPU Windows sans Chrome) : réflexions d'écran coupées, le shader SSR n'y compile pas (voir README).
-  const pS = await open({ w: 640, h: 360, qs: '?nots&noloop' + (FXC_FALLBACK ? '&nossr' : ''), file: 'studio.html' });
+  const pS = await open({ w: 640, h: 360, qs: '?nots&noloop&givre=0.4' + (FXC_FALLBACK ? '&nossr' : ''), file: 'studio.html' });
   const sl = pS.page;
   // S1 : chargement sans erreur WebGPU, rendu non plat.
   const s1 = await sl.evaluate(async () => {
@@ -1683,7 +1684,9 @@ await p57.browser.close();
 // ------------------------------------------------------------------ Rendu Studio C20 (T76–T79)
 // Avant : la même page avec `?c18` (réglages de master, STUDIO_DEFAULTS_C18) ; après : réglages par défaut. Pages
 // distinctes (une par réglage), temps simulé, comparaisons entre les deux pages (jamais une empreinte figée).
-const C20_QS = '?nots&noloop' + (FXC_FALLBACK ? '&nossr' : '');
+// Givre coupé par défaut sur la page Studio : les mesures gardent l'ancien défaut (40 %), sauf T89 et T90 (givre 0 au départ).
+const C20_BASE = '?nots&noloop' + (FXC_FALLBACK ? '&nossr' : '');
+const C20_QS = C20_BASE + '&givre=0.4';
 // Mesures dans la page : luminance (8 bits) et saturation moyennes sur un masque, ellipse de la surface du liquide.
 const c20Helpers = () => {
   // Rendus espacés et attendus sur la file GPU : sous Chrome 155 (DXC), deux rendus ne suffisent pas à une image valide.
@@ -1765,10 +1768,10 @@ const c20Helpers = () => {
 }
 
 // T77 — mousse vue de dessus : plan 5 (capsule en plongée, t = 15 s), disque de la surface du liquide (même masque avant et après).
-// Critères (revus par Claude après C20) : plus de disque lumineux orange. Luminance après ≤ avant et ≥ 50 % de avant (ni
-// lueur, ni disque noir) ; saturation après ≤ 55 % de avant. Mesuré : la couche de mousse opaque sans lueur propre laisse
-// une saturation résiduelle (liquide et verre vus sous la surface) ; viser 0,35 ou une teinte « beige » faisait remonter la
-// luminance au-dessus de l'ancien disque. Contrôle de côté (plan 4 à t = 11,25 s, bande de mousse) : teinte dans 15–60°.
+// Critères (revus après C20) : plus de disque orange lumineux, et pas de disque noir non plus. Vue de dessus, la mousse est
+// une surface beige clair mate éclairée d'en haut (lumière principale + ambiant), pas par le rétroéclairage traversé :
+// luminance après ≥ 90 % de avant (une mousse est claire) et ≤ 235 (pas un disque blanc brûlé) ; saturation après ≤ 55 %
+// de avant (beige, pas orange). Contrôle de côté (plan 4 à t = 11,25 s, bande de mousse) : teinte dans 15–60°.
 {
   const mesure = async (extra) => {
     const { browser, page } = await open({ w: 640, h: 360, qs: C20_QS + extra, file: 'studio.html' });
@@ -1798,50 +1801,15 @@ const c20Helpers = () => {
   // Même géométrie des deux côtés (C9) : la page ouvre maintenant le modèle studio (goulot et capsule différents, T85).
   const apres = await mesure('&nette&modele=c9');
   const pct = (a, b) => +((b - a) / a * 100).toFixed(1);
-  const ok = apres.Y <= avant.Y && apres.Y >= 0.5 * avant.Y
+  const ok = apres.Y >= 0.9 * avant.Y && apres.Y <= 235
     && apres.S <= 0.55 * avant.S
     && avant.bandeTeinteDeg >= 15 && avant.bandeTeinteDeg <= 60 && apres.bandeTeinteDeg >= 15 && apres.bandeTeinteDeg <= 60;
-  rec('T77', 'Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≤ avant et ≥ 50 % de avant ; saturation après ≤ 55 % de avant (plus de disque orange lumineux) ; contrôle de côté (plan 4) : teinte 15–60° avant et après',
+  rec('T77', 'Mousse vue de dessus (C20) : plan 5 (t = 15 s), disque de la surface du liquide : luminance après ≥ 90 % de avant et ≤ 235 (mousse claire, ni disque noir ni blanc brûlé) ; saturation après ≤ 55 % de avant (beige, plus de disque orange) ; contrôle de côté (plan 4) : teinte 15–60° avant et après',
     ok, { avant, apres, variationPct: { Y: pct(avant.Y, apres.Y), S: pct(avant.S, apres.S) } });
 }
 
-// T78 — flaque : mare compacte au ménisque bombé dont le reflet est net (reprise de la flaque par Claude après C20).
-// Le reflet net du socle vient de son vernis (clearcoat) ; avec `coatNormal`, le vernis suit la pente de l'eau et le
-// ménisque comme les gouttelettes accrochent les boîtes. Gros plan bas sur le pied, volume 6 dans les deux pages
-// (réglages C18 `&c18` contre réglages courants). Mesures : rayon nominal, et pixels « reflet net local » (Y dépasse de 40
-// la moyenne de son voisinage 9 × 9) dans la bande du pied. Neutralité des options par défaut : T56 et T56b (lab).
-{
-  const mesure = async (extra) => {
-    const { browser, page } = await open({ w: 800, h: 450, qs: C20_QS + extra, file: 'studio.html' });
-    const r = await page.evaluate(async () => {
-      const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
-      // La flaque seule : sans le reflet de la bouteille par le socle (coatSSR, mesuré par T80).
-      B.image.configure({ ssr: !location.search.includes('nossr'), traa: true, dof: true, bloom: true, coatSSR: false });
-      await B.image.prepare();
-      S.seek(20.6); B.stage.puddle.setVolume(6);
-      S.camera.position.set(0.62, 0.2, 0.62); S.controls.target.set(0, 0.12, 0); S.camera.lookAt(0, 0.12, 0);
-      B.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
-      for (let k = 0; k < 8; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 30)); }
-      const im = await window.__readCanvas(); const b = atob(im.b64); const W = im.w, H = im.h;
-      const Y = new Float32Array(W * H);
-      for (let i = 0; i < W * H; i++) Y[i] = 0.2126 * b.charCodeAt(i * 4) + 0.7152 * b.charCodeAt(i * 4 + 1) + 0.0722 * b.charCodeAt(i * 4 + 2);
-      let nets = 0; const R = 4;
-      for (let y = Math.floor(H * 0.6); y < Math.floor(H * 0.95); y++) for (let x = Math.floor(W * 0.2); x < Math.floor(W * 0.8); x++) {
-        let s2 = 0, c = 0;
-        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) { s2 += Y[(y + dy) * W + x + dx]; c++; }
-        if (Y[y * W + x] - s2 / c > 40) nets++;
-      }
-      return { rayon: +B.stage.puddle.radius.toFixed(4), refletsNets: nets };
-    });
-    await browser.close();
-    return r;
-  };
-  const avant = await mesure('&c18');
-  const apres = await mesure('');
-  const ok = apres.rayon <= 0.7 * avant.rayon && apres.refletsNets >= 1.4 * avant.refletsNets;
-  rec('T78', 'Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)',
-    ok, { avant, apres });
-}
+// T78 : scénario partagé avec le test ciblé, assertions et seuils conservés.
+await runPuddleTest(rec);
 
 // T80 — le socle verni reflète la bouteille (étage coatSSR du pipeline). Même page, gros plan bas sur le pied : luminance
 // moyenne de la zone du socle sous le pied, étage coupé puis actif ; le reflet de la bouteille doit l'éclaircir. Sous FXC
@@ -2180,6 +2148,165 @@ const c20Helpers = () => {
     ok, { ...r, erreurs });
 }
 
+// ------------------------------------------------------------------ Canettes (src/studio/can.ts, ?objet=canette…)
+// Aides communes : prise d'un plan fixe (chorégraphie posée par seek, puis caméra imposée), région en fractions d'image.
+const canHelpers = () => {
+  window.__can = {
+    async shot(S, p, t, n = 12) {
+      const q = S.renderer.backend.device.queue;
+      S.seek(9.4);
+      S.camera.position.set(...p); S.controls.target.set(...t); S.camera.lookAt(...t);
+      S.bs.image.dofFocus.value = S.camera.position.distanceTo(S.controls.target);
+      for (let k = 0; k < n; k++) { S.render(); await q.onSubmittedWorkDone(); await new Promise((res) => setTimeout(res, 20)); }
+      const im = await window.__readCanvas();
+      return { w: im.w, h: im.h, b: atob(im.b64) };
+    },
+    region(im, fx0, fx1, fy0, fy1) {
+      const px = [];
+      for (let y = Math.floor(fy0 * im.h); y < Math.floor(fy1 * im.h); y++) for (let x = Math.floor(fx0 * im.w); x < Math.floor(fx1 * im.w); x++) {
+        const i = (y * im.w + x) * 4; px.push([im.b.charCodeAt(i), im.b.charCodeAt(i + 1), im.b.charCodeAt(i + 2)]);
+      }
+      return px;
+    },
+    Y: (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2],
+    dY(a, b) { return +(a.reduce((s, c, i) => s + Math.abs(this.Y(c) - this.Y(b[i])), 0) / a.length).toFixed(2); },
+    mY(a) { return a.reduce((s, c) => s + this.Y(c), 0) / a.length; },
+    colors(im) { const c = new Set(); for (let i = 0; i < im.b.length; i += 4 * 97) c.add(im.b.slice(i, i + 3)); return c.size; },
+  };
+};
+
+// T87 — géométrie de la canette et du bac (page ?objet=canette-glacons) : corps fermé sur l'axe aux deux bouts, 33 cl à
+// l'échelle du studio (hauteur 115,8 mm, rayon 33,1 mm, × 0,004) ; bande imprimée sur le corps (rayon ≥ 0,9 R) ;
+// couvercle au-dessus du col (y ≥ 109 mm, r ≤ 28,3 mm) ; languette sur le panneau (r ≤ 21,5 mm, au-dessus du panneau) ;
+// au moins 40 glaçons, tous dans le bac (r ≤ 0,47, au-dessus du fond), aucun dans la canette (r ≥ 0,95 R sous son
+// sommet), tas sous 70 % de la hauteur de la canette ; surface mouillée sur le corps (périmètre = 2πR à 1 %).
+{
+  const { browser, page, logs } = await open({ w: 480, h: 360, qs: C20_QS + '&objet=canette-glacons', file: 'studio.html' });
+  const r = await page.evaluate(() => {
+    const B = window.__studio.bs, O = B.object, C = O.can.can, T = O.can.tray, MM = 0.004;
+    const pos = C.body.attributes.position, uv = C.body.attributes.uv;
+    let axeBas = 0, axeHaut = 0, hauteur = 0, rayon = 0, bandeMin = 1e9, couvercleYMin = 1e9, couvercleRMax = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), v = uv.getY(i), rr = Math.hypot(x, z);
+      if (v === 0) axeBas = Math.max(axeBas, rr);
+      if (v === 1) axeHaut = Math.max(axeHaut, rr);
+      hauteur = Math.max(hauteur, y); rayon = Math.max(rayon, rr);
+      if (v >= C.printV[0] && v <= C.printV[1]) bandeMin = Math.min(bandeMin, rr);
+      if (v > C.lidV) { couvercleYMin = Math.min(couvercleYMin, y); couvercleRMax = Math.max(couvercleRMax, rr); }
+    }
+    C.tab.computeBoundingBox();
+    const tp = C.tab.attributes.position; let tabR = 0;
+    for (let i = 0; i < tp.count; i++) tabR = Math.max(tabR, Math.hypot(tp.getX(i), tp.getZ(i)));
+    const ip = T.ice.attributes.position; let iceRMax = 0, iceYMin = 1e9, iceYMax = 0, dansCanette = 0;
+    for (let i = 0; i < ip.count; i++) {
+      const x = ip.getX(i), y = ip.getY(i), z = ip.getZ(i), rr = Math.hypot(x, z);
+      iceRMax = Math.max(iceRMax, rr); iceYMin = Math.min(iceYMin, y); iceYMax = Math.max(iceYMax, y);
+      if (y < T.floorY + C.height && rr < 0.95 * C.radius) dansCanette++;
+    }
+    return {
+      mm: { hauteur: +(hauteur / MM).toFixed(2), rayon: +(rayon / MM).toFixed(2), axeBas: axeBas / MM, axeHaut: axeHaut / MM,
+        bandeMin: +(bandeMin / MM).toFixed(2), couvercleYMin: +(couvercleYMin / MM).toFixed(2), couvercleRMax: +(couvercleRMax / MM).toFixed(2),
+        languetteR: +(tabR / MM).toFixed(2), languetteYMin: +(C.tab.boundingBox.min.y / MM).toFixed(2), panneau: +(C.lidY / MM).toFixed(2) },
+      glacons: { n: T.count, rMax: +iceRMax.toFixed(4), yMin: +iceYMin.toFixed(4), yMax: +iceYMax.toFixed(4), dansCanette, fond: T.floorY },
+      posCanette: O.y, hauteurCanette: C.height,
+      perimetre: +B.wet.metersPerUV.x.toFixed(4), attendu: +(2 * Math.PI * C.radius).toFixed(4),
+      verreVisible: B.glassMesh.visible, verreGlace: B.glassMesh.geometry === T.ice,
+    };
+  });
+  await browser.close();
+  const M = r.mm, G = r.glacons;
+  const erreurs = logs.filter((l) => /pageerror|\[error\]/.test(l));
+  const ok = M.axeBas < 1e-6 && M.axeHaut < 1e-6 && Math.abs(M.hauteur - 115.8) < 0.5 && Math.abs(M.rayon - 33.1) < 0.3
+    && M.bandeMin >= 0.9 * 33.1 && M.couvercleYMin >= 109 && M.couvercleRMax <= 28.3
+    && M.languetteR <= 21.5 && M.languetteYMin >= M.panneau
+    && G.n >= 40 && G.rMax <= 0.47 && G.yMin >= G.fond - 0.003 && G.dansCanette === 0 && G.yMax <= 0.7 * r.hauteurCanette + G.fond
+    && Math.abs(r.perimetre / r.attendu - 1) < 0.01 && r.posCanette === G.fond && r.verreVisible && r.verreGlace && erreurs.length === 0;
+  rec('T87', 'Canette et bac : corps fermé sur l’axe, 115,8 × Ø 66,2 mm à l’échelle, bande imprimée sur le corps, couvercle et languette sur le panneau ; ≥ 40 glaçons dans le bac, hors de la canette, tas sous 70 % de sa hauteur ; surface mouillée sur le corps (périmètre 2πR)',
+    ok, { ...r, erreurs: erreurs.slice(0, 3) });
+}
+
+// T88 — les quatre variantes se chargent sans erreur et rendent une image non plate. Bac : verre (glaçons) visible,
+// caustiques actives, fond bleu froid ; sans bac : verre caché, caustiques coupées. Impression : vernis (clearcoat) sur le
+// corps et gros plan bleu (≥ 30 % des pixels du corps avec B > 1,4 R) ; aluminium brut : sans vernis, pas bleu (≤ 5 %)
+// devant le cyclorama rose. Dans le bac, l'aluminium brut reflète le fond bleu froid (mesuré : 52 % de pixels bleus) :
+// la couleur n'y est pas contrôlée. Les deux finitions ont des reflets anisotropes.
+{
+  const out = {}; let ok = true;
+  for (const id of ['canette-glacons', 'canette', 'canette-alu', 'canette-alu-glacons']) {
+    const { browser, page, logs } = await open({ w: 640, h: 360, qs: C20_QS + '&objet=' + id, file: 'studio.html' });
+    await page.evaluate(canHelpers);
+    const r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs, K = window.__can;
+      const body = S.scene.getObjectByName('canette.corps');
+      const large = await K.shot(S, [0.9, 0.9, 1.9], [0, 0.25, 0]);
+      // gros plan du haut du corps (au-dessus des glaçons), de face (u = 0 : logo)
+      const yc = B.stage.socleTop + B.object.y + 0.33;
+      const proche = K.region(await K.shot(S, [0, yc, 0.75], [0, yc, 0]), 0.42, 0.58, 0.3, 0.7);
+      const bleu = proche.filter((c) => c[2] > 1.4 * c[0]).length / proche.length;
+      return {
+        couleurs: K.colors(large), bleu: +bleu.toFixed(3), verre: B.glassMesh.visible, caustiques: B.caustics.enabled,
+        fond: '#' + B.stage.materials.cyclorama.color.getHexString(), vernis: body.material.clearcoatNode !== null,
+        aniso: body.material.anisotropyNode !== null,
+      };
+    });
+    await browser.close();
+    const erreurs = logs.filter((l) => /pageerror|\[error\]/.test(l));
+    const bac = id.endsWith('glacons'), imprimee = !id.startsWith('canette-alu');
+    const bon = r.couleurs > 8 && erreurs.length === 0 && r.verre === bac && r.caustiques === bac
+      && (bac ? r.fond === '#6d8ba6' : r.fond !== '#6d8ba6') && r.vernis === imprimee && r.aniso
+      && (imprimee ? r.bleu >= 0.3 : bac || r.bleu <= 0.05);
+    out[id] = { ...r, bon, erreurs: erreurs.slice(0, 3) };
+    ok &&= bon;
+  }
+  rec('T88', 'Canettes : quatre variantes sans erreur, image non plate ; bac → glaçons visibles, caustiques, fond bleu froid ; sans bac → verre caché, caustiques coupées ; imprimée → vernis et corps bleu ; brute → sans vernis, pas bleue ; reflets anisotropes',
+    ok, out);
+}
+
+// T89 — condensation sur le métal (page ?objet=canette, givre 0,6, 30 s simulées) : buée et gouttes se forment (buée
+// ≥ 0,5, gouttes > 0) ; gros plan du corps : la condensation change l'image (|ΔY| ≥ 3 × le bruit de prise à prise),
+// couper la buée ou les gouttes la change aussi (≥ 2 × le bruit) et les rétablir rend la luminance (± 1 %) ; les coulures
+// arrivent au pied et remplissent la flaque.
+{
+  const { browser, page } = await open({ w: 480, h: 540, qs: C20_BASE + '&objet=canette', file: 'studio.html' });
+  await page.evaluate(canHelpers);
+  const r = await page.evaluate(async () => {
+    const S = window.__studio, B = S.bs, K = window.__can;
+    const set = (id, v) => { const el = document.getElementById(id); el.checked = v; el.dispatchEvent(new Event('change')); };
+    const PROCHE = [[0.1, 0.32, 0.62], [0, 0.3, 0]];
+    const corps = async (n) => K.region(await K.shot(S, ...PROCHE, n), 0.25, 0.75, 0.3, 0.8);
+    const sec = await corps(30), sec2 = await corps(30);
+    const givre = document.getElementById('c-frost'); givre.value = '0.6'; givre.dispatchEvent(new Event('input'));
+    S.advance(30, 1 / 30);
+    const ref = await corps(30), ref2 = await corps(30);
+    set('o-fog', false); const sansBuee = await corps();
+    set('o-fog', true); set('o-drops', false); const sansGouttes = await corps();
+    set('o-drops', true); const retour = await corps(30);
+    return {
+      buee: +B.wet.fog.toFixed(3), gouttes: B.wet.drops.length, coulures: B.wet.drips, flaque: +B.stage.puddle.volume.toFixed(2),
+      bruit: Math.max(K.dY(sec2, sec), K.dY(ref2, ref)), mouille: K.dY(ref, sec), sansBuee: K.dY(sansBuee, ref2), sansGouttes: K.dY(sansGouttes, ref2),
+      retour: +Math.abs(K.mY(retour) / K.mY(ref2) - 1).toFixed(4),
+    };
+  });
+  await browser.close();
+  const ok = r.buee >= 0.5 && r.gouttes > 0 && r.mouille >= 3 * Math.max(r.bruit, 0.5) && r.sansBuee >= 2 * r.bruit && r.sansGouttes >= 2 * r.bruit
+    && r.retour <= 0.01 && r.coulures > 0 && r.flaque > 0;
+  rec('T89', 'Canette mouillée : buée et gouttes sur le métal (givre 0,6, 30 s), image changée par la condensation, buée et gouttes masquables puis rendues ; coulures au pied, flaque remplie',
+    ok, r);
+}
+
+// T90 — dans le bac, l'eau reste entre les glaçons : coulures émises (givre 0,6, 40 s simulées) mais flaque vide.
+{
+  const { browser, page } = await open({ w: 320, h: 180, qs: C20_BASE + '&objet=canette-glacons', file: 'studio.html' });
+  const r = await page.evaluate(() => {
+    const S = window.__studio, B = S.bs;
+    const givre = document.getElementById('c-frost'); givre.value = '0.6'; givre.dispatchEvent(new Event('input'));
+    S.advance(40, 1 / 30);
+    return { coulures: B.wet.drips, flaque: B.stage.puddle.volume, gouttes: B.wet.drops.length };
+  });
+  await browser.close();
+  rec('T90', 'Canette dans le bac : coulures émises, flaque du socle vide (l’eau reste dans le bac)', r.coulures > 0 && r.flaque === 0, r);
+}
+
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près
 // (même page, même méthode que T52). Puis le terme actif modifie l'image et sa remise à zéro redonne le neutre.
 {
@@ -2215,13 +2342,108 @@ const c20Helpers = () => {
     r.octetsAbsentVsNeutre === 0 && r.octetsDeuxRendus === 0 && r.octetsActifVsNeutre > 0 && r.octetsRetourVsAbsent === 0, r);
 }
 
+// S6 — balayage de la page Studio : chaque modèle de bouteille, chaque objet (listes lues dans la page : un objet ajouté
+// est couvert sans toucher au test), et le décor « or ». Une seule page, rechargée à chaque scène. Par scène : 4 s
+// simulées ; chaque tiroir et volet ouvert puis fermé ; givre allumé là où il existe (bouteilles, bières, canettes),
+// caché ailleurs ; ambiances de lumière ; préréglages Rapide, Cinéma, Élevé ; mode appareil photo et mise au point au clic ;
+// débouchage (bouteilles) ; image lue. Échec : erreur de page, image plate ou noire, givre proposé là où il ne doit pas.
+{
+  const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
+  const { modeles, objets } = await page.evaluate(() => ({ modeles: window.__studio.models, objets: window.__studio.objects.map((o) => [o.id, o.category]) }));
+  const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
+  const parScene = [];
+  for (const [extra, categorie] of scenes) {
+    const n0 = logs.length;
+    let r;
+    try {
+      await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/studio.html${C20_BASE}${extra}`);
+      await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 120000 });
+      r = await page.evaluate(async (givreAttendu) => {
+        const S = window.__studio, B = S.bs, q = () => S.renderer.backend.device.queue.onSubmittedWorkDone();
+        const click = (id) => document.getElementById(id)?.click();
+        S.advance(4, 1 / 30);
+        let tiroirs = 0;
+        for (const [b, d] of [['more', 'opts'], ['label-btn', 'label-opts'], ['cam-btn', 'cam-opts'], ['light-btn', 'light-opts'], ['engine-btn', 'engine']]) {
+          if (document.getElementById(b).hidden) continue;
+          click(b); S.render(); if (!document.getElementById(d).hidden) tiroirs++; click(b);
+        }
+        const sw = document.getElementById('t-frost');
+        const givre = sw.closest('.ctl').style.display !== 'none';
+        // Givre coupé à l'ouverture (FROST_DEFAULT, sans ?givre ni ?c18), parfums compris.
+        const givreCoupe = S.state().frost === 0 && !sw.checked;
+        if (givre) { sw.click(); S.advance(1, 1 / 30); }
+        const givreOk = givre === givreAttendu && givreCoupe && (!givre || B.wet.params.frost > 0);
+        for (const b of document.querySelectorAll('#p-mood button')) { b.click(); S.render(); }
+        document.querySelector('#p-mood button').click();
+        const presets = [...document.querySelectorAll('#gfx-quick .seg-btn')];
+        for (const name of ['Rapide', 'Cinéma', 'Élevé']) { presets.find((b) => b.textContent === name).click(); await B.image.prepare(); S.advance(0.1); }
+        click('o-cammode'); await B.image.prepare(); S.advance(0.3);
+        const miseAuPoint = S.focusAt(0.5, 0.5) && S.focusPoint !== null;
+        click('o-cammode'); await B.image.prepare();
+        let mousse = null;
+        if (!S.object) { S.pop(true); S.advance(2, 1 / 30); mousse = S.foam().emitted; S.recork(); }
+        for (let k = 0; k < 6; k++) { S.render(); await q(); }
+        const img = await window.__readCanvas(), bin = atob(img.b64);
+        const cols = new Set(); let noirs = 0;
+        for (let i = 0; i < bin.length; i += 4) {
+          if (i % (4 * 97) === 0) cols.add(bin.slice(i, i + 3));
+          if (bin.charCodeAt(i) + bin.charCodeAt(i + 1) + bin.charCodeAt(i + 2) === 0) noirs++;
+        }
+        return { tiroirs, givre, givreCoupe, givreOk, miseAuPoint, mousse, couleurs: cols.size, noirsPct: +(100 * noirs / (bin.length / 4)).toFixed(2) };
+      // Interrupteur du givre partout sauf sur les objets du lab (parfums : présent, coupé à l'ouverture ; main.ts).
+      }, categorie !== 'objets');
+    } catch (e) { r = { plantage: String(e.message ?? e).slice(0, 200) }; }
+    const erreurs = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l));
+    const ok = !r.plantage && erreurs.length === 0 && r.tiroirs >= 4 && r.givreOk && r.miseAuPoint && (r.mousse === null || r.mousse > 0)
+      && r.couleurs > 50 && r.noirsPct < 5;
+    parScene.push({ scene: extra.slice(1), ok, ...r, ...(erreurs.length ? { erreurs: erreurs.slice(0, 2) } : {}) });
+  }
+  await browser.close();
+  const rates = parScene.filter((s) => !s.ok);
+  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
+    rates.length === 0 && parScene.length >= 20, rates.length ? { echecs: rates, scenes: parScene.length } : { scenes: parScene.length, detail: parScene.map((s) => `${s.scene}:${s.couleurs}`) });
+}
+
+// S7 — repli des réflexions d'écran : page sans ?nossr. Sous FXC (shader SSR refusé), la page coupe l'étage au premier
+// refus, puis plus aucune erreur et une image non plate. Ailleurs (DXC), le SSR compile : l'étage reste actif, sans erreur.
+{
+  const { browser, page, logs } = await open({ w: 480, h: 270, qs: '?nots&noloop', file: 'studio.html' });
+  const avant = await page.evaluate(async () => {
+    const S = window.__studio, q = () => S.renderer.backend.device.queue.onSubmittedWorkDone();
+    for (let k = 0; k < 10; k++) { S.advance(0.1); await q(); await new Promise((res) => setTimeout(res, 50)); }
+    await S.bs.image.prepare();
+    return { ssr: S.bs.image.currentFlags.ssr };
+  });
+  const n0 = logs.length;
+  const apres = await page.evaluate(async () => {
+    const S = window.__studio;
+    for (let k = 0; k < 10; k++) { S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone(); }
+    const img = await window.__readCanvas(), bin = atob(img.b64);
+    const cols = new Set(); for (let i = 0; i < bin.length; i += 4 * 97) cols.add(bin.slice(i, i + 3));
+    return { couleurs: cols.size };
+  });
+  await browser.close();
+  const nouvelles = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l)).length;
+  const repli = logs.some((l) => /Réflexions d’écran coupées/.test(l));
+  const ok = nouvelles === 0 && apres.couleurs > 50 && (FXC_FALLBACK ? repli && !avant.ssr : avant.ssr && !repli);
+  rec('S7', 'Repli des réflexions d’écran : sous FXC, l’étage est coupé au premier refus du shader, puis aucune erreur ; ailleurs, il reste actif sans erreur ; image non plate',
+    ok, { fxc: FXC_FALLBACK, ssrApresChargement: avant.ssr, avertissementRepli: repli, erreursApres: nouvelles, couleurs: apres.couleurs });
+}
+
 // ------------------------------------------------------------------ Typographie en cartes volantes (C19)
 // Tests T70–T75 et lint T42b : tools/tests-type.mjs (pages dist/type.html, comparaisons dans la même page).
-const typoLogs = await runTypeTests((id, name, pass, detail) => rec(id, name, pass, detail));
+await runTypeTests((id, name, pass, detail) => rec(id, name, pass, detail));
 
-const pageErrors = [...logs, ...typoLogs].filter((l) => /pageerror|\[error\]/.test(l));
+// ------------------------------------------------------------------ Parcours de changement d'état (audit du 2026-11-01)
+// Tests E1–E10 : tools/tests-etats.mjs (serveur, pipeline, ordonnanceur, Mutracer, import d'étiquette, destruction).
+const stateLogs = await runStateTests((id, name, pass, detail) => rec(id, name, pass, detail));
+
+// Verdict : les erreurs de toutes les pages comptent (pageLogs : chaque page de open()), sauf celles qu'un test provoque
+// et vérifie lui-même (S7 sous FXC : refus du shader SSR avant le repli).
+const EXPECTED = FXC_FALLBACK ? /FXC compile failed|SSRNode/ : null;
+const pageErrors = [...pageLogs.flat(), ...stateLogs].filter((l) => /pageerror|\[error\]/.test(l) && !EXPECTED?.test(l));
 fs.writeFileSync('shots/test-results.json', JSON.stringify({ results, pageErrors }, null, 2));
 console.log(`\n${results.filter((r) => r.pass).length}/${results.length} PASS`);
-if (results.some((r) => !r.pass)) process.exitCode = 1;
-if (pageErrors.length) console.log('Erreurs page :\n' + pageErrors.join('\n'));
+if (results.some((r) => !r.pass) || pageErrors.length) process.exitCode = 1;
+if (pageErrors.length) console.log(`Erreurs page (${pageErrors.length}, la suite échoue) :\n` + pageErrors.join('\n'));
 await browser.close();

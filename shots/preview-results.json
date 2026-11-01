@@ -1,0 +1,31 @@
+{
+  "info": {
+    "pmrem": {
+      "passes": 3,
+      "dispatches": 18
+    },
+    "probes": 1,
+    "cubeArray": true,
+    "coverage": true,
+    "webgpu": true,
+    "errors": [],
+    "reflectionComparison": {
+      "probes": {
+        "meanDelta": 0.014189339335790897,
+        "peak": 182.75,
+        "bad": 0
+      },
+      "ssr": {
+        "meanDelta": 0.001789071534748433,
+        "peak": 162.625,
+        "bad": 0
+      }
+    },
+    "limitedAdapter": "La variante expérimentale n’a pas pu démarrer.\nCette combinaison de reflets demande WebGPU et au moins 24 textures par shader.\nLe Studio r187 reste accessible par le lien en haut."
+  },
+  "errors": [],
+  "warnings": [
+    "The powerPreference option is currently ignored when calling requestAdapter() on Windows. See https://crbug.com/369219127",
+    "The powerPreference option is currently ignored when calling requestAdapter() on Windows. See https://crbug.com/369219127"
+  ]
+}

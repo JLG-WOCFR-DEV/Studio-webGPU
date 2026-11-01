@@ -1,7 +1,7 @@
 import { TSL, type Node, type TextureNode, type UniformNode, type Vector2 } from 'three/webgpu';
 import {
   Fn, If, Loop, vec2, vec3, vec4, float, int, ivec2, floor, positionView, refract, normalize, length, dot, max, min, clamp,
-  log, log2, exp, mix, select, sqrt, cos, sin, abs, dFdx, dFdy, mx_noise_vec3, time,
+  log, log2, exp, mix, select, sqrt, cos, sin, abs, dFdx, dFdy, fwidth, mx_noise_vec3, mx_noise_float, mx_worley_noise_vec2, time,
   interleavedGradientNoise, screenCoordinate, screenUV, cameraPosition, positionWorld, normalWorld,
   modelWorldMatrix, cameraViewMatrix, cameraProjectionMatrix, ior, roughness, materialRoughness,
   specularF90, DFGLUT, pow, smoothstep,
@@ -60,6 +60,11 @@ export interface BackdropInputs {
    * `foamTopColor` × `foamTopGain` selon |v·y| (vue de dessus) et `foamTopAmount`. false : graphe inchangé.
    */
   foamTop: boolean;
+  /**
+   * Mousse détaillée (C25, `GlassMaterial.foamDetailGraph`) : alvéoles contre la paroi, lumière principale, bas ondulé
+   * et fondu dans le liquide, pondérés par `foamDetail`. false : graphe inchangé.
+   */
+  foamDetail?: boolean;
 }
 
 const GOLDEN_ANGLE = 2.399963229728653;
@@ -157,6 +162,12 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const Lair = float(0.0).toVar('glassLAir');
     const Lfoam = float(0.0).toVar('glassLFoam');
     const medOn = u.medium.enabled.greaterThan(0.5);
+    const moving = u.medium.motion.greaterThan(0.5);
+    const restP = u.medium.inverseMotion.mul(vec4(positionWorld, 1)).xyz;
+    const restD = u.medium.inverseMotion.mul(vec4(offG, 0)).xyz;
+    const liquidY = select(moving, dot(restP, u.medium.surfaceNormal), positionWorld.y);
+    const liquidDY = select(moving, dot(restD, u.medium.surfaceNormal), offG.y);
+    const liquidStart = float(0).toVar('glassLiquidStart');
     // Poids de la mousse vue de dessus (C20), déclaré ici : utilisé par la mousse et par la diffusion (piège 1).
     // Absent (null) hors du terme : aucun nœud émis, graphe v2.6 / C17 inchangé.
     const wTop = inp.foamTop && inp.medium
@@ -165,9 +176,16 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     // Diffusion (C17) : valeurs lues dans la marche (boucle) et dans la branche, déclarées ici (piège 1).
     // dy1 : sens du premier segment (la portion liquide est au début si il monte, à la fin sinon).
     // pW : position du fragment, ign : bruit de décalage des pas. Émis seulement si la diffusion est compilée.
-    const dy1 = inp.scatter && inp.medium ? float(offG.y).toVar('glassDy1') : null;
+    const dy1 = inp.scatter && inp.medium ? float(liquidDY).toVar('glassDy1') : null;
     const pW = inp.scatter && inp.medium ? positionWorld.toVar('glassPW') : null;
     const ign = inp.scatter && inp.medium ? interleavedGradientNoise(screenCoordinate).toVar('glassIGN') : null;
+    // Mousse détaillée (C25), déclarés ici (piège 1) : bas de la bande décalé par un bruit lent pris à la paroi (± 22 %
+    // de l'épaisseur, fixe sur le verre), et empreinte d'un pixel en unités de scène (dérivées hors branche).
+    const foamWave = inp.foamDetail && inp.medium
+      ? mx_noise_float(vec3(positionWorld.xz.mul(1.6).div(max(u.medium.foamThickness, 1e-4)), 0.0))
+        .mul(u.medium.foamThickness).mul(0.22).mul(u.medium.foamDetail).toVar('glassFoamWave')
+      : null;
+    const footP = inp.foamDetail && inp.medium ? length(fwidth(positionWorld)).toVar('glassFootP') : null;
     if (inp.medium) {
       If(medOn, () => {
         const ya = positionWorld.y;
@@ -176,8 +194,38 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
         // Fraction du segment au-dessous d'une hauteur h : (h − lo)/étendue (y affine), bornée à [0, 1].
         const span = max(max(ya, yb).sub(lo), 1e-6);
         const below = (h: Node<'float'>): Node<'float'> => clamp(h.sub(lo).div(span), 0.0, 1.0);
-        const fLiq = below(u.medium.fillHeight).toVar('glassFLiqB');
-        const fFoam = fLiq.sub(below(u.medium.fillHeight.sub(u.medium.foamThickness))).toVar('glassFFoamB');
+        // Liquide entre liquidBottom et fillHeight ; dessous (pied d'un verre à pied), le segment compte comme air.
+        // liquidBottom par défaut très bas : below(liquidBottom) = 0 exactement, rendu inchangé.
+        // Fond en cuvette (flacon) : + courbure × r², r au milieu du segment (axe x = z = 0) ; courbure 0 : fond plat.
+        const mid = positionWorld.xz.add(offG.xz.mul(0.5));
+        const bottom = u.medium.liquidBottom.add(u.medium.liquidBottomCurve.mul(dot(mid, mid))).toVar('glassLiqBottom');
+        const fLiq = below(u.medium.fillHeight).sub(below(bottom)).toVar('glassFLiqB');
+        // Bande de mousse bornée au liquide : [max(fillHeight − épaisseur, liquidBottom), fillHeight] (sans le max, un
+        // segment tout entier sous le fond aurait une longueur de mousse négative). Par défaut, max(…) = fillHeight − épaisseur.
+        const foamBase = foamWave ? u.medium.fillHeight.sub(u.medium.foamThickness).add(foamWave) : u.medium.fillHeight.sub(u.medium.foamThickness);
+        const fFoam = below(u.medium.fillHeight).sub(below(max(foamBase, bottom))).toVar('glassFFoamB');
+        If(moving, () => {
+          // Intersection de deux demi-espaces : surface libre et fond solidaire du récipient.
+          // Fonctionne aussi à l'horizontale et à l'envers (aucune division par cos(inclinaison)).
+          const interval = (a: Node<'float'>, d: Node<'float'>, h: Node<'float'>) => {
+            const safeD = select(abs(d).lessThan(1e-6), float(1e-6), d);
+            const t = clamp(h.sub(a).div(safeD), 0, 1);
+            const inside = select(a.lessThanEqual(h), float(1), float(0));
+            return {
+              lo: select(abs(d).lessThan(1e-6), float(0), select(d.greaterThan(0), float(0), t)),
+              hi: select(abs(d).lessThan(1e-6), inside, select(d.greaterThan(0), t, float(1))),
+            };
+          };
+          const midRest = restP.xz.add(restD.xz.mul(0.5));
+          const bottomRest = u.medium.liquidBottom.add(u.medium.liquidBottomCurve.mul(dot(midRest, midRest)));
+          const surface = interval(liquidY, liquidDY, u.medium.fillHeight);
+          const base = interval(restP.y.negate(), restD.y.negate(), bottomRest.negate());
+          const start = max(surface.lo, base.lo), end = min(surface.hi, base.hi);
+          const foam = interval(liquidY.negate(), liquidDY.negate(), foamBase.negate());
+          liquidStart.assign(start);
+          fLiq.assign(max(end.sub(start), 0));
+          fFoam.assign(max(min(end, foam.hi).sub(max(start, foam.lo)), 0));
+        });
         fLiqV.assign(fLiq);
         fFoamV.assign(fFoam);
         Lliq.assign(Lseg.mul(fLiq));
@@ -212,6 +260,24 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const rIor = surface ? max(rIor0, surface.fog.mul(surface.fogRoughness)) : rIor0;
     const lodRough = rIor.mul(log2(refSize.x)).add(log2(texSize.x.div(refSize.x)));
     const lod = clamp(max(lodGeom, lodRough), 0.0, mipCount.sub(1.0)).toVar('glassLod');
+
+    // --- Occultation : la capture ne garde que la surface la plus proche par pixel. Si le point lu est plus près de
+    // la caméra que le fragment avant lui-même, c'est un objet DEVANT le verre (capsule vue en plongée, qui recouvre
+    // à l'écran l'endroit où ressort le rayon du goulot) : il ne peut pas être vu à travers. Repli sur le pixel du
+    // fragment (ce qui est juste derrière le verre). Après les dérivées du LOD (contrôle uniforme) ; select, pas de
+    // branche (piège 1). Sans passe arrière (distances absentes), rien ne change.
+    if (backDepth) {
+      const dFront = length(positionView);
+      const readG = (uvS: Node<'vec2'>): Node<'float'> =>
+        backDepth.texture.load(ivec2(clamp(floor(uvS.mul(backDepth.size)), vec2(0.0), backDepth.size.sub(1.0)))).g;
+      const hidden = (uvS: Node<'vec2'>): Node<'bool'> => {
+        const d = readG(uvS);
+        return backDepth.enabled.greaterThan(0.5).and(d.greaterThan(0.0)).and(d.lessThan(dFront.mul(0.995)));
+      };
+      uvG.assign(select(hidden(uvG), screenUVTrue, uvG));
+      uvR.assign(select(hidden(uvR), screenUVTrue, uvR));
+      uvB.assign(select(hidden(uvB), screenUVTrue, uvB));
+    }
 
     // --- Échantillonnage -------------------------------------------------------------------
     const acc = vec3(0.0).toVar('glassAcc');
@@ -290,13 +356,51 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
         const dens = wTop ? u.medium.foamDensity.mul(mix(float(1.0), u.medium.foamTopDensity, wTop)) : u.medium.foamDensity;
         const alphaF = float(1.0).sub(exp(dens.negate().mul(Lfoam))).toVar('glassFoamA');
         const lumBg = dot(acc, vec3(0.2126, 0.7152, 0.0722));
+        const glowSide = u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient)).mul(F.oneMinus());
+        // Vue de dessus, la mousse est un diffuseur mat éclairé d'en haut (surface horizontale, normale +y) : lumière
+        // principale enveloppante plus l'ambiant, PAS le fond traversé (rétroéclairage sous la bouteille : disque orange).
+        // Sans source (lumière principale sous l'horizon, ambiant nul), elle reste sombre ; foamTopGain : intensité.
         const glow = wTop
-          ? mix(u.medium.foamColor, u.medium.foamTopColor, wTop).mul(lumBg.add(u.medium.foamAmbient))
-            .mul(mix(float(1.0), u.medium.foamTopGain, wTop)).mul(F.oneMinus())
-          : u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient)).mul(F.oneMinus());
+          ? mix(glowSide, u.medium.foamLightColor.mul(clamp(u.medium.foamLightDir.y.add(0.6).div(1.6), 0.0, 1.0))
+            .add(u.medium.foamAmbient).mul(u.medium.foamTopColor as unknown as Node<'vec3'>)
+            .mul(u.medium.foamTopGain).mul(F.oneMinus()), wTop)
+          : glowSide;
+        let alpha: Node<'float'> = alphaF;
+        let glowOut: Node<'vec3'> = glow;
+        if (foamWave && footP) {
+          // Mousse détaillée (C25). s : hauteur dans la bande, à la paroi (0 : bas ondulé, 1 : haut).
+          const md = u.medium;
+          const th = max(md.foamThickness, 1e-4);
+          // Poids : celui du réglage ; avec le terme de vue de dessus (C20) actif (foamTopAmount), seulement de côté
+          // (|v·y| < 0,25, effacé à 0,55) : vue d'en haut, la mousse garde le rendu choisi pour la référence (pas de disque
+          // lumineux). Verre à bière : foamTopAmount 0 (son dessus est le col de mousse en 3D), l'effet vaut sous tous les angles.
+          const k = wTop
+            ? md.foamDetail.mul(float(1.0).sub(smoothstep(float(0.25), float(0.55), abs(v.y)).mul(md.foamTopAmount)))
+            : md.foamDetail;
+          const s = clamp(liquidY.sub(md.fillHeight.sub(th).add(foamWave)).div(th), 0.0, 1.0);
+          // Alvéoles : bulles écrasées contre le verre, fines en bas, plus grosses en haut. F2 − F1 petit : bord entre
+          // deux bulles (plus sombre : la lumière y est déviée) ; intérieur d'une bulle clair. Effacées sous ~2,5 px par bulle.
+          // Bulles bornées à 12 % de l'épaisseur de la bande : une mousse fine (goulot) a des bulles fines.
+          const cell = min(md.foamCellSize, th.mul(0.12)).mul(mix(float(0.55), float(1.5), s));
+          const w = mx_worley_noise_vec2(positionWorld.div(cell));
+          const film = float(1.0).sub(smoothstep(float(0.0), float(0.22), w.y.sub(w.x)));
+          const core = smoothstep(float(0.15), float(0.75), w.x);
+          const vis = float(1.0).sub(smoothstep(float(0.18), float(0.45), footP.div(cell))).mul(k);
+          const shade = mix(float(1.0), mix(float(1.06), float(0.74), film).mul(float(1.0).sub(core.mul(0.06))), vis);
+          // Bas : la mousse se fond dans le liquide sur 30 % de l'épaisseur (bière chargée de bulles), pas de trait net.
+          const fadeIn = smoothstep(float(0.0), float(0.3), s);
+          alpha = alphaF.mul(mix(float(1.0), fadeIn.mul(mix(float(1.0), float(0.9).add(film.mul(0.1)), vis)), k));
+          // Lumière : diffusion enveloppante de la lumière principale (normale de la paroi), plus la lumière du studio
+          // venue de partout (0,6 : la mousse, très diffusante, renvoie presque tout) ; la lueur venue du fond traversé ne
+          // compte plus que pour un tiers (la mousse ne s'allume plus comme un abat-jour).
+          const wrapD = clamp(dot(n, md.foamLightDir).add(0.6).div(1.6), 0.0, 1.0);
+          const lit = md.foamLightColor.mul(wrapD).mul(0.85).add(lumBg.mul(0.35)).add(md.foamAmbient).add(0.6);
+          const glowD = lit.mul(md.foamColor as unknown as Node<'vec3'>).mul(shade).mul(F.oneMinus());
+          glowOut = mix(glow, glowD, k);
+        }
         out.assign(vec4(
-          out.rgb.mul(alphaF.oneMinus()).add(glow.mul(alphaF)),
-          out.a.oneMinus().mul(alphaF.oneMinus()).oneMinus(),
+          out.rgb.mul(alpha.oneMinus()).add(glowOut.mul(alpha)),
+          out.a.oneMinus().mul(alpha.oneMinus()).oneMinus(),
         ));
       });
     }
@@ -316,7 +420,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       If(medOn.and(sOn), () => {
         const sigT = log(max(u.medium.liquidColor, vec3(1e-4))).negate().div(max(u.medium.liquidDistance, 1e-4))
           .add(u.scatter.liquid).toVar('glassSigT');
-        const t0 = select(dy1.greaterThan(0.0), float(0.0), float(1.0).sub(fLiqV)).toVar('glassT0');
+        const t0 = select(moving, liquidStart, select(dy1.greaterThan(0.0), float(0.0), float(1.0).sub(fLiqV))).toVar('glassT0');
         const Lout = length(offG).toVar('glassLOut');
         const dt = fLiqV.div(float(SCATTER_STEPS)).toVar('glassDt');
         const cosT = v.y.toVar('glassCosT');
@@ -329,7 +433,9 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
           const depth = max(yk.sub(u.scatter.baseY), 0.0);
           const lRecv = u.scatter.backlight.mul(exp(sigT.negate().mul(depth)));
           const tIn = exp(sigT.negate().mul(Lout.mul(tk.sub(t0))));
-          const sigS = select(yk.greaterThan(u.medium.fillHeight.sub(u.medium.foamThickness)), u.scatter.foam, u.scatter.liquid);
+          // Mousse détaillée (C25) : elle est éclairée de face ; la lueur du rétroéclairage dans la mousse est ramenée au quart.
+          const sigFoam = foamWave ? u.scatter.foam.mul(float(1.0).sub(u.medium.foamDetail.mul(0.75))) : u.scatter.foam;
+          const sigS = select(liquidY.add(liquidDY.mul(tk)).greaterThan(u.medium.fillHeight.sub(u.medium.foamThickness)), sigFoam, u.scatter.liquid);
           S.addAssign(tIn.mul(sigS).mul(ph).mul(lRecv).mul(ds));
         });
       });

@@ -1,7 +1,50 @@
-# glass-lab — banc de verre WebGPU (three 0.186.1, TSL)
+# glass-lab — banc de verre WebGPU (three 0.187.0, TSL)
 
 Implémentation du plan v2.1 : un module verre TypeScript strict, sans React, et un banc de comparaison
 natif / custom. Ce dépôt contient le code, la suite de validation et ses résultats.
+
+Dans **Studio → Manipuler**, saisir l’objet pour le soulever, puis **Maj + glisser** pour l’incliner.
+Le bouton **Geste : incliner** permet le même geste au tactile. Relâcher repose l’objet en douceur ;
+**Réinitialiser** remet la pose et le contenu d’origine et efface les gouttes. Échap quitte ce mode et réinitialise la scène.
+Les liquides ballottent ; les verres ouverts et les bouteilles ouvertes avec **Ouvrir le récipient** se vident en étant inclinés.
+Les flacons fermés restent étanches. Les canettes se manipulent comme des objets fermés ; leur bac à glaçons reste posé.
+Cette interaction fonctionne dans le moteur temps réel ; le passage à Mutracer réinitialise la manipulation.
+
+Le modèle de liquide est une approximation visuelle : plan libre sous la gravité avec oscillations amorties,
+volume estimé par échantillonnage du profil, jet de gouttes balistiques et traces temporaires au sol.
+Ce n’est pas une simulation complète des fluides ; les flacons sans profil utilisent un volume approché,
+et les bulles de CO₂ sont masquées pendant l’inclinaison. Test dédié : `npm run test:manipulation`.
+
+Ajouts disponibles et variante expérimentale : [Nouveautés r187 / r188 intégrées](docs/THREE-FEATURES-2026-11-01.md).
+Historique de migration et étude initiale : [Three.js r187 / veille r188](docs/THREE-R187-R188.md).
+Les résultats historiques ci-dessous gardent leur contexte de version ; consulter cette note pour la validation r187.
+
+## Moteur Lightmap — test
+
+Depuis **Studio → Graphismes → Moteur de rendu → Lightmap — test**, ouvrir le banc dans un nouvel onglet.
+La scène du Studio reste dans son onglet ; le banc utilise une petite pièce opaque dédiée, pas la bouteille.
+Accès direct après `npm run build` et `npm run serve` : `http://localhost:5173/dist/lightmap.html`.
+
+Le banc utilise les addons livrés avec Three.js **0.187.0**, sans dépendance supplémentaire :
+`unwrapUVs` → `VXGIVolume` / `vxgiIrradiance` → `LightMapper`.
+Le mode **Direct seul / Direct + rebonds** compare la même scène, la même caméra et les mêmes ombres.
+La cloison, sa couleur et la direction de la lumière déclenchent un nouveau calcul à la fin du réglage.
+Trois qualités (atlas 256 / 512 / 1024 px), progression, temps mesuré et affichage de l'atlas sont disponibles.
+
+Le calcul accumule 8 / 24 / 48 échantillons, en attendant les commandes GPU entre les échantillons.
+La durée est un temps mural incluant la préparation du volume, les pauses de rendu et, au premier calcul,
+la compilation ; la préparation des UV est indiquée séparément. Ce n'est pas un chronométrage GPU isolé.
+La GI n'est recalculée qu'après modification ou action sur « Recalculer » ; la caméra continue à fonctionner.
+Le direct reste calculé au rendu, sans éclairage ambiant additionnel ni double comptage des rebonds.
+
+Ce test exige WebGPU et vise des surfaces opaques fixes. Il n'évalue ni le verre, ni les caustiques,
+ni les personnages animés, ni la compatibilité d'un téléphone physique. Les petites résolutions peuvent
+produire des fuites et des artefacts ; aucune promesse de durée de calcul n'est faite pour d'autres scènes.
+
+Validation : `npm run typecheck`, puis `npm run test:lightmap` (configuration Chrome/GPU ci-dessous).
+Résultats : `shots/lightmap-results.json`, captures `shots/lightmap-*.png`.
+Le module est dans `src/lightmap/BakedGI.js`, l'interface dans `src/lightmap/main.js`.
+Le build produit aussi `dist/lightmap-artifact.html`, avec les imports CDN épinglés en 0.187.0.
 
 ## Contenu
 
@@ -21,6 +64,8 @@ src/studio/bottle.ts       bouteille (volume plein, UV) et capsule crantée, pro
 src/studio/                décor « studio » : cyclorama, socle, environnement PMREM, RectAreaLight, rétroéclairage (createStage)
   bubbles.ts               bulles de CO₂ : sites collés et bulles libres, couche BACKDROP_ONLY (C14)
   label.ts                 étiquette imprimée (C13) : texture d'encre et placement en UV de la bouteille
+  pathtracer.ts            moteur de rendu « Mutracer » (volet Graphismes) : lancer de rayons @meimu/mutracer, chargé à la
+                           demande par l'importmap ; coque de verre, liquide, mousse et encre en maillages réels, boîtes de l'environnement en sources
 src/bench/                 banc de mesure GPU (lots saturés)
 src/render/                ordonnanceur, ombres PCSS, pipeline d'image (C16 : MRT, SSR, TRAA, DoF, bloom, sortie)
 src/type/                  typographie en cartes volantes (C19 : texte en texture, découpage, cartes instanciées, trajectoire)
@@ -32,17 +77,23 @@ shots/test-results.json    dernier résultat de la suite (20/20)
 ## Commandes
 
 ```bash
-npm ci                       # three 0.186.1 épinglé exactement (lockfile)
+npm ci                       # three et @types/three 0.187.0 épinglés exactement (lockfile)
 npx playwright install chromium   # Chromium de test (une fois par machine)
 npm run typecheck            # tsc -p . : typecheck strict (0 erreur)
 npm run build                # dist/local.html (tests) + dist/artifact.html (CDN jsDelivr)
-npm run serve                # serveur statique sur PORT (défaut 5173)
+npm run serve                # serveur statique sur PORT (défaut 5173), boucle locale ; HOST=0.0.0.0 pour le réseau local
 npm test                     # build, serveur, suite tools/tests.mjs, arrêt du serveur ; code ≠ 0 si un test échoue
+npm run test:r187            # importmaps, canevas WebGPU natif, jitter du verre et intégration Mutracer
+npm run test:features        # lens dirt, export HDR EXR PIZ/RLE, TRAA et motion blur intégrés
+npm run test:preview         # trois PR expérimentales ensemble, vrai canevas WebGPU
+npm run prepare:preview      # seulement pour régénérer les 36 sources vendoriées depuis les SHA épinglés (réseau)
 npm run test:gi              # idem pour tools/tests-gi.mjs, T18–T20 en basse qualité (T19 n'y est pas significatif)
 npm run test:gi:19           # T19 seul, en qualité nominale (sondes 0,5 m, 96 rayons)
 ```
 
 `npm test` et `npm run test:gi` passent par `tools/run-tests.mjs` (Node pur, portable sous Windows).
+`dist/studio.html` reste en r187 avec deux addons r188 déjà fusionnés. `dist/preview.html` contient les trois PR
+encore ouvertes dans un moteur isolé ; lien depuis **Graphismes → Essais de rendu**. Le build normal est hors réseau.
 Tous les scripts qui lancent Chromium prennent leurs options dans `launchOptions()` (`tools/harness.mjs`) :
 
 | Variable | Effet |
@@ -291,8 +342,9 @@ repère de la bouteille (base du verre à y = 0, comme `createBottle().profile`)
 Rayon intérieur = rayon du profil à la hauteur courante − paroi nominale (3 mm × 4 = 12 mm). Rayons des bulles :
 0,4 à 1,5 mm × 4, soit 1,6 à 6 mm.
 
-- **Sites collés (150)** : fixes sur la paroi intérieure, 60 au goulot (au-dessus de la ligne, air), 50 juste sous la
-  ligne, 40 dans le corps. Avec CO₂ > 0, un site sous la ligne se décroche à 0,01 /s × CO₂, puis se réattache après 2 à 6 s.
+- **Sites collés (150)** : fixes sur la paroi intérieure, tous dans le liquide : 75 juste sous la ligne, 75 dans le
+  corps. (Il y en avait 60 dans l'air du goulot, au-dessus de la ligne : retirés, des bulles hors du liquide n'ont pas
+  de sens.) Avec CO₂ > 0, un site sous la ligne se décroche à 0,01 /s × CO₂, puis se réattache après 2 à 6 s.
 - **Bulles libres (250 emplacements)** : naissent au fond à 14 /s × CO₂ ; vitesse de montée 0,05 m/s × √(r / 4 mm) ±8 % ;
   croissance de 12 % jusqu'à la ligne ; oscillation latérale de 0,5 r à 1,5 Hz ; éclatement quand le sommet atteint la
   ligne (`onPop(y, r)`, pas encore branché à la mousse de C17). Toute position est ramenée dans le rayon intérieur.
@@ -317,8 +369,8 @@ Rayon intérieur = rayon du profil à la hauteur courante − paroi nominale (3 
 | T55 (CO₂ = 0 → 0 instance ; CO₂ = 1, 5 s : toutes les bulles dans le rayon intérieur ; bulles libres sous la ligne ; sites collés au-dessus de la ligne seulement dans la zone d'air, y ≤ 0,92 ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non) | PASS. 218 instances actives, 218 dans le rayon intérieur, 0 hors profil. Bulles libres 71/71 sous la ligne. Sites collés 150 : 0 hors profil, 87 sous la ligne, 60 au-dessus, tous dans la zone d'air. Vitesses moyennes par tiers de rayon : 0,039 / 0,050 / 0,059 m/s. Captures : 974 texels différents avec la couche 30 ; rendu principal sans verre identique (0 différence) ; témoin sur la couche 0 : 1 726 différences. |
 | T42 (lint WGSL, scène « bouteille » avec bulles actives) | PASS, 0 signalement |
 
-Le critère « toutes sous la ligne de remplissage » du ticket C14 était une erreur : les sites du goulot sont au-dessus de la
-ligne par construction. Le critère a été remplacé (revue de Claude) par celui ci-dessus. Le fondu fait que, dans la vue
+Critère de T55 : toutes les bulles, libres et collées, sous la ligne de remplissage (les sites du goulot, au-dessus
+de la ligne, ont été retirés). Le fondu fait que, dans la vue
 d'ensemble, la plupart des bulles sont sous 1,5 px et invisibles : l'effet se voit en gros plan.
 
 ## Ordonnanceur de frame et ombres (v2.4)
@@ -795,11 +847,32 @@ suit une chorégraphie de 30 s (8 plans, splines de Catmull-Rom) ; une interacti
 - **Tests** : `tools/tests.mjs`, S1–S5 (chargement sans erreur WebGPU, curseurs → uniforms, caméra à t = 0 et 15 s,
   suspension par interaction, cadrage dans le décor : fond de scène remplacé par du vert pur, compté sur toute la
   boucle, avec un contrôle au cyclorama de 16 m). Comparaisons dans la même page.
+  S6 balaie toutes les scènes (modèles et objets lus dans la page, plus le décor « or » ; 22 aujourd'hui, environ
+  3,5 min sur GPU) : simulation, chaque tiroir et volet, givre là où il existe, ambiances, préréglages de qualité, mode
+  appareil photo, débouchage ; échec sur toute erreur de page ou une image plate ou noire. S7 vérifie le repli des
+  réflexions d'écran (ci-dessous).
 
 **FXC (GPU Windows sans Chrome installé).** Avec `PW_GPU=1` et sans `PW_CHROMIUM`, le harnais coupe DXC (dxil.dll absent du
 Chromium de Playwright) et FXC refuse le shader SSR (« FXC compile failed … SSRNode »). `tools/harness.mjs` exporte alors
 `FXC_FALLBACK` = vrai, et les tests S1–S5 ouvrent la page avec `?nossr` (réflexions d'écran coupées, le reste du pipeline
 est actif). Avec Chrome 155 (DXC), la page garde les réflexions d'écran et aucun paramètre n'est ajouté.
+Sans `?nossr`, la page se replie seule : au premier refus du shader SSR (erreur WebGPU non capturée qui le nomme), elle
+coupe l'étage (et le reflet du socle), avertit une fois dans la console et continue ; les préréglages de qualité s'en
+passent ensuite. Test S7.
+
+**Chargement.** La page ne compile plus la scène pour le canevas (`renderer.compileAsync(scene, camera)`) : le pipeline
+d'image n'en utilise pas les pipelines. `BottleScene.prepare` compile le quad de sortie, puis les captures du verre en
+asynchrone dans leurs vrais contextes (`BackdropManager.compileAsync` : cible, MRT et calques de chaque passe, gardés
+jusqu'à la fin de sa compilation, car three r186 construit les nœuds après ses attentes), préchauffe trois frames et
+attend la fin du travail du GPU (`queue.onSubmittedWorkDone`) avant « prêt ». La passe de scène ne se précompile pas :
+rendue à l'intérieur du graphe d'image, elle reçoit de three r186 un WGSL aux déclarations dans un autre ordre que celui
+de `compileAsync`, même avec sa cible et son MRT (`PassNode.compileAsync`), donc d'autres pipelines (mesuré) ; les siens
+se créent au préchauffage. Pendant une recompilation du pipeline (préréglage, étage), la frame d'avant reste à l'écran au
+lieu d'un rendu direct (dont les pipelines ne sont plus compilés). Mesuré (Chrome 155, RTX 40, 1280×720, soda, 6
+chargements à froid de chaque version, en alternance) : avant, « prêt » vers 3,1 s puis l'image restait figée ≈ 3,4 s
+(trous de 1,0 s, 0,3 s et 1,8 s), fluide vers 6,5 à 7,4 s ; maintenant « prêt » vers 5,0 à 5,5 s (une fois 6,9 s) et
+aucun trou de plus de 100 ms ensuite. Compiler la mousse du débouchage à la demande est abandonné : sans précompilation
+de la passe de scène, elle se compilerait en synchrone au clic (image figée près d'une seconde, mesuré).
 
 Réglages d'ensemble : `STUDIO_DEFAULTS` dans `src/studio/assemble.ts` (liquide `#6a2410` sur 0,4 m, voile de buée 0,05,
 verre `#fff9f4`, mousse peu lumineuse, bloom 0,15 au seuil 1,2, bulles à CO₂ 0,8, encre à 1,35, flaque initiale 0 et lueur
@@ -822,10 +895,21 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
 - **Gouttes et coulures** (T76, Givre 40 %, 20 s simulées) : 60 gouttes de rayon ≥ 1 mm au lieu de 25, 11 coulures au
   pied au lieu de 2 ; reflet plus marqué. Les gouttes restent moins nettes que sur la référence.
 - **Mousse vue de dessus** (`src/glass/transmissionNodes.ts`, variante de compilation `foamTop`) : pondération par l'angle
-  de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : couche opaque, sans lueur propre (`foamTopGain` 0),
-  diffusion du rétroéclairage masquée (`foamTopScatter` 0). Le disque orange lumineux du plan 5 devient mat (T77 : luminance
-  −1 %, saturation −48 %) ; de côté, la bande jaune-orangé est inchangée. Une mousse « beige clair » n'a pas pu être
-  obtenue sans remonter la luminance au-dessus de l'ancien disque.
+  de vue (|v·y| de 0,35 à 0,85) et par `foamTopAmount`. Vue de dessus : couche opaque, surface mate beige clair
+  (`foamTopColor` #eadcc0) éclairée d'en haut par la lumière principale et l'ambiant (`foamTopGain` 0,5), pas par le fond
+  traversé ; diffusion du rétroéclairage masquée (`foamTopScatter` 0). Le disque orange lumineux du plan 5 devient une
+  mousse beige (T77) ; de côté, la bande jaune-orangé est inchangée. (Avant : `foamTopGain` 0, disque noir.)
+- **Mousse détaillée** (C25, variante de compilation `foamDetail`, active dans le Studio, coupée sous `?c18`) : de côté,
+  bulles écrasées contre la paroi (bruit de Worley sur la position du verre ; taille `foamCellSize` 0,012, bornée à 12 %
+  de l'épaisseur de la bande, plus fines en bas ; effacées sous ~2,5 px par bulle), bas de la bande ondulé (± 22 % de
+  l'épaisseur) et fondu dans le liquide sur 30 %, éclairage par la lumière principale (`setFoamLight`, mis à jour à chaque
+  image) et par le studio, lueur du rétroéclairage dans la mousse au quart. Avec le terme de vue de dessus, l'effet s'efface
+  entre |v·y| 0,25 et 0,55 : vue d'en haut, le rendu ci-dessus est inchangé (T77).
+- **Col de mousse en 3D** (C25, `src/studio/foamHead.ts`, verres à bière avec la mousse détaillée) : dôme posé sur le
+  buvant (4 mm au centre, profil (1 − t²)^0,45, bosses nulles au bord), relief des bulles par perturbation de la normale
+  (calottes de Worley de 2 mm par plaques et de 0,7 mm partout, effacées de loin), creux plus sombres, vernis léger pour
+  les reflets mouillés, ombres portées et reçues. Il fait le dessus de la mousse : le verre à bière passe `foamTopAmount`
+  à 0, et la bande vue à travers la paroi garde la mousse détaillée sous tous les angles.
 - **Flaque** (reprise par Claude) : options d'aspect de `createStage({ puddle })`, défauts = constantes de C15 (lab et
   T56/T56b inchangés) : bord, rugosité, albédo, liseré, spéculaire (C20), et `meniscusWidth`/`meniscusHeight` (bourrelet),
   `coatNormal`, `maxRadius`. Le reflet net du socle vient de son **vernis** (clearcoat 1, rugosité 0) : sans `coatNormal`,
@@ -926,6 +1010,112 @@ planche avant/après `shots/studio-c20-avant-apres.png`).
   mesurer GPU au repos et alterner les deux versions.
 - Lecture d'image : la première image lue après `advance` était sombre (passe de scène relue dans le même tick, corrigé
   dans `ImagePipeline.render`, T72b) ; les tests et la planche gardent huit rendus espacés avant lecture.
+
+### Objets du lab dans le studio (`src/studio/objects.ts`)
+
+Tiroir « Réglages » → **Catégorie** : « Bouteilles » (les six modèles, `?modele=…`) ou « Objets du lab » : dragon de
+Stanford, boule, cube et nœud (`?objet=dragon|boule|cube|noeud`). Changer de catégorie ou d'objet recharge la page,
+comme pour les modèles de bouteille ; le reste des réglages est gardé dans l'adresse.
+
+- L'objet remplace le verre de la bouteille dans la même scène (`buildBottleScene(..., { object })`) : décor,
+  lumières, caustiques, givre et gouttes, pipeline d'image et mode caméra sont les mêmes. Verre plein : sans milieu
+  composite (liquide, mousse), capsule, bulles, étiquette ni débouchage (créés mais cachés, l'interface de la scène ne
+  change pas). La page cache le curseur CO₂ et les boutons « Étiquette » et « Déboucher ».
+- Tailles à l'échelle de la bouteille (1 unité de haut) : dragon de 1,1 de long posé sur le socle, boule de 0,72, cube
+  de 0,52, nœud qui flotte comme dans le lab.
+- Surface mouillée : UV des géométries de three.js ; le dragon, qui n'en a pas, reçoit une projection cylindrique
+  autour de Y (copie sans index, couture corrigée triangle par triangle).
+- Chorégraphie : les plans de la bouteille visent goulot, étiquette et capsule ; pour un objet, balancement lent
+  autour de lui (rayon 2,6, azimut −0,5 à 0,7 rad comme les plans de la bouteille, au-delà on voit le bord du
+  cyclorama), cible à mi-hauteur.
+- Dragon : mention de licence affichée en haut à droite (usage non commercial, crédit obligatoire) ; la version CDN
+  (`studio-artifact.html`) le lit en base64 (`dragon.b64.txt`), comme le lab.
+
+**Bières** (troisième catégorie, `?objet=biere-blonde|biere-blanche|biere-ambree|biere-rousse|biere-brune`) : le verre
+tulipe à pied des cinq bières modélisées dans Blender (`tools/copa-cola-blender.py`, rendu `shots/copa-cola-bieres.png`,
+fichiers `assets/copa-cola/copa-cola-bieres*.glb`), une bière à la fois.
+
+- Le glb n'est pas chargé : verre, bière et mousse y sont des maillages imbriqués, que le moteur ne voit pas l'un à
+  travers l'autre. Le verre est refait en volume plein (profil TULIP du script, Catmull-Rom, longueur d'arc constante,
+  fermé au buvant par la surface de la mousse), à l'échelle du studio (18,5 cm → 0,74 unité), et son contenu passe
+  par le milieu composite (C10) : bière du fond du bol (5,32 cm) au col de mousse de 2,4 cm sous le buvant.
+- `liquidBottom` (nouveau, `GlassMedium`) : sous cette hauteur, le segment compte comme « air », réglé à l'ior (1,5) et
+  à l'atténuation du verre : pied et jambe pleins restent du verre clair. Défaut −1e6 : rendu de la bouteille inchangé
+  (soustraction de 0 exactement). La bande de mousse est bornée au liquide ; sans ce bornage, un segment entier sous
+  le fond avait une longueur de mousse négative (mousse en exponentielle croissante : image saturée de violet).
+- Couleurs : absorption du script Blender (σ = densité × (1 − couleur) par mètre), convertie en couleur après 5 cm
+  (exp(−0,05 σ)) ; mousses du script ; mousse de la boisson « bière » (ambiant 0,12, σs 90 : avec le σs du soda, elle
+  s'allumait en orange). Diffusion dans le liquide σs 1 (lueur du rétroéclairage), 6 pour la blanche (trouble).
+- Le choix de boisson (soda, bière, champagne) ne s'applique pas au verre à bière : `setDrink` garde son contenu.
+- Pas de bulles (le module des bulles suit le profil de la bouteille et naît au fond, ici dans la jambe) ; chorégraphie
+  plus proche (rayon 2,0).
+
+**Canettes** (quatrième catégorie, `?objet=canette-glacons|canette|canette-alu|canette-alu-glacons`, `src/studio/can.ts`) :
+canette de 33 cl (Ø 66,2 mm, 115,8 mm → 0,46 unité) en tour (fond bombé, anneau d'appui, col rétreint, sertissage,
+couvercle en cuvette), languette extrudée et rivet.
+
+- **Matériaux** : « imprimée » (marque fictive KRYO) : deux toiles, teinte des encres et masque d'opacité ; encre
+  transparente = aluminium teinté (métal 1), encre opaque = pigment mat (métal 0), vernis (clearcoat) sur la bande
+  imprimée. « Brute » : aluminium à stries d'étirage verticales. Couvercle et bac : stries circulaires. Reflets anisotropes
+  (`anisotropyNode`, tangente tirée des UV) perpendiculaires aux stries ; opercule, bourrelet et anneau du rivet en relief
+  (normale par gradient de hauteur en espace écran).
+- **Condensation** : la surface mouillée (`WetGlass`) est posée sur le corps métallique (`buildLayerNodes` sans
+  `GlassMaterial`) : normale des gouttes (aussi celle du vernis), bord sombre, reflet des gouttes ; la buée devient un voile
+  mat qui garde la teinte de l'encre. Sans bac, les coulures remplissent la flaque.
+- **Bac à glaçons** : bac en inox brossé, glaçons (cubes arrondis irréguliers, 2,4 à 3,1 cm) placés par carte de hauteur
+  (point le plus bas parmi 28 essais, tas borné à 0,11 unité), fusionnés en un seul maillage : le verre de la scène, à
+  l'ior de la glace (1,31), flou interne 0,25. Le moteur ne voit pas un verre à travers un autre : derrière un glaçon, on
+  voit la canette et le décor, pas les autres glaçons. Fond bleu froid (`StudioObject.background`).
+- Sans bac, le verre de la scène est caché et les caustiques coupées.
+- Placement : après rotation, chaque glaçon est relevé au-dessus du fond et écarté de la canette le long du rayon ;
+  un glaçon qui sort alors du bac est abandonné (53 glaçons placés sur 90 essayés). Avant ce contrôle, les coins des
+  glaçons inclinés passaient sous le fond et dans la canette (T87 : 1 012 sommets dans la canette).
+
+| Test | Résultat (Windows, RTX 40, Chrome 155 DXC, `PW_GPU=1`) |
+|---|---|
+| T87 géométrie : corps fermé sur l'axe, 115,8 × Ø 66,2 mm, bande imprimée sur le corps, couvercle et languette sur le panneau ; ≥ 40 glaçons dans le bac, hors de la canette, tas sous 70 % de sa hauteur ; périmètre de la surface mouillée = 2πR | PASS, 115,75 × r 33,10 mm ; bande r ≥ 30,6 mm ; languette r ≤ 15,3 mm ; 53 glaçons, r ≤ 0,444, y ≥ 0,007, 0 sommet dans la canette |
+| T88 quatre variantes sans erreur ; bac → glaçons, caustiques, fond bleu ; sans bac → verre caché, caustiques coupées ; imprimée → vernis, corps bleu (≥ 30 % de pixels B > 1,4 R) ; brute sans bac → pas bleue (≤ 5 %) ; anisotropie | PASS, bleu 0,81 / 0,75 (imprimées), 0 (brute), 0,51 (brute dans le bac : reflet du fond bleu, non contrôlé) |
+| T89 condensation sur le métal (givre 0,6, 30 s) : image changée, buée et gouttes masquables puis rendues, coulures et flaque | PASS, \|ΔY\| mouillé 21,4 (bruit 3,4), sans buée 16,1, sans gouttes 10,9, retour 0,02 % ; 13 coulures, flaque 10,9 |
+| T90 dans le bac : coulures émises, flaque vide | PASS, 15 coulures, flaque 0 |
+
+### Objectifs photo (C21, `src/render/lens.ts`)
+
+Bouton **« Caméra »** (en-tête du panneau) : active le mode caméra et ouvre son tiroir, avec sept objectifs plein format
+réels, de 16 à 135 mm (50 mm proposé d'abord), une ouverture (par tiers de diaphragme, de la pleine ouverture à la
+fermeture maximale de l'objectif), « Garder le cadrage » et la mise au point au clic. Le bouton reste plein tant que le
+mode est actif ; un second clic (ou « Revenir à la vue par défaut ») rend la vue par défaut : orbite, caméra virtuelle,
+net sur la cible, étage `lens` absent du pipeline (la page rend comme avant). Adresse : `cam=1`, `objectif`
+(`ef16-35`, `ef24-70`, `sigma35`, `ef50`, `ef85`, `ef100macro`, `ef135` ; un lien avec `objectif` seul ouvre aussi en
+mode caméra), `diaph` (diaphragmes fermés), `cadrage=0`.
+
+- **Données** : base [Lensfun](https://github.com/lensfun/lensfun) (`data/db`, données sous CC BY-SA 3.0), calibrations
+  plein format : distorsion ptlens, TCA poly3, vignetage pa interpolé en diaphragmes entre les ouvertures calibrées.
+  Normalisations de Lensfun (`libs/lensfun/modifier.cpp`) : r = 1 à 12 mm du centre pour la distorsion et la TCA, au
+  coin (21,6 mm) pour le vignetage. Lames : fiches des constructeurs (5 lames droites pour l'EF 50 mm f/1.8 II, d'où les
+  pentagones). Œil de chat : estimé (Lensfun ne décrit pas le vignetage mécanique).
+- **Focale et cadrage** : capteur 36 × 24 mm recadré au format de la fenêtre ; « Garder le cadrage » recule la caméra
+  du rapport focale / focale équivalente au champ de la page (≈ 42 mm) : le 16 mm s'approche (perspective accentuée), le
+  135 mm recule (plans écrasés). Le recul ne vaut que pour la simulation et le rendu, l'orbite garde sa pose.
+- **Profondeur de champ** (avant la TRAA, remplace l'étage `dof`) : lentille mince, rayon du cercle de confusion
+  ½ f²/(N (s − f)) · (z − s)/z sur le capteur, converti en pixels ; échelle réelle de la scène réglable (bouteille de
+  25 cm par défaut, panneau Moteur). Collecte sur 96 points d'une spirale de Vogel déformée en polygone du diaphragme
+  (arrondi à pleine ouverture), coupée par l'œil de chat au bord de l'image, lue dans les mips d'une copie de l'image
+  (une source ponctuelle reste un disque plein au lieu d'un nuage de points) ; deux couches (fond borné au flou du pixel,
+  avant-plan composé par-dessus). Rotation des échantillons à chaque frame, lissée par la TRAA. Rayon borné à 3 % de la
+  hauteur (réglable).
+- **Mise au point au clic** (mode caméra seulement ; dans la vue par défaut, le clic ne fait que tourner) : un clic sans glisser (le glisser fait tourner l'orbite) lance un rayon depuis le pixel
+  redressé de la distorsion (`CameraLens.imageToNdc`) sur les maillages visibles de la scène (sans les bulles) ; hors
+  de toute surface, l'infini. Le point touché devient le point net, suivi quand la caméra bouge (profondeur sur l'axe de
+  visée, depuis la caméra reculée) ; double-clic : retour à la cible de l'orbite. La bague rejoint la nouvelle distance
+  en dioptries (1/s), constante de temps 0,12 s du temps simulé (immédiate pour un pas nul : `seek`, tests). Un
+  collimateur se resserre à l'endroit du clic. API (vaut aussi pour l'étage `dof` sans objectif) : `__studio.focusAt(x,
+  y)` (0..1, y vers le bas), `clearFocus()`, `focusPoint`.
+- **Distorsion, TCA, vignetage** (dernier étage, après le bloom) : chaque canal remonte la TCA puis la distorsion
+  (Newton) jusqu'à l'image rendue, dont le champ est élargi (`overscan`, 1 à 6 %) pour que les coins distordus restent
+  couverts. Gains réglables dans le panneau Moteur (la TCA mesurée reste sous le pixel : ×10 à ×30 pour la voir).
+- Limites : pas de fisheye (une seule projection perspective ne couvre pas 180°), pas de bokeh anamorphique, ni de
+  reflets internes (flare) ; le bokeh d'avant-plan déborde moins qu'un vrai flou sur un fond net (collecte, pas de
+  dispersion).
 
 ## Typographie en cartes volantes (C19, `src/type/`)
 

@@ -2,7 +2,7 @@ import {
   RenderTarget, HalfFloatType, RGBAFormat, LinearFilter, LinearMipmapLinearFilter, NearestFilter, BackSide,
   Vector2, type WebGPURenderer, type Mesh, type Scene, type Camera, type Color, type Texture, type Material,
 } from 'three/webgpu';
-import { uniform, mrt, output, vec4 } from 'three/tsl';
+import { uniform, mrt, output, vec4, length, positionView } from 'three/tsl';
 import { GlassMaterial, GLASS_DEPTH_OUTPUT } from './GlassMaterial.js';
 import { BACKDROP_ONLY_LAYER } from './layers.js';
 
@@ -58,9 +58,12 @@ function makeTarget(samples: number, count = 1): RenderTarget {
  * que la profondeur doit être lue au texel exact, sans mips ni filtrage. Le décor écrit r = 0 (« pas de
  * verre ») ; three r185/r186 efface les attaches MRT secondaires à (0, 0, 0, 1) (r186 : sauf couleur fixée par
  * mrt.setClearColor), donc r > 0 ⇔ face arrière.
+ * g = distance caméra → surface visible, décor compris (0 : rien de dessiné, le fond). Les faces avant s'en servent
+ * pour rejeter un point de la capture plus proche de la caméra qu'elles : un objet devant le verre (la capsule vue en
+ * plongée au-dessus du goulot) ne peut pas être vu à travers lui.
  * MRTNode associe chaque sortie à la texture de MÊME NOM : textures[0] s'appelle donc 'output'.
  */
-const BACKSIDE_MRT = mrt({ output, [GLASS_DEPTH_OUTPUT]: vec4(0.0) });
+const BACKSIDE_MRT = mrt({ output, [GLASS_DEPTH_OUTPUT]: vec4(0.0, length(positionView), 0.0, 0.0) });
 
 const fullMipCount = (w: number, h: number) => Math.floor(Math.log2(Math.max(w, h))) + 1;
 
@@ -89,8 +92,12 @@ class CleanCapture {
   refs = 0;
   levels = 1;
   constructor(readonly key: string, readonly scale: number, samples: number, readonly background: Color | Texture | null) {
-    this.target = makeTarget(samples);
-    this.target.texture.name = `glass.clean[${key}]`;
+    // 2e attache : distances (g) de la surface visible, lues par les faces arrière pour l'occultation (BACKSIDE_MRT).
+    this.target = makeTarget(samples, 2);
+    this.target.texture.name = 'output'; // nom imposé par MRTNode (voir BACKSIDE_MRT)
+    const depth = this.target.textures[1]!;
+    depth.name = GLASS_DEPTH_OUTPUT;
+    depth.generateMipmaps = false; depth.minFilter = NearestFilter; depth.magFilter = NearestFilter;
   }
 }
 
@@ -136,9 +143,13 @@ export class GlassGroup {
     this.front.backsideDepthNode.value = depth;
     this.front.backsideDepthSize.value.set(this.backsideTarget.width, this.backsideTarget.height);
     this.front.backsideDepthEnabled.value = useBack ? 1 : 0;
+    // Faces arrière : distances de la capture du décor (occultation seulement).
+    this.back.backsideDepthNode.value = c.target.textures[1]!;
+    this.back.backsideDepthSize.value.set(c.target.width, c.target.height);
+    this.back.backsideDepthEnabled.value = 1;
   }
 
-  /** Attache de profondeur arrière (r = distance caméra → face arrière, 0 = pas de verre). */
+  /** Attache de profondeur arrière (r = distance caméra → face arrière, 0 = pas de verre ; g = distance de la surface visible). */
   get backsideDepth(): Texture { return this.backsideTarget.textures[1]!; }
 
   dispose(): void { this.backsideTarget.dispose(); this.back.dispose(); }
@@ -244,6 +255,26 @@ export class BackdropManager {
   }
 
   capture(scene: Scene, camera: Camera): void {
+    const it = this.passes(scene, camera);
+    try { while (!it.next().done) this.renderer.render(scene, camera); } finally { it.return(); }
+  }
+
+  /**
+   * Compile en asynchrone la scène pour les cibles et le MRT des captures : sans cela, ses pipelines se créent à la
+   * première capture, en synchrone (images figées). L'état de chaque passe reste en place jusqu'à la fin de sa
+   * compilation (three r186 construit les nœuds, donc lit le MRT, après ses attentes) : à appeler hors de la boucle de
+   * rendu (une capture pendant la compilation lève l'erreur d'appel réentrant).
+   */
+  async compileAsync(scene: Scene, camera: Camera): Promise<void> {
+    const it = this.passes(scene, camera);
+    try { while (!it.next().done) await this.renderer.compileAsync(scene, camera); } finally { it.return(); }
+  }
+
+  /**
+   * Passes des captures (clean, puis faces arrière de chaque groupe) : chaque étape du générateur met une passe en place
+   * (cible, MRT, verres et calques) ; l'appelant la rend ou la compile, puis demande la suivante. État remis à la fin.
+   */
+  private *passes(scene: Scene, camera: Camera): Generator<void, void, void> {
     if (this.capturing) throw new Error('BackdropManager.capture : appel réentrant');
     this.capturing = true;
     const r = this.renderer;
@@ -267,7 +298,9 @@ export class BackdropManager {
       for (const c of this.activeCleans) {
         scene.background = c.background ?? prevBackground;
         r.setRenderTarget(c.target);
-        r.render(scene, camera);
+        r.setMRT(BACKSIDE_MRT);
+        yield; // décor sans verre (+ distances de la surface visible)
+        r.setMRT(prevMRT);
       }
 
       // 2. Passes arrière : une par groupe visible, chacune ne voit que ses propres faces arrière.
@@ -280,7 +313,7 @@ export class BackdropManager {
         g.mesh.visible = true;
         r.setRenderTarget(g.backsideTarget);
         r.setMRT(BACKSIDE_MRT);
-        r.render(scene, camera); // décor + faces arrière de G (+ profondeur arrière) ; mips de la couleur en fin de rendu
+        yield; // décor + faces arrière de G (+ profondeur arrière) ; mips de la couleur en fin de rendu
         r.setMRT(prevMRT);
         g.mesh.visible = false;
         g.mesh.material = g.front;

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio — Réflexions expérimentales</title>
+<link rel="icon" href="data:,">
+<style>
+:root { color-scheme:dark; font:14px/1.5 system-ui,sans-serif; background:#131416; color:#eee; }
+* { box-sizing:border-box; } body { margin:0; } a { color:#edaa8d; } button,input { font:inherit; accent-color:#e88e68; }
+header.top { height:66px; display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 22px; border-bottom:1px solid #333; }
+h1 { font-size:16px; font-weight:550; margin:0; } .tag { color:#edaa8d; font-size:11px; letter-spacing:.12em; text-transform:uppercase; }
+main { display:grid; grid-template-columns:minmax(0,1fr) 310px; height:calc(100dvh - 66px); }
+#view { position:relative; min-width:0; overflow:hidden; } canvas { display:block; width:100%; height:100%; }
+#status { position:absolute; inset:0; display:grid; place-content:center; padding:30px; background:#151618dd; white-space:pre-line; }
+#status[hidden] { display:none; } aside { padding:20px; overflow:auto; border-left:1px solid #333; } aside>p { color:#aaa; font-size:12px; }
+.sec { border-top:1px solid #343538; padding:14px 0; } .sec-title { font-size:14px; margin:0 0 3px; } .sec-note { display:block; color:#aaa; font-size:12px; margin-bottom:12px; }
+.row { margin:12px 0; } .row-top,.row-toggle { display:flex; justify-content:space-between; gap:10px; align-items:center; } .lbl { font-size:12px; }
+.val { font-variant-numeric:tabular-nums; color:#d5c0b5; font-size:12px; } input[type=range] { width:100%; }
+.seg { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }.seg-btn { border:1px solid #48484b; background:#222326; color:#ddd; border-radius:5px; padding:7px 10px; cursor:pointer; font-size:12px; }
+.seg-btn.on { background:#713e2e; border-color:#d28461; } button:disabled { opacity:.5; cursor:wait; } .row-readout { display:flex; justify-content:space-between; gap:12px; }
+.note { position:absolute; left:20px; bottom:12px; color:#ccc; font-size:12px; pointer-events:none; text-shadow:0 1px 5px #000; }
+:focus-visible { outline:2px solid #edaa8d; outline-offset:3px; }
+@media(max-width:760px) { main { height:auto; grid-template-columns:1fr; } #view { height:65dvh; } aside { border-left:0; } header.top { padding:12px; } }
+</style>
+<!--IMPORTMAP--></head><body>
+<header class="top"><div><div class="tag">Variante expérimentale</div><h1>Studio · Réflexions locales</h1></div><a href="studio.html">Retour au Studio r187</a></header>
+<main><div id="view"><div id="status" role="status">Préparation des réflexions…</div><p class="note">Glisser pour tourner · molette pour rapprocher</p></div>
+<aside><p>Trois développements en cours pour r188. Comparez les reflets d’écran avec les sondes locales ; le filtrage de l’environnement est calculé sur le GPU.</p><div id="panel"></div></aside></main>
+<script type="module" src="preview.js"></script></body></html>

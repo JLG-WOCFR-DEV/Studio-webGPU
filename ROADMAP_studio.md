@@ -1,0 +1,103 @@
+# ROADMAP « Studio » — bouteille givrée temps réel
+
+Objectif : atteindre le rendu de la vidéo de référence (`docs/ref/planche-reference.jpg`) en temps réel
+dans le navigateur. On y voit une bouteille de soda givrée sur un socle sombre et brillant, fond rose
+chaud, avec trois réglages en direct (givre, CO₂, rétroéclairage).
+
+**Le rendu, pas la marque.** La silhouette de la bouteille de référence et son logo sont des marques
+protégées. Notre bouteille aura une silhouette originale et une étiquette inventée (marque fictive).
+
+Exécution : **Codex**, ticket par ticket (`docs/codex/C8…C18`). Orchestration, revue, tests et mesures :
+**Claude**. Base : `glass-lab` v2.6.
+
+## 1. Écart entre la référence et le moteur actuel
+
+| Ce qu'on voit dans la référence | Ce qu'on a | Ce qui manque | Ticket |
+|---|---|---|---|
+| Liquide rouge-brun, sombre au centre et clair aux bords | Beer-Lambert + épaisseur mesurée par pixel | rien d'essentiel | — |
+| Liquide en bas, air dans le goulot, bande de mousse dorée à la ligne de remplissage | un seul milieu homogène | **milieu composite** par hauteur : liquide, mousse, air | C10 |
+| Givre mat, microgouttes en relief, coulures qui laissent des traînées claires | buée, microgouttes, gouttes qui coulent (plan seulement) | **surface courbe** : gravité par texel, UV périodiques (couture), coulures qui s'arrêtent sur l'épaule | C12 |
+| Étiquette blanche imprimée sur le verre, sous la condensation | rien | **décalque** en espace UV (masque, encre opaque, léger relief) | C13 |
+| Bulles de CO₂ qui montent ; bulles collées à la paroi dans le goulot | rien | **bulles** dans le volume (couche visible seulement à travers le verre) | C14 |
+| Capsule rouge métallisée, crantée, vernie | rien | **capsule** procédurale + matériau peinture métallisée | C9 |
+| Base qui s'illumine (rétroéclairage), liquide qui rougeoie | transmission du fond seulement | **rétroéclairage** (disque émissif + lumière), diffusion dans le liquide, bloom | C11, C17, C16 |
+| Flaque à la base, socle noir brillant qui reflète la bouteille | sol diffus | **socle mouillé** (masque radial, rugosité faible) + reflets SSR | C15, C16 |
+| Fond rose avec vignettage, longs reflets francs sur le verre | `RoomEnvironment` gris | **studio** : cyclorama, boîtes à lumière rectangulaires, HDRI optionnel | C11 |
+| Image filmique : flou de profondeur en gros plan, halo des reflets, image stable | rendu direct, ACES | **pipeline** : TRAA, bloom, profondeur de champ, AgX | C16 |
+| Panneau « LIVE STUDIO » minimal, plans de caméra enchaînés | panneau de lab complet | **page démo** : 3 curseurs, trajectoire de caméra | C18 |
+
+## 2. Jalons
+
+| Jalon | Tickets | Résultat visible | Dépend de |
+|---|---|---|---|
+| **M0 Fondations** | C0, C1, **C8** | tests sur ta machine, r186, détecteur du piège TSL | — |
+| **M1 Bouteille nue** | C9, C10, C11 | bouteille + capsule, liquide/air/mousse, studio rose, rétroéclairage | M0 |
+| **M2 Givre** | C12, C13 | givre, coulures sur la bouteille, étiquette sous la condensation | M1 |
+| **M3 Vie** | C14, C15 | bulles, flaque et socle mouillé | M1 (C15 : C12) |
+| **M4 Image** | C16, C17 | TRAA, bloom, profondeur de champ, SSR ; liquide qui rougeoie | M1 |
+| **M5 Démo** | C18 | page « Studio » publiée, mesurée | M2, M3, M4 |
+
+Chemin critique : C0 → C1 → C9 → C10 → C12 → C13 → C18. M3 et M4 se font en parallèle de M2 (branches
+séparées), sauf C17 qui attend C10 et ne doit pas tourner en même temps qu'un autre ticket sur `transmissionNodes.ts`.
+
+Vagues de lancement (tickets d'une même vague en parallèle ; une seule branche à la fois sur
+`src/glass/transmissionNodes.ts` : C10, C16, C17) :
+1. C0, puis C1 + C8
+2. C9 + C11
+3. C10
+4. C12 + C14 + C16
+5. C13 + C15 + C17
+6. C18
+
+## 3. Budget de performance (à tenir à chaque jalon)
+
+Cible : 60 i/s en 1440p sur la RTX 40 de référence, bouteille ≈ 40 % de l'écran, scène animée (bulles,
+coulures), givre convergé. Répartition indicative (ms/frame) :
+
+| Poste | Budget |
+|---|---|
+| Rendu + captures du verre | 1,2 |
+| Surface mouillée (2 passes 1024²) | 0,4 |
+| Bulles (≤ 400 instances) | 0,2 |
+| Pipeline : TRAA + bloom + DoF + SSR | 2,5 |
+| Diffusion dans le liquide | 0,8 |
+| Marge | 11 |
+
+Chaque ticket ajoute ses configurations au banc ; Claude les mesure dans ton Chrome à la fin de chaque jalon.
+
+## 4. Protocole d'orchestration
+
+1. Tu lances un ticket dans Codex sur ton clone : `_COMMUN.md` + le fichier du ticket, une branche par ticket.
+2. Codex termine par `npm test` (+ `npm run test:gi` si le ticket touche la GI) et son rapport.
+3. Tu m'envoies la branche : `git bundle create cN.bundle master..codex/CN-...` (avec le rapport de Codex).
+4. Je relis le diff (correction, pièges connus, performances), je relance la suite ici, je compare aux
+   critères visuels du ticket (captures `shots/` contre la planche de référence) et je mesure au banc si le
+   ticket l'exige.
+5. Verdict : **fusion** (j'intègre et je renvoie le zip), **retouches** (je rédige un ticket de correction
+   court pour Codex), ou **reprise** (je corrige moi-même si le défaut est dans le graphe du verre).
+6. Je tiens ce fichier à jour (colonne État ci-dessous) et je republie le lab à chaque jalon.
+
+Parallélisme sûr : tickets dont les périmètres de fichiers ne se recouvrent pas (indiqués dans chaque ticket).
+Ne jamais lancer en parallèle deux tickets qui touchent `src/glass/transmissionNodes.ts`.
+
+## 5. Suivi
+
+| Ticket | Titre | Jalon | Effort Codex | État |
+|---|---|---|---|---|
+| C0 | Harnais portable | M0 | S | à lancer |
+| C1 | Montée r186 | M0 | S | après C0 |
+| C8 | Détecteur du piège TSL (WGSL) | M0 | S | après C0 |
+| C9 | Bouteille et capsule procédurales | M1 | M | après C1 |
+| C10 | Milieu composite liquide/mousse/air | M1 | L | après C9 |
+| C11 | Studio : cyclorama, boîtes à lumière, rétroéclairage | M1 | M | après C1 (parallèle à C9) |
+| C12 | Surface mouillée sur forme courbe | M2 | L | après C9 |
+| C13 | Étiquette imprimée (décalque) | M2 | M | après C12 (même fichier `surface.ts`) |
+| C14 | Bulles de CO₂ | M3 | M | après C10 |
+| C15 | Flaque et socle mouillé | M3 | S | après C12 |
+| C16 | Pipeline : TRAA, bloom, DoF, SSR, AgX | M4 | L | après C10 (même fichier `transmissionNodes.ts`) |
+| C17 | Diffusion dans le liquide (rétroéclairage) | M4 | L | après C10, C11, C16 |
+| C18 | Page démo « Studio » | M5 | M | après tout |
+
+S ≈ ½ journée Codex, M ≈ 1 journée, L ≈ 2 journées.
+Les tickets C2–C7 du plan v2.5 restent valables mais ne sont pas sur le chemin de ce rendu : à lancer si
+du temps Codex est libre (C4 tone mapping est absorbé par C16).

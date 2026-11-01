@@ -1,0 +1,98 @@
+built 340.8 KiB
+bench 441.5 KiB
+lightmap : banc VXGI + LightMapper, Three.js 0.187.0
+studio 567.9 KiB
+type 75.3 KiB
+preview : moteur isolé, 3 PR épinglées
+PASS  T1  WGSL custom sans chemin de transmission natif (bicubique/viewport)
+      {"custom":{"textureDimensions":0,"bicubicWeights":0,"glassLodSamples":8,"textures":3},"native":{"textureDimensions":2,"bicubicWeights":4,"textures":2}}
+PASS  T2  Aucune copie native du framebuffer en mode custom (le natif en fait)
+      {"customCopies":0,"nativeCopies":1}
+PASS  T3  Énergie vs natif, fond+env blancs, tolérance bilatérale 0.001+1% (samples 1, backside false)
+      {"native":{"n":46224,"mean":[0.9998,0.9998,0.9998],"min":[0.99951,0.99951,0.99951],"max":[1,1,1],"nonFinite":0},"custom":{"n":46224,"mean":[0.99978,0.99978,0.99978],"min":[0.99951,0.99951,0.99951],"max":[1,1,1],"nonFinite":0},"cmp":{"violFrac":0,"maxAbs":0.00049,"meanSigned":-0.000019,"samples":138672}}
+PASS  T3  Énergie vs natif, fond+env blancs, tolérance bilatérale 0.001+1% (samples 8, backside true)
+      {"native":{"n":46224,"mean":[0.9998,0.9998,0.9998],"min":[0.99951,0.99951,0.99951],"max":[1,1,1],"nonFinite":0},"custom":{"n":46224,"mean":[0.99963,0.99963,0.99963],"min":[0.99951,0.99951,0.99951],"max":[1,1,1],"nonFinite":0},"cmp":{"violFrac":0,"maxAbs":0.00049,"meanSigned":-0.000172,"samples":138672}}
+PASS  T3b  Décor réel, mêmes paramètres, capture ×1 : biais moyen custom − natif ≤ 0.005 (pas d’assombrissement/éclaircissement systématique)
+      {"native":[0.38485,0.37634,0.36288],"custom":[0.38482,0.37631,0.36286],"cmp":{"violFrac":0.06944,"maxAbs":0.3125,"meanSigned":-0.000028,"samples":138672}}
+PASS  T4  ior = 1 : aucun déplacement, rugosité sans effet sur le LOD (sensibilité vérifiée à ior 1.5)
+      {"displacement_ior1":{"n":51820,"mean":[0.00006,0.00006,0],"min":[0,0,0],"max":[0.00018,0.00018,0],"nonFinite":0},"displacement_ior15":{"n":51820,"mean":[2.27424,2.36162,0],"min":[0.01749,0.01808,0],"max":[6.21875,6.45313,0],"nonFinite":0},"lod_ior1_r0":[0.00004,0.00004,0.00004],"lod_ior1_r06":[0.00004,0.00004,0.00004],"lod_ior15_r06":[0.77783,0.77783,0.77783]}
+PASS  T5  Beer-Lambert : T(0)=1, T(D)=c, T(2D)=c², D=∞ → 1, composante nulle sans NaN
+      {"L0":[1,1,1],"L1":[0.19995,0.5,0.7998],"L2":[0.03998,0.25,0.63965],"infinite_darkColor_L2":[1,1,1],"zeroComponent_L1":{"n":5776,"mean":[0.0001,0.5,1],"min":[0.0001,0.5,1],"max":[0.0001,0.5,1],"nonFinite":0}}
+PASS  T6  transmission 0→1→0 et dispersion 0→2→0 : images identiques au retour, 0 pipeline créé, version inchangée
+      {"transmission_0_vs_0":0,"transmission_0_vs_1_meanDiff":-0.226283,"dispersion_0_vs_0":0,"dispersion_0_vs_2_maxDiff":0.48370361328125,"materialVersions_before":[0,0],"materialVersions_after":[0,0],"newPipelines_during_transitions":[0,0]}
+PASS  T7  Groupes indépendants : teinter B ne touche pas clean[A]/backside[A] ; ordre A/B sans effet
+      {"cleanA_change_when_B_tinted":0,"backsideA_change_when_B_tinted":0,"main_order_AB_vs_BA":0,"main_repeat":0,"faceAvantLitSaCible":true}
+PASS  T8  Restauration try/finally après erreur injectée et après appel réentrant ; verrou libéré
+      {"err1":"erreur injectée (test de restauration)","err2":"BackdropManager.capture : appel réentrant","err3":null,"restoredAfterInjected":true,"restoredAfterReentrant":true,"mats":[true,true],"vis":[true,true]}
+PASS  T9  Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle
+      {"texturesBefore":31,"texturesAfter":31,"cleanSize":[405,390],"expectedClean":[405,390],"backsideSize":[270,260],"expectedBackside":[270,260]}
+PASS  T10  Dépoli : écart entre échelles de capture 1 et 0.5 (LOD corrigé vs heuristique du plan v2.1)
+      {"corrige":{"scale1_vs_scale05":0.00856,"natif_vs_scale1":0.01086,"natif_vs_scale05":0.01662},"heuristiquePlan":{"scale1_vs_scale05":0.02303,"natif_vs_scale05":0.01855}}
+PASS  T11  Domaine public validé à l’affectation (D>0 ou ∞, ior ≥ 1, dispersion ≥ 0, samples ∈ {1,4,8,16})
+      {"attenuationDistance=0":"refusé","attenuationDistance=-1":"refusé","attenuationDistance=Infinity":"accepté","ior=0.9":"refusé","ior=NaN":"refusé","dispersion=-0.1":"refusé","transmission=1.2":"refusé","samples=3":"refusé"}
+PASS  T12  Capture clean partagée : G+1 captures au lieu de 2G, image identique au bit près au mode non partagé
+      {"capturesParFrame_partage":3,"capturesParFrame_solo":4,"cibleClean_identique":true,"cleanCount_solo":2,"cleanCount_partage":1,"image_partage_vs_solo_maxAbs":0}
+PASS  T13  Mips plafonnées à 8 niveaux sur le GPU (mipLevelCount) et uniform de LOD cohérent ; 0 = chaîne complète
+      {"clean":[8,9],"backside":[8,9],"uniformFront":8,"sansPlafond":[9,9]}
+PASS  T14  internalBlur = 0 : 8 échantillons ≡ 1 échantillon au bit près (une seule lecture via branche uniform)
+      {"s1_vs_s8_sansFlou_maxAbs":0,"brancheUniform":true}
+PASS  T15  Caustiques : conservation de l’énergie du splat (poids unitaires) et transmission physique plausible (Fresnel ×2)
+      {"E_moyen_poidsUnitaires":0.99594,"E_moyen_physique":0.98491,"fractionVerre":0.0839,"pixelsReflexionTotaleSphere":0,"energieTransmiseParLeVerre":0.8202,"energieConserveeSplat":0.9516}
+PASS  T16  Caustiques à ior = 1 : carte uniforme sous le verre (médiane |E − 1| < 0,005 ; < 3 % des pixels au-delà de 0,02)
+      {"pixelsVerre":87961,"ecartMedian":0.00098,"ecartP99":0.01904,"ecartMax":0.2285,"fractionAuDela002":0.0098}
+PASS  T17  Caustiques : focalisation (E max > 20) et la tache se déplace quand le soleil tourne de 90°
+      {"foyerA":{"x":0.434,"z":-0.576,"Emax":1522},"foyerB":{"x":-0.576,"z":-0.434,"Emax":1522},"deplacement":1.021}
+PASS  T22  Caustiques douces : énergie conservée (±2 %), E max plus faible, carte stable après convergence (< 1 %), invalidation au déplacement du soleil
+      {"energieDur":1032756.9,"energieDoux":1031786.2,"ecartEnergie":-0.0009,"EmaxDur":1522,"EmaxDoux":1312,"variationInterFrame":[0.00098,0.00086,0.0012],"age":48,"converged":true,"ageApresDeplacementSoleil":1}
+PASS  T23  Ordonnanceur : rien ne tourne en scène statique ; soleil → ombres + caustiques + GI ; verre déplacé → caustiques seules
+      {"statique":{"ombres":0,"gi-geometrie":0,"gi":0,"caustiques":0},"soleil":{"ombres":1,"gi-geometrie":0,"gi":6,"caustiques":1},"verre":{"ombres":0,"gi-geometrie":0,"gi":0,"caustiques":2},"total":{"ombres":3,"gi-geometrie":1,"gi":12,"caustiques":4}}
+PASS  T21  Épaisseur mesurée : boule plus sombre au centre qu’au bord (uniforme : écart faible) ; plaque 0,14 ± 15 % ; sans passe arrière ≡ uniforme
+      {"uniform":{"centre":[1,0.25415,0.0802],"bord":[1,0.25415,0.0802],"rapportCentreBord_vert":1},"measured":{"centre":[1,0.00981,0.0002],"bord":[1,0.03265,0.00188],"rapportCentreBord_vert":0.3005},"plaque_mesuree":{"epaisseur":0.1379,"min":0.13599,"max":0.14014,"fractionMesuree":1},"plaque_uniforme":{"epaisseur":0.5,"fractionMesuree":0},"plaque_mesuree_sansArriere":{"epaisseur":0.5,"fractionMesuree":0}}
+PASS  T24  Textures de remplacement distinctes (backdrop ≠ profondeur arrière) ; le backdrop lu est bien la cible du groupe
+      {"distinct":true,"backdropIsTarget":true}
+PASS  T38  Surface mouillée : attachée et sèche ≈ verre nu (< 2e-3) ; détachée ≡ verre nu au bit près
+      {"attacheSec_maxAbs":0.00048828125,"detache_maxAbs":0,"ecartType":{"sec":0.2088,"buee":0.0849},"moyenne":{"sec":0.3589,"buee":0.5218},"goutte":{"v0":0.85,"v":0.663,"r_mm":14.05},"bueeSurTrajet":0.015,"bueeTemoin":0.83}
+PASS  T39  Buée dense : écart-type du fond derrière la vitre divisé par ≥ 2 ; luminance moyenne entre 0,7× et 1,5×
+      {"attacheSec_maxAbs":0.00048828125,"detache_maxAbs":0,"ecartType":{"sec":0.2088,"buee":0.0849},"moyenne":{"sec":0.3589,"buee":0.5218},"goutte":{"v0":0.85,"v":0.663,"r_mm":14.05},"bueeSurTrajet":0.015,"bueeTemoin":0.83}
+PASS  T40  Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)
+      {"attacheSec_maxAbs":0.00048828125,"detache_maxAbs":0,"ecartType":{"sec":0.2088,"buee":0.0849},"moyenne":{"sec":0.3589,"buee":0.5218},"goutte":{"v0":0.85,"v":0.663,"r_mm":14.05},"bueeSurTrajet":0.015,"bueeTemoin":0.83}
+PASS  T43  Bouteille : UV dans [0,1] ; abscisse curviligne (20 paires) à moins de 5 % ; volume fermé (0 arête frontière)
+      {"uv":{"u0":0,"u1":1,"v0":0,"v1":1},"profil":256,"segments":128,"metersPerV":1.113127012127027,"rapports":[1,1,1.0022,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1.0002,1.007,1],"pireEcart":0.00696,"sommets":32514,"degeneres":256,"aretesFrontiere":0,"aretesNonVariete":0,"hauteur_m":1,"rayon_m":0.12,"remplissage_m":0.66}
+PASS  T48  Studio : construit sans erreur (1 bouteille, 2 RectAreaLight, env PMREM, GI coupée) ; rétroéclairage 0 → 2 : luminance du fond de la bouteille (à travers le verre) × ≥ 1,5 ; 0 erreur de pipeline
+      {"built":{"objets":1,"groupeVisible":true,"env":true,"rectLights":2,"giInactive":true},"pixels":1110,"zoneFond":[256,328,285,364],"Y0":0.00976,"Y2":0.06386,"ratio":6.545,"erreursPipeline":0}
+PASS  T49  Carte d’écoulement = pente du profil (|dy/ds|) à ±0,05 en 6 hauteurs ; direction (0 ; −1) sur le corps ± 0,05 ; épaule < corps − 0,08
+      {"hauteurs":[{"nom":"corps","y":0.3,"attendu":1,"mesure":0.9999,"ecart":0.0001,"dx":1.805049037424429e-19,"dy":-1},{"nom":"corps haut","y":0.5,"attendu":1,"mesure":1,"ecart":0,"dx":2.582572235213374e-21,"dy":-1},{"nom":"épaule bas","y":0.65,"attendu":0.987,"mesure":0.9871,"ecart":0.0001,"dx":1.626464428997239e-18,"dy":-1},{"nom":"épaule milieu","y":0.78,"attendu":0.875,"mesure":0.8764,"ecart":0.0014,"dx":-3.6981885739217576e-18,"dy":-1},{"nom":"épaule haut","y":0.84,"attendu":0.9692,"mesure":0.9653,"ecart":0.0039,"dx":1.7277889464401243e-18,"dy":-1},{"nom":"goulot","y":0.89,"attendu":1,"mesure":0.9972,"ecart":0.0028,"dx":2.01414522135712e-19,"dy":-1}],"ecart_max":0.0039,"ecart_direction_corps":0,"epaule_moins_corps":-0.1235,"metersPerUV":[0.7786132097244263,1.1127523050347663]}
+PASS  T50  Couture : goutte à u = 0,995 (à cheval) ≡ goutte à u = 0,495 au même décalage : écart de hauteur < 5 % (couture comme ailleurs)
+      {"hauteur_max_mm":2.723,"echantillons":33,"ecart_couture":0.0008,"ecart_hors_couture":0,"somme_mm":60.49,"goutte_v":0.4724,"goutte_vB":0.4724}
+PASS  T51  Coulure : sur le corps, la goutte descend plus vite que sur l’épaule (distance en 1 s, même rayon)
+      {"corps":{"y0":0.45,"intensite":0.9985,"distance_m":0.0404,"vitesse_m_s":0.0404},"epaule":{"y0":0.82,"intensite":0.9147,"distance_m":0.0355,"vitesse_m_s":0.0355},"rapport_vitesses":1.138}
+PASS  T44  Milieu désactivé : sortie « bouteille » identique au bit près au graphe sans milieu (même machine), deux rendus identiques, 0 valeur non finie
+      {"milieuCoupe":742207692,"milieuCoupeBis":742207692,"sansMilieu":742207692,"nonFini":0,"medium":0,"taille":[540,520],"empreinteV26ReferenceRTX40":895655787}
+PASS  T45  ior effectif : déplacement UV du goulot (air) < 25 % de celui du corps (liquide)
+      {"corps":0.01264,"goulot":0.00025,"ratio":0.0198,"pixels":[646,77]}
+PASS  T46  Absorption : transmittance au centre du corps < 0,5 × celle du bord ; au goulot > 0,8
+      {"centre":0.0672,"bord":0.15653,"goulot":0.99645,"centreSurBord":0.4293}
+PASS  T47  Mousse : sur fond blanc, luminance de la bande (6 px autour de la ligne de remplissage) > 1,3 × celle du liquide 6 à 11 px plus bas
+      {"ligneY":214,"colonnes":[260,281],"coin":[1,1,1],"bande":0.7338,"dessous":0.1371,"rapport":5.354,"rFill":0.1145,"fondBlanc":true}
+PASS  T60  Diffusion nulle (σs = 0, liquide et mousse, rétroéclairage 2) ≡ graphe sans nœud de diffusion au bit près (même page) ; deux rendus identiques ; σs > 0 change l’image
+      {"cas":{"mousse C10":{"sigmaNulle":2518997259,"sigmaNulleBis":2518997259,"sansNoeud":2518997259,"ecartControle":0.50762,"nonFini":0},"mousse nulle":{"sigmaNulle":300031719,"sigmaNulleBis":300031719,"sansNoeud":300031719,"ecartControle":0.50762,"nonFini":0}},"scatterGraph":true}
+PASS  T61  Diffusion : rétroéclairage 0 → 2, luminance du bas du corps × ≥ 1,5 ; lueur ajoutée (Y2 − Y0) décroissante : bas > milieu > haut
+      {"Y0":{"bas":0.00907,"milieu":0.01842,"haut":0.02034},"Y2":{"bas":0.0359,"milieu":0.0211,"haut":0.02074},"rapport":{"bas":3.959,"milieu":1.145,"haut":1.02},"ajoutDiffusion":{"bas":0.02683,"milieu":0.00268,"haut":0.0004}}
+PASS  T52  Décalque absent ≡ v2.6 au bit près (même page) : désactivé (uniform) et variante sans nœud identiques à l’absence, avec et sans givre ; décalque actif modifie l’image ; 0 valeur non finie
+      {"sec":{"absent":857329395,"absentBis":857329395,"presentDesactive":857329395,"variante":857329395,"actif":4290087583},"pixelsDiffActif":1484,"nonFinis":0,"givre":{"absent":1817152883,"presentDesactive":1817152883,"variante":1817152883,"actif":4290087583},"pixelsDiffActifGivre":1482,"empreinteV26ReferenceRTX40":null}
+PASS  T53  Encre opaque : sur la sonde d’encre, transmission (sortie de test) < 0,1 ; luminance de l’encre > celle du verre voisin (4 mm au-dessus de l’étiquette)
+      {"pixelInk":[270,184.9],"pixelGlass":[270,154.2],"transmissionInk":0.03,"transmissionGlass":1,"Yink":0.146,"Yglass":0.00039,"contraste":370.682,"taille":[540,520]}
+PASS  T54  Givre 0,8 : le contraste encre/verre baisse par rapport au sec mais reste > 1,5
+      {"sec":{"pixelInk":[270,184.9],"pixelGlass":[270,154.2],"transmissionInk":0.03,"transmissionGlass":1,"Yink":0.146,"Yglass":0.00039,"contraste":370.682,"taille":[540,520]},"givre08":{"pixelInk":[270,184.9],"pixelGlass":[270,154.2],"transmissionInk":0.058,"transmissionGlass":0.7006,"Yink":0.15355,"Yglass":0.04765,"contraste":3.222,"taille":[540,520]}}
+PASS  T55  Bulles CO₂ : CO₂ = 0 → 0 instance ; CO₂ = 1 après 5 s → toutes les bulles dans le rayon intérieur, bulles libres et sites collés tous sous la ligne de remplissage ; vitesse croissante avec le rayon ; couche 30 : captures oui, rendu principal sans verre non
+      {"a":{"actives":0,"compteDessin":0},"b":{"instancesActives":220,"dansProfil":220,"horsProfil":0,"pireDepassementMm":0,"yMaxLocal":0.6549,"fillLocal":0.66,"libresTotal":74,"libresSousLigne":74,"libresHorsProfil":0,"sitesCollesTotal":150,"sitesCollesHorsProfil":0,"sitesCollesSousLigne":146,"sitesCollesAuDessusLigne":0,"sitesCollesAuDessusZoneAir":0},"c":{"tiers":[2.328,3.796,5.368],"vitessesMoyennes":[0.03766,0.04834,0.05783],"effectifs":[24,25,25]},"d":{"capturesDiffTexels":933,"principalSansVerreDiff":0,"temoinCouche0Diff":1632,"dim":[540,520]},"verdicts":{"zeroActif":true,"dansRayonInterieur":true,"libresSousLigne":true,"sousLigne":true,"vitesseCroissante":true,"couche30":true}}
+PASS  T56  Flaque (C15) : rayon 0 sans coulure, croissant à chaque des 10 coulures ; zone mouillée de rugosité moyenne < 0,1 ; hors de l’anneau (r > R + 0,125 m) : masque 0, lueur 0, rugosité 0,15, pente 0 ; volume 0 : lueur 0 partout ; lueur de l’anneau : luminance à rétroéclairage 2 / 0 ≥ 1,3 ; image : pixels changés dans l’anneau (+ 40 px) ; bord irrégulier ; séchage V × e^(−t/100 s)
+      {"radii":[0,0.0737,0.1265,0.1644,0.1915,0.2109,0.2248,0.2348,0.2419,0.2471,0.2507],"monotone":true,"R0":0,"R10":0.25072476172971436,"inW":1,"meanRoughWet":0.03997802734375,"glowInFrac":1,"outN":192984,"outViol":0,"vol0Glow":0,"vol0Wet":0,"dropFrac":0.14318936877076413,"dropPx":862,"edgeMin":0.238,"edgeMax":0.27349999999999997,"edgeN":72,"changed":5322,"changedOut":0,"changedVerre":0,"horsAnneau":[],"bbox":[181,310,356,407],"ringBox":[138,298,402,450],"lumBacklight0":0.02861,"lumBacklight2":0.0699,"ratioBacklight":2.4429,"vApres100":3.6788,"vAttendu":3.6788,"rApres100":0.1837}
+PASS  T56b  Coulures réelles (givre 0,6, 60 s simulées) : au moins une coulure émise par onDripEnd ; la flaque reçoit exactement ces coulures (volume = coulures) et son rayon croît
+      {"simulees":60,"coulures":179,"recues":179,"volume":179,"rayon":0.26,"v0":0,"r0":0}
+PASS  T57  Pipeline à étages coupés (TRAA, bloom, DoF, SSR coupés ; ACES) ≡ rendu direct : écart max < 2e-3 en linéaire ; affichage 8 bits à ±1 près
+      {"lineaire":{"maxAbs":0,"nonFinite":0},"affichage8bits":{"maxAbs":0,"canauxDifferents":0}}
+PASS  T58  Compensation TRAA du verre : décalage d’UV ≡ projection décalée de three (setViewOffset, Halton de TAAUtils) à 1e-4 px près, 5 index × 3 points ; mesure d’alignement sous TRAA rapportée (informative)
+      {"formule":{"indexTestes":[0,1,7,13,31],"points":3,"ecartMaxPx":8.879615792656281e-14,"tailleBuffer":[540,520]},"alignementInfo":{"pixels":31364,"rayonPx":142.8,"luminanceMoyenneRef":0.34842,"compensationActive":{"absMoyen":0.000593,"pct":0.1701},"compensationForcee0":{"absMoyen":0.000595,"pct":0.1708},"rapport":0.996}}
+PASS  T59  Bloom : pic isolé (luminance 40) ; l’anneau à 4–7 px augmente d’au moins 5 % avec le bloom (et le halo s’étend à 9–13 px)
+      {"pic":40,"pixelPic":[517,103],"anneau4_7":{"coupe":1.592926,"active":2.678874},"anneau9_13":{"coupe":0.056666,"active":0.331478},"gainAnneau4_7":1.682}

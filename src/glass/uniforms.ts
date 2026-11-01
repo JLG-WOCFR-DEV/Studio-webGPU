@@ -1,4 +1,4 @@
-import { Color, Vector2, Vector3 } from 'three/webgpu';
+import { Color, Matrix4, Vector2, Vector3 } from 'three/webgpu';
 import { uniform, renderGroup } from 'three/tsl';
 
 /**
@@ -29,6 +29,16 @@ export interface GlassMedium {
   enabled: boolean;
   /** Hauteur (y MONDE, m) de la surface du liquide. */
   fillHeight: number;
+  /**
+   * Fond du liquide (y MONDE, m) : dessous, le segment compte comme `air` (pied et jambe pleins d'un verre à pied, avec
+   * `iorAir` et `airColor` du verre). Défaut −1e6 : aucun effet (le liquide descend jusqu'au fond du volume).
+   */
+  liquidBottom: number;
+  /**
+   * Fond arrondi en cuvette (flacon) : le fond du liquide remonte de `liquidBottomCurve` × r² (r : distance à l'axe
+   * vertical x = z = 0 du monde, au milieu du segment). Défaut 0 : fond plat, rendu inchangé au bit près.
+   */
+  liquidBottomCurve: number;
   /** Épaisseur (m) de la bande de mousse, sous la surface. */
   foamThickness: number;
   /** Couleur atteinte après `liquidDistance` dans le liquide (linéaire, [0,1]³). */
@@ -51,7 +61,10 @@ export interface GlassMedium {
    * de GlassMaterial) ; amount 0 ≡ graphe sans ce terme, au bit près (T79).
    */
   foamTopColor: Color;
-  /** Gain de la lueur de la mousse vue de dessus (1 : pas d'effet). */
+  /**
+   * Intensité de la mousse vue de dessus : surface mate éclairée d'en haut (lumière principale de `setFoamLight` et
+   * `foamAmbient`), indépendante du fond traversé. Sans effet tant que `foamTopAmount` vaut 0.
+   */
   foamTopGain: number;
   /** Multiplicateur de la densité optique de la mousse vue de dessus (1 : pas d'effet). */
   foamTopDensity: number;
@@ -59,6 +72,14 @@ export interface GlassMedium {
   foamTopScatter: number;
   /** Poids de la mousse vue de dessus [0, 1] (0 : pas d'effet). */
   foamTopAmount: number;
+  /**
+   * Mousse détaillée (C25) : alvéoles contre la paroi (bruit de Worley), lumière principale, bas de la bande ondulé et
+   * fondu dans le liquide. Effet seulement si le graphe est demandé (`foamDetailGraph` de GlassMaterial) ; 0 : rendu
+   * de la bande d'origine (mélange à poids nul).
+   */
+  foamDetail: number;
+  /** Taille moyenne d'une bulle de la mousse contre la paroi (unités de scène) ; plus fines en bas, plus grosses en haut. */
+  foamCellSize: number;
   /** Indice du liquide, ≥ 1 (réfraction seulement ; le Fresnel garde l'ior du verre). */
   iorLiquid: number;
   /** Indice de l'air dans le goulot, ≥ 1. */
@@ -68,6 +89,8 @@ export interface GlassMedium {
 export const GLASS_MEDIUM_DEFAULTS = {
   enabled: false,
   fillHeight: 0,
+  liquidBottom: -1e6,
+  liquidBottomCurve: 0,
   foamThickness: 0.025,
   liquidDistance: 1,
   airDistance: 1,
@@ -77,6 +100,8 @@ export const GLASS_MEDIUM_DEFAULTS = {
   foamTopDensity: 1,
   foamTopScatter: 1,
   foamTopAmount: 0,
+  foamDetail: 0,
+  foamCellSize: 0.012,
   iorLiquid: 1.34,
   iorAir: 1.02,
 } as const;
@@ -177,7 +202,13 @@ export function createGlassUniforms() {
     /** Milieu composite (C10) : enabled 0/1 ; désactivé, aucun de ces uniforms n'est lu par le graphe. */
     medium: {
       enabled: uniform(0),
+      // Manipulation : monde courant → repère de repos ; plan libre dans ce repère.
+      motion: uniform(0),
+      inverseMotion: uniform(new Matrix4()),
+      surfaceNormal: uniform(new Vector3(0, 1, 0)),
       fillHeight: uniform(GLASS_MEDIUM_DEFAULTS.fillHeight),
+      liquidBottom: uniform(GLASS_MEDIUM_DEFAULTS.liquidBottom),
+      liquidBottomCurve: uniform(GLASS_MEDIUM_DEFAULTS.liquidBottomCurve),
       foamThickness: uniform(GLASS_MEDIUM_DEFAULTS.foamThickness),
       liquidColor: uniform(new Color(1, 1, 1)),
       liquidDistance: uniform(GLASS_MEDIUM_DEFAULTS.liquidDistance),
@@ -191,6 +222,11 @@ export function createGlassUniforms() {
       foamTopDensity: uniform(GLASS_MEDIUM_DEFAULTS.foamTopDensity),
       foamTopScatter: uniform(GLASS_MEDIUM_DEFAULTS.foamTopScatter),
       foamTopAmount: uniform(GLASS_MEDIUM_DEFAULTS.foamTopAmount),
+      foamDetail: uniform(GLASS_MEDIUM_DEFAULTS.foamDetail),
+      foamCellSize: uniform(GLASS_MEDIUM_DEFAULTS.foamCellSize),
+      /** Mousse détaillée : direction vers la lumière principale (monde) et sa couleur × intensité relative (setFoamLight). */
+      foamLightDir: uniform(new Vector3(0, 1, 0)),
+      foamLightColor: uniform(new Vector3(1, 1, 1)),
       iorLiquid: uniform(GLASS_MEDIUM_DEFAULTS.iorLiquid),
       iorAir: uniform(GLASS_MEDIUM_DEFAULTS.iorAir),
     },

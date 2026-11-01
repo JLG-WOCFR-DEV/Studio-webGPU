@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lightmap — moteur de test</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;font:14px/1.5 system-ui,sans-serif;background:#15171a;color:#f0ece5}
+*{box-sizing:border-box}body{margin:0}a{color:#edb48b}header{min-height:74px;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid #34363a}
+h1{font-size:18px;margin:0;font-weight:550}.tag{text-transform:uppercase;letter-spacing:.16em;font-size:10px;color:#dca176}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;height:calc(100dvh - 74px)}#view{position:relative;min-width:0;overflow:hidden}canvas{display:block;width:100%;height:100%}
+aside{padding:22px;overflow:auto;border-left:1px solid #34363a}p{color:#b0b0b5;font-size:12px}fieldset{border:0;border-top:1px solid #34363a;padding:16px 0;margin:18px 0}legend{padding:0 8px 0 0;font-weight:600}
+label{display:block;font-size:12px;margin:14px 0 5px}input,select,button{font:inherit;accent-color:#e5a270}input[type=range],select{width:100%}select,button{border:1px solid #525054;border-radius:7px;background:#28272b;color:#eee;padding:9px 12px}button{cursor:pointer}button:disabled{opacity:.5;cursor:wait}
+.modes{display:flex;gap:7px}.modes button{flex:1;font-size:12px}.modes button[aria-pressed=true]{background:#694630;border-color:#e5a270}
+#bake{width:100%;background:#c98d60;color:#181513;border-color:#c98d60;font-weight:600;margin-top:12px}progress{width:100%;height:7px}dl{font-size:12px;display:grid;grid-template-columns:1fr auto;gap:8px}dd{margin:0;font-variant-numeric:tabular-nums}dt{color:#aaa}
+#status{min-height:3em;color:#e8b28a;font-size:12px;white-space:pre-line}.hint{position:absolute;left:20px;bottom:12px;pointer-events:none;text-shadow:0 1px 4px #000;color:#ddd;font-size:12px}.check{display:flex;align-items:center;gap:8px}output{float:right;color:#e8b28a}
+:focus-visible{outline:2px solid #e5a270;outline-offset:3px}
+@media(max-width:760px){header{padding:12px}main{height:auto;grid-template-columns:1fr}#view{height:58dvh;min-height:300px}aside{border-left:0;border-top:1px solid #34363a;padding:18px}.hint{font-size:10px}}
+</style><!--IMPORTMAP--></head><body>
+<header><div><div class="tag">Moteur expérimental · Three.js r187</div><h1>Lumière indirecte · Lightmap</h1></div><a href="studio.html">Retour au Studio</a></header>
+<main><div id="view"><p class="hint" id="hint">Glisser pour tourner · molette pour rapprocher</p></div>
+<aside><p>Une pièce de test pour comparer les rebonds colorés. Déplacez la cloison ou la lumière : le décor est recalculé à la fin du réglage.</p>
+<div class="modes" aria-label="Éclairage"><button id="direct" aria-pressed="false">Direct seul</button><button id="indirect" aria-pressed="true">Direct + rebonds</button></div>
+<fieldset id="scene-controls" disabled><legend>Scène</legend>
+<label for="wall">Position de la cloison <output id="wall-value">0,00 m</output></label><input id="wall" type="range" min="-1.4" max="1.4" step="0.1" value="0">
+<label for="light">Direction de la lumière <output id="light-value">−35°</output></label><input id="light" type="range" min="-75" max="75" step="5" value="-35">
+<label for="wall-color">Couleur de la cloison</label><input id="wall-color" type="color" value="#cd593a">
+<label for="quality">Qualité du calcul</label><select id="quality"><option value="quick">Rapide · 256 px</option><option value="balanced" selected>Équilibré · 512 px</option><option value="fine">Fin · 1 024 px</option></select>
+<button id="bake">Recalculer la lumière</button></fieldset>
+<div id="status" role="status" aria-live="polite">Initialisation du moteur WebGPU…</div><progress id="progress" max="1" value="0" aria-label="Progression du calcul"></progress>
+<dl><dt>Dernier calcul complet</dt><dd id="duration">—</dd><dt>Préparation des UV</dt><dd id="unwrap">—</dd><dt>Échantillons</dt><dd id="samples">—</dd><dt>Atlas / grille</dt><dd id="resolution">—</dd></dl>
+<label class="check"><input id="atlas" type="checkbox">Afficher l’atlas de lumière</label>
+<p>Le temps affiché inclut la préparation et l’attente du GPU. Le premier calcul comprend la compilation. Aucun recalcul de GI au repos.</p>
+<p>Essai sur décor opaque fixe. WebGPU requis. Le verre, les caustiques et les objets animés ne sont pas évalués ici.</p>
+</aside></main><!--SCRIPT--></body></html>

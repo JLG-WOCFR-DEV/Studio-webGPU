@@ -1,4 +1,10 @@
 node_modules/
+.cache/
 dist/
 shots/dbg-*
 .claude/
+assets/references/
+# Sources Blender et exports complets : non chargés par les pages, trop lourds pour GitHub (cocktails.glb > 100 Mo).
+assets/**/*.blend
+assets/**/*.blend1
+assets/**/*.glb

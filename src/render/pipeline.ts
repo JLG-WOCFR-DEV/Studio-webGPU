@@ -10,34 +10,26 @@
 // projection décalée de offset/taille du drawing buffer → UV (y vers le bas) : Δ = ((0,5 − jx)/W, (0,5 − jy)/H).
 // Le décalage vient de la projection (P02, P12) : constant sur l'écran, donc une seule valeur par frame.
 // `i` = `_jitterIndex` de la TRAA (API interne, lue à l'instant du rendu ; incrémentée après le rendu).
-import { RenderPipeline, Vector2, type WebGPURenderer, type Scene, type Camera, type Node, type Object3D } from 'three/webgpu';
+import { RenderPipeline, Vector2, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
-  uv, vec2, float, int, smoothstep, step, abs, Fn, Loop, max, select, materialClearcoat,
+  uv, vec2, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture,
 } from 'three/tsl';
-import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { traa } from '../../vendor/r188/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { glassJitterUV } from '../glass/uniforms.js';
+import { CameraLens, lensBokeh, lensOptics } from './lens.js';
+import { lensDirt } from 'three/addons/tsl/display/lensDirt.js';
+import { createLensDirtTexture } from './lensDirtTexture.js';
+import { motionBlur } from '../../vendor/r188/MotionBlur.js';
 
 /**
  * Flou de mouvement (C19) : moyenne de `n` échantillons répartis de −½ à +½ de la vélocité (UV), centrée sur le pixel.
- * Ce n'est pas `motionBlur` de three (tsl/display/MotionBlur.js, r186) : cette fonction échantillonne n + 1 fois puis
- * divise par n, soit un gain de (n + 1)/n sur toute l'image, même sans mouvement.
+ * La correction officielle fusionnée pour r188 remplace notre correctif local : ni gain à vitesse nulle,
+ * ni division par zéro avec un seul échantillon (vendor/r188/MotionBlur.js).
  */
-function motionBlurNode(src: { sample(uv: Node<'vec2'>): Node<'vec4'> }, vel: Node<'vec2'>, n: number): Node<'vec4'> {
-  return Fn(() => {
-    const v = vel.toVar();
-    const acc = vec4(0.0).toVar();
-    const uvs = uv();
-    Loop({ start: int(0), end: int(n), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
-      const f = float(i).div(float(n - 1)).sub(0.5);
-      acc.addAssign(src.sample(uvs.add(v.mul(f))));
-    });
-    return acc.div(float(n));
-  })();
-}
 
 /** Étages du pipeline. Changer un étage reconstruit le graphe (une compilation) ; les nombres sont des uniforms. */
 export interface ImageFlags {
@@ -58,10 +50,17 @@ export interface ImageFlags {
    * rugosité `coatRoughness` (celle du vernis, pas de la base). N'agit qu'avec `ssr`. Faux par défaut.
    */
   coatSSR?: boolean;
+  /**
+   * Objectif simulé (C21, lens.ts) : profondeur de champ physique au bokeh à lames (avant la TRAA, à la place de `dof`),
+   * puis distorsion, aberration chromatique latérale et vignetage (après le bloom). Réglages : `lens`. Faux par défaut.
+   */
+  lens?: boolean;
+  /** Poussières d'objectif révélées par le bloom (r187), désactivées par défaut. */
+  lensDirt?: boolean;
 }
 
 export const IMAGE_FLAGS_OFF: Readonly<ImageFlags> = {
-  ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false, coatSSR: false,
+  ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false, coatSSR: false, lens: false, lensDirt: false,
 };
 
 /** Nombre d'échantillons du flou de mouvement (le budget de C19 est mesuré à 16). */
@@ -87,6 +86,8 @@ export class ImagePipeline {
   readonly bloomStrength = uniform(0.35).setGroup(renderGroup);
   readonly bloomRadius = uniform(0.4).setGroup(renderGroup);
   readonly bloomThreshold = uniform(0.9).setGroup(renderGroup);
+  readonly lensDirtIntensity = uniform(2).setGroup(renderGroup);
+  private dirtTexture: Texture | null = null;
   /** Distance de mise au point (unités monde, le long de l'axe de vue). */
   readonly dofFocus = uniform(4).setGroup(renderGroup);
   /** Distance sur laquelle le flou passe de 0 à plein (unités monde). */
@@ -101,6 +102,8 @@ export class ImagePipeline {
   readonly coatReflect = uniform(0.12).setGroup(renderGroup);
   /** coatSSR : rugosité utilisée pour ces réflexions (vernis du socle : 0). */
   readonly coatRoughness = uniform(0.03).setGroup(renderGroup);
+  /** Objectif (étage `lens`) : profil, ouverture, gains ; la page appelle `lens.frame()` à chaque pas. */
+  readonly lens = new CameraLens();
   /** Compensation du décalage TRAA dans le verre. false = décalage forcé à 0 (mesure de référence, T58). */
   jitter = true;
   private flags: Required<ImageFlags> | null = null;
@@ -130,10 +133,11 @@ export class ImagePipeline {
     const n: Required<ImageFlags> = {
       ssr: flags.ssr, traa: flags.traa, dof: flags.dof, bloom: flags.bloom,
       motionBlur: flags.motionBlur ?? false, chroma: flags.chroma ?? false, coatSSR: flags.coatSSR ?? false,
+      lens: flags.lens ?? false, lensDirt: flags.lensDirt ?? false,
     };
     const f = this.flags;
     if (f && f.ssr === n.ssr && f.traa === n.traa && f.dof === n.dof && f.bloom === n.bloom
-      && f.motionBlur === n.motionBlur && f.chroma === n.chroma && f.coatSSR === n.coatSSR) return;
+      && f.motionBlur === n.motionBlur && f.chroma === n.chroma && f.coatSSR === n.coatSSR && f.lens === n.lens && f.lensDirt === n.lensDirt) return;
     this.flags = { ...n };
     this.build(this.flags);
   }
@@ -147,12 +151,15 @@ export class ImagePipeline {
     this.pipeline.outputColorTransform = on;
     this.pipeline.needsUpdate = true;
     this.compiled = false;
+    this.graph++;
   }
 
   private compiled = false;
+  /** Génération du graphe : avance à chaque reconstruction, pour écarter une compilation lancée sur un graphe précédent. */
+  private graph = 0;
   /** frameId du dernier rendu (voir render). */
   private lastFrameId = -1;
-  private compiling: Promise<void> | null = null;
+  private compiling: { graph: number; done: Promise<void> } | null = null;
 
   /** Vrai quand le graphe courant est compilé (rendu possible sans frame noire). */
   get ready(): boolean { return this.compiled; }
@@ -160,18 +167,27 @@ export class ImagePipeline {
   /**
    * Compile le quad de sortie (et, par ses dépendances, les nœuds du graphe) avant le premier rendu. Mesuré : sans
    * cette attente, les frames suivant une reconfiguration sont noires ; avec `compileAsync(quad)` ou une attente de
-   * 400 ms, il n'y en a plus. Renvoie une promesse résolue quand le graphe est prêt.
+   * 400 ms, il n'y en a plus. Renvoie une promesse résolue quand le graphe courant est prêt : un graphe reconfiguré
+   * pendant la compilation est compilé à son tour. Un échec rejette la promesse, et l'appel suivant recompile.
    */
   prepare(): Promise<void> {
     if (this.compiled) return Promise.resolve();
+    const graph = this.graph;
+    if (this.compiling?.graph === graph) return this.compiling.done;
     // Champ privé de RenderPipeline (r186) : quad plein écran qui exécute la sortie.
     const quad = (this.pipeline as unknown as { _quadMesh: Object3D })._quadMesh;
-    this.compiling ??= this.renderer.compileAsync(quad, this.camera).then(() => {
+    const done: Promise<void> = this.renderer.compileAsync(quad, this.camera).then(() => {
+      if (this.compiling?.done === done) this.compiling = null;
+      if (graph !== this.graph) return this.prepare();
       this.compiled = true;
-      this.compiling = null;
+    }, (e: unknown) => {
+      if (this.compiling?.done === done) this.compiling = null;
+      throw e;
     });
-    return this.compiling;
+    this.compiling = { graph, done };
+    return done;
   }
+
 
   private build(f: Required<ImageFlags>): void {
     for (const n of this.owned) n.dispose?.();
@@ -198,6 +214,9 @@ export class ImagePipeline {
       node = color.add(s.rgb);
     }
 
+    // Bokeh de l'objectif avant la TRAA : la rotation des échantillons change à chaque frame, la TRAA en lisse le bruit.
+    if (f.lens) node = lensBokeh(node, sp.getViewZNode(), this.lens.u);
+
     this.traaNode = null;
     if (f.traa) {
       const t = traa(node, depth, sp.getTextureNode('velocity'), this.camera) as unknown as TraaInternals;
@@ -210,10 +229,10 @@ export class ImagePipeline {
     if (f.motionBlur) {
       const vel = sp.getTextureNode('velocity') as unknown as { rg: Node<'vec2'> };
       const velUV = vel.rg.mul(vec2(0.5, -0.5)).mul(this.motionScale);
-      node = motionBlurNode(convertToTexture(node) as unknown as { sample(uv: Node<'vec2'>): Node<'vec4'> }, velUV, MOTION_SAMPLES);
+      node = motionBlur(convertToTexture(node), velUV, int(MOTION_SAMPLES));
     }
 
-    if (f.dof) {
+    if (f.dof && !f.lens) {
       const d = dof(node, sp.getViewZNode(), this.dofFocus, this.dofFocalLength, this.dofAperture);
       this.owned.push(d);
       // DepthOfFieldNode est un TempNode vec4 ; ses typings r186 ne l'exposent pas comme Node<'vec4'>.
@@ -243,11 +262,20 @@ export class ImagePipeline {
       const b = bloom(src, this.bloomStrength, this.bloomRadius, this.bloomThreshold);
       this.owned.push(b);
       node = src.add(b);
+      if (f.lensDirt) {
+        this.dirtTexture ??= createLensDirtTexture();
+        // Le halo apporte de la lumière, sans changer l'alpha de la scène.
+        node = vec4(node.rgb.add(lensDirt(b, texture(this.dirtTexture), this.lensDirtIntensity).rgb), node.a);
+      }
     }
+
+    // Optique de l'objectif en dernier : géométrie et vignetage s'appliquent à toute la lumière qui atteint le capteur.
+    if (f.lens) node = lensOptics(node, this.lens.u);
 
     this.pipeline.outputNode = node;
     this.pipeline.needsUpdate = true;
     this.compiled = false;
+    this.graph++;
   }
 
   /** Décalage TRAA de la frame en UV (vecteur nul sans TRAA). Lu avant le rendu, comme TRAA le fera. */
@@ -272,7 +300,13 @@ export class ImagePipeline {
     const frame = (this.renderer as unknown as { _nodes: { nodeFrame: { frameId: number } } })._nodes.nodeFrame;
     if (frame.frameId === this.lastFrameId) frame.frameId++;
     this.lastFrameId = frame.frameId;
-    const [x, y] = this.jitter ? this.jitterUV() : [0, 0];
+    // r187 enregistre le callback TRAA pendant la construction des shaders, après les callbacks « avant »
+    // de la première frame d'un nouveau contexte. Cette frame n'a pas de décalage caméra à compenser.
+    // Même invalidation que RenderPipeline._update() ; contrôlée sur la passe réelle par test:r187.
+    const p = this.pipeline as unknown as { _toneMapping: number; _outputColorSpace: string };
+    const rebuild = this.pipeline.needsUpdate || p._toneMapping !== this.renderer.toneMapping
+      || p._outputColorSpace !== this.renderer.outputColorSpace;
+    const [x, y] = this.jitter && !rebuild ? this.jitterUV() : [0, 0];
     glassJitterUV.value.set(x, y);
     this.pipeline.render();
   }
@@ -283,6 +317,10 @@ export class ImagePipeline {
   dispose(): void {
     for (const n of this.owned) n.dispose?.();
     this.owned = [];
+    // RenderPipeline.dispose ne libère que le matériau du quad : la passe de scène (et sa cible MRT) est à nous.
+    this.scenePass.dispose();
+    this.dirtTexture?.dispose();
+    this.dirtTexture = null;
     this.pipeline.dispose();
   }
 }
