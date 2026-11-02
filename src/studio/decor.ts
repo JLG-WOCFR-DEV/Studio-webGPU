@@ -17,6 +17,8 @@
 //   eau      eau noire en miroir, ondes concentriques animées autour de l'objet, mur d'ardoise et sa lueur basse, sans socle
 //   petale   grand pétale d'arum sculpté derrière l'objet (liseré d'or), fond de « nuit », sans socle
 //   bokeh    ondes d'obsidienne, reflets argentés et poussière lumineuse hexagonale en dérive lente
+//   vent     boiserie dorée, voilages de mousseline et rubans de satin soulevés par un ventilateur (windCloth.ts),
+//            piédestal de laiton, sol laqué noir miroir
 //
 // Le mur et le sol reçoivent les caustiques (émissif `receiverNode()` du CausticsManager) et les ombres. Les caustiques
 // suivent le diffus direct : les murs gardent une part diélectrique (or, métal brossé, feuille d'or), sans quoi elles
@@ -38,9 +40,10 @@ import {
   normalView, positionView, positionWorld, pow, sin, smoothstep, time, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { createWindCloth, type WindControls } from './windCloth.js';
 
 export type DecorId = 'studio' | 'or' | 'chaux' | 'metal' | 'velours' | 'marbre' | 'feuille' | 'nuit' | 'soie' | 'soiefluide' | 'travertin'
-  | 'eau' | 'petale' | 'bokeh';
+  | 'eau' | 'petale' | 'bokeh' | 'vent';
 
 /** Soleil d'un décor (degrés ; azimut atan2(x, z) de la direction vers le soleil). */
 export interface DecorSun { readonly az: number; readonly el: number; readonly intensity: number }
@@ -67,6 +70,7 @@ export const DECORS: readonly DecorDef[] = [
   { id: 'eau', label: 'Eau, miroir', sun: { az: -30, el: 16, intensity: 1.4 }, environment: '#6a5236' },
   { id: 'petale', label: 'Pétale sculpté', sun: { az: -40, el: 22, intensity: 1.5 }, environment: '#2a1d10' },
   { id: 'bokeh', label: 'Bokeh, ondes d’argent', sun: { az: -32, el: 24, intensity: 1.2 }, environment: '#526b70' },
+  { id: 'vent', label: 'Soie au vent', sun: { az: -40, el: 22, intensity: 1.6 }, environment: '#6e5634' },
 ];
 export const decorDef = (id: DecorId): DecorDef => DECORS.find((d) => d.id === id)!;
 
@@ -88,6 +92,11 @@ export interface DecorSet {
    * teintables à luminance relative gardée. Renvoie la couleur d'environnement (reflets) qui va avec.
    */
   setColor(hex: string | null): string;
+  /** Décor animé (tissus au vent) : un pas simulé, puis, avant chaque frame rendue, l'état de la frame (vélocités). */
+  update?(dt: number): void;
+  beforeRender?(): void;
+  /** Ventilateur du décor « vent » ; null ailleurs. */
+  readonly wind: WindControls | null;
   dispose(): void;
 }
 
@@ -106,6 +115,10 @@ interface DecorParts {
   extras?: Mesh[];
   /** Matières teintables : la première est la principale (couleur choisie) ; couleur d'origine de chacune. */
   tint?: [Material & { color: Color }, string][];
+  /** Pièces animées (voir DecorSet.update). */
+  update?: (dt: number) => void;
+  beforeRender?: () => void;
+  wind?: WindControls;
 }
 
 /** Ce que les décors reçoivent : dessus du socle et nœud de caustiques neuf par matériau récepteur. */
@@ -641,12 +654,46 @@ function petal(ctx: DecorContext): DecorParts {
   return { ...night(ctx), extras: [spathe], tint: [[mat, '#e6ded0']] };
 }
 
+/**
+ * Soie au vent : boiserie dorée (grands panneaux encadrés de moulures en or, soubassement, cimaise), voilages de
+ * mousseline et rubans de satin noués au piédestal de laiton, soulevés par le ventilateur (windCloth.ts), sol laqué noir
+ * miroir (avec coatSSR, il reflète l'objet et les rubans). Couleur réglable : celle de la mousseline, le satin suit.
+ */
+function windSilk({ socleTop }: DecorContext): DecorParts {
+  const floorY = socleTop - PEDESTAL.height;
+  const wall = new MeshPhysicalNodeMaterial({ color: '#8a7150', roughness: 0.62, metalness: 0 });
+  /** Moulures : distance (m) au cadre le plus proche ; panneaux de 1,5 m centrés sur l'axe. */
+  const frames = (u: F, v: F): F => {
+    const x = abs(fract(u.div(1.5).add(0.5)).sub(0.5)).mul(1.5);
+    const y = v.sub(floorY);
+    const rect = (cy: number, hh: number): F => abs(max(x.sub(0.56), abs(y.sub(cy)).sub(hh)));
+    const rail = abs(y.sub(0.86));
+    return min(min(rect(2.55, 1.5), rect(0.47, 0.27)), rail);
+  };
+  const bead = (u: F, v: F): F => smoothstep(0.028, 0.004, frames(u, v));
+  const b = bead(p.x, p.y);
+  const patina = n01(mx_fractal_noise_float(vec3(p.x.mul(1.2), p.y.mul(1.2), 0.6), 3, 2, 0.5));
+  wall.colorNode = mix(materialColor.mul(patina.mul(0.2).add(0.9)), color('#e0b25c'), b);
+  wall.metalnessNode = mix(0.0, 0.85, b);
+  wall.roughnessNode = mix(0.62, 0.3, b);
+  wall.normalNode = planeBump((u, v) => bead(u, v).mul(0.004), 'wall');
+  const pedMat = new MeshPhysicalNodeMaterial({ color: '#d8b060', metalness: 0.65, roughness: 0.3, clearcoat: 0.4, clearcoatRoughness: 0.08 });
+  const cloth = createWindCloth({ socleTop, floorY, radius: 0.26, wallZ: WALL_Z });
+  for (const m of cloth.meshes) m.receiveShadow = true;
+  return {
+    wall, floor: blackLacquer(),
+    pedestal: { geometry: new CylinderGeometry(0.26, 0.26, PEDESTAL.height, 128), material: pedMat },
+    extras: cloth.meshes, tint: cloth.tint,
+    update: cloth.update, beforeRender: cloth.beforeRender, wind: cloth.controls,
+  };
+}
+
 /** Mur, sol et piédestal du décor `id` (autre que « studio ») ; `receiver()` donne un nœud de caustiques neuf par matériau récepteur. */
 export function createDecorSet(id: Exclude<DecorId, 'studio'>, socleTop: number, receiver: () => Node): DecorSet {
   const ctx: DecorContext = { socleTop, receiver };
   const parts: DecorParts = {
     or: gold, chaux: lime, metal: brushedMetal, velours: velvet, marbre: marble, feuille: goldLeaf, nuit: night,
-    soie: satin, soiefluide: fluidSilk, travertin: travertine, eau: water, petale: petal, bokeh: hexagonalBokeh,
+    soie: satin, soiefluide: fluidSilk, travertin: travertine, eau: water, petale: petal, bokeh: hexagonalBokeh, vent: windSilk,
   }[id](ctx);
   const group = new Group();
   group.name = `decor-${id}`;
@@ -689,6 +736,9 @@ export function createDecorSet(id: Exclude<DecorId, 'studio'>, socleTop: number,
   return {
     group, wall, floor: floorMesh, pedestal,
     defaultColor: tint[0] ? tint[0][1] : null,
+    ...(parts.update ? { update: parts.update } : {}),
+    ...(parts.beforeRender ? { beforeRender: parts.beforeRender } : {}),
+    wind: parts.wind ?? null,
     setColor(hex) {
       if (!primary || !hex) {
         for (const [m, d] of tint) m.color.set(d);

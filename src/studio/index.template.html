@@ -469,6 +469,22 @@
     <div class="grp"><h2 id="h-decor">Décor</h2><div class="cards two" id="p-decor" role="group" aria-labelledby="h-decor"></div><select id="o-decor" hidden></select></div>
     <div class="grp" id="g-decor-color" hidden><div class="l-head"><h2><label for="o-decor-color">Couleur du décor</label></h2>
       <span class="decor-color"><input class="clr" type="color" id="o-decor-color" value="#c9ab7c"><button class="btn" type="button" id="o-decor-color-reset">D'origine</button></span></div></div>
+    <div class="grp" id="g-wind" hidden><h2>Ventilateur</h2>
+      <div class="row2">
+        <div class="ctl">
+          <div class="ctl-top"><label for="c-wind">Vent</label><output id="v-wind" for="c-wind">100 %</output></div>
+          <input class="rng" id="c-wind" type="range" min="0" max="2" step="0.01" value="1">
+        </div>
+        <div class="ctl">
+          <div class="ctl-top"><label for="c-gusts">Rafales</label><output id="v-gusts" for="c-gusts">50 %</output></div>
+          <input class="rng" id="c-gusts" type="range" min="0" max="1" step="0.01" value="0.5">
+        </div>
+        <div class="ctl">
+          <div class="ctl-top"><label for="c-winddir">Direction</label><output id="v-winddir" for="c-winddir">droite 65°</output></div>
+          <input class="rng" id="c-winddir" type="range" min="-100" max="100" step="1" value="65">
+        </div>
+      </div>
+    </div>
     <div class="grp"><div class="l-head"><h2 id="h-plate">Plaque</h2><span class="pick-val" id="plate-name"></span></div>
       <div class="swatches" id="p-plate" role="group" aria-labelledby="h-plate"></div><select id="o-plate" hidden></select></div>
     <p class="note">Changer de décor recharge la scène (quelques secondes) ; la plaque change sur place.</p>
