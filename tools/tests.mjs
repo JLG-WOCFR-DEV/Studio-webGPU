@@ -1887,7 +1887,8 @@ await runPuddleTest(rec);
 // n'y est pas teinté (saturation sans hausse de plus de 0,03).
 {
   const mesure = async (extra) => {
-    const { browser, page } = await open({ w: 480, h: 540, qs: C20_QS + extra, file: 'studio.html' });
+    // Gouttes à ×3, la taille de l'étalonnage : le profil mesure les reflets, pas les coulures (plus nombreuses à ×1).
+    const { browser, page } = await open({ w: 480, h: 540, qs: C20_QS + '&gouttes-taille=3' + extra, file: 'studio.html' });
     const r = await page.evaluate(async () => {
       const S = window.__studio, B = S.bs, q = S.renderer.backend.device.queue;
       S.advance(20, 1 / 30);
@@ -2350,7 +2351,7 @@ const canHelpers = () => {
 {
   const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
   const { modeles, objets } = await page.evaluate(() => ({ modeles: window.__studio.models, objets: window.__studio.objects.map((o) => [o.id, o.category]) }));
-  const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
+  const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ['&decor=salle', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
   const parScene = [];
   for (const [extra, categorie] of scenes) {
     const n0 = logs.length;

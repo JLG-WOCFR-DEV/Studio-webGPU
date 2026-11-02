@@ -15,6 +15,8 @@
 //   soiefluide  soie fine et fluide : plis nombreux et coulants, lustre doux, reflets changeants (deux tons selon l'angle)
 //   travertin  dalles de travertin (strates, vacuoles en creux, joints), socle du même travertin
 //   eau      eau noire en miroir, ondes concentriques animées autour de l'objet, mur d'ardoise et sa lueur basse, sans socle
+//   salle    salle dorée inondée : socle de marbre dans l'eau qui ondule, pilastres, lunettes, porte à pointes de diamant
+//            (decorHall.ts)
 //   petale   grand pétale d'arum sculpté derrière l'objet (liseré d'or), fond de « nuit », sans socle
 //   bokeh    ondes d'obsidienne, reflets argentés et poussière lumineuse hexagonale en dérive lente
 //
@@ -31,16 +33,17 @@
 // Unités : celles du studio (1 unité = 25 cm), dessus du socle en `socleTop`.
 import {
   BufferGeometry, Color, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group, Material, Mesh, MeshPhysicalNodeMaterial,
-  MeshStandardNodeMaterial, PlaneGeometry, type Node,
+  MeshStandardNodeMaterial, PlaneGeometry, type Node, type Object3D,
 } from 'three/webgpu';
 import {
   abs, cameraViewMatrix, color, dot, floor, fract, length, materialColor, max, min, mix, mx_fractal_noise_float, mx_noise_float,
   normalView, positionView, positionWorld, pow, sin, smoothstep, time, uv, vec2, vec3, vec4,
 } from 'three/tsl';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { goldHall } from './decorHall.js';
 
 export type DecorId = 'studio' | 'or' | 'chaux' | 'metal' | 'velours' | 'marbre' | 'feuille' | 'nuit' | 'soie' | 'soiefluide' | 'travertin'
-  | 'eau' | 'petale' | 'bokeh';
+  | 'eau' | 'salle' | 'petale' | 'bokeh';
 
 /** Soleil d'un décor (degrés ; azimut atan2(x, z) de la direction vers le soleil). */
 export interface DecorSun { readonly az: number; readonly el: number; readonly intensity: number }
@@ -65,13 +68,14 @@ export const DECORS: readonly DecorDef[] = [
   { id: 'soiefluide', label: 'Soie fluide', sun: { az: -42, el: 26, intensity: 1.5 }, environment: '#a8928a' },
   { id: 'travertin', label: 'Travertin', sun: { az: -50, el: 20, intensity: 1.7 }, environment: '#b09a7a' },
   { id: 'eau', label: 'Eau, miroir', sun: { az: -30, el: 16, intensity: 1.4 }, environment: '#6a5236' },
+  { id: 'salle', label: 'Salle dorée, eau', sun: { az: -30, el: 38, intensity: 1.1 }, environment: '#6b4a1f' },
   { id: 'petale', label: 'Pétale sculpté', sun: { az: -40, el: 22, intensity: 1.5 }, environment: '#2a1d10' },
   { id: 'bokeh', label: 'Bokeh, ondes d’argent', sun: { az: -32, el: 24, intensity: 1.2 }, environment: '#526b70' },
 ];
 export const decorDef = (id: DecorId): DecorDef => DECORS.find((d) => d.id === id)!;
 
 /** Piédestal (côté, hauteur), distance du mur à l'axe. */
-const PEDESTAL = { side: 0.56, height: 0.30 }, WALL_Z = -0.75;
+export const PEDESTAL = { side: 0.56, height: 0.30 }, WALL_Z = -0.75;
 /** Retrait du dessus du piédestal (ou du sol) sous le fond de l'objet (0,4 mm réels) : au même plan que le fond de
  * l'objet, les deux faces se disputaient la profondeur (scintillement sous le flacon). */
 const PEDESTAL_GAP = 0.0015;
@@ -92,7 +96,7 @@ export interface DecorSet {
 }
 
 /** Ce que chaque décor fournit ; géométries du mur et du sol : plans par défaut. */
-interface DecorParts {
+export interface DecorParts {
   wall: MeshStandardNodeMaterial;
   floor: MeshStandardNodeMaterial;
   wallGeometry?: BufferGeometry;
@@ -104,12 +108,14 @@ interface DecorParts {
   floorEmissive?: Node<'vec3'>;
   /** Autres pièces du décor (pétale), ajoutées telles quelles au groupe. */
   extras?: Mesh[];
+  /** Lumières propres au décor (spots de la salle, et leurs cibles), ajoutées au groupe. */
+  lights?: Object3D[];
   /** Matières teintables : la première est la principale (couleur choisie) ; couleur d'origine de chacune. */
   tint?: [Material & { color: Color }, string][];
 }
 
 /** Ce que les décors reçoivent : dessus du socle et nœud de caustiques neuf par matériau récepteur. */
-interface DecorContext { socleTop: number; receiver: () => Node }
+export interface DecorContext { socleTop: number; receiver: () => Node }
 
 type F = Node<'float'>;
 const p = positionWorld;
@@ -120,7 +126,7 @@ const n01 = (x: F): F => x.mul(0.5).add(0.5);
  * Relief d'un plan du décor : normale (repère vue) d'une hauteur h(u, v) en unités, par différences finies dans le
  * repère monde. Mur : u = x, v = y, normale +z ; sol : u = x, v = z, normale +y.
  */
-function planeBump(h: (u: F, v: F) => F, plane: 'wall' | 'floor'): Node {
+export function planeBump(h: (u: F, v: F) => F, plane: 'wall' | 'floor'): Node {
   const e = 0.002;
   const u: F = p.x, v: F = plane === 'wall' ? p.y : p.z;
   const h0 = h(u, v);
@@ -646,7 +652,7 @@ export function createDecorSet(id: Exclude<DecorId, 'studio'>, socleTop: number,
   const ctx: DecorContext = { socleTop, receiver };
   const parts: DecorParts = {
     or: gold, chaux: lime, metal: brushedMetal, velours: velvet, marbre: marble, feuille: goldLeaf, nuit: night,
-    soie: satin, soiefluide: fluidSilk, travertin: travertine, eau: water, petale: petal, bokeh: hexagonalBokeh,
+    soie: satin, soiefluide: fluidSilk, travertin: travertine, eau: water, salle: goldHall, petale: petal, bokeh: hexagonalBokeh,
   }[id](ctx);
   const group = new Group();
   group.name = `decor-${id}`;
@@ -680,6 +686,8 @@ export function createDecorSet(id: Exclude<DecorId, 'studio'>, socleTop: number,
 
   const extras = parts.extras ?? [];
   for (const m of extras) group.add(m);
+  const lights = parts.lights ?? [];
+  for (const l of lights) group.add(l);
 
   const tint = parts.tint ?? [];
   const primary = tint[0] ? new Color(tint[0][1]) : null;
@@ -699,7 +707,12 @@ export function createDecorSet(id: Exclude<DecorId, 'studio'>, socleTop: number,
       return '#' + chosen.clone().multiplyScalar(lum(new Color(envDefault)) / lum(primary)).getHexString();
     },
     dispose() {
-      for (const m of [wall, floorMesh, pedestal, ...extras]) { if (!m) continue; m.geometry.dispose(); (m.material as Material).dispose(); }
+      for (const m of [wall, floorMesh, pedestal, ...extras]) {
+        if (!m) continue;
+        m.geometry.dispose();
+        for (const mat of new Set([m.material].flat())) (mat as Material).dispose();
+      }
+      for (const l of lights) (l as Object3D & { dispose?: () => void }).dispose?.();
     },
   };
 }

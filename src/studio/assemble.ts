@@ -139,8 +139,11 @@ export const STUDIO_DEFAULTS = {
    * Surface mouillée : condensation et gouttes (valeurs du lab). Givre fin (`grain`, × givre) : microgouttelettes de
    * 0,15–0,3 mm de rayon sur la buée dense, à bord sombre et reflet ponctuel, visibles en gros plan (texture givrée de la
    * référence) ; 0 = sans grain (graphe du verre de T82).
+   * Taille des gouttes ×1 : la bouteille de 1 m vaut ≈ 22 cm réels (× 4,5) ; coulures de 2–3 mm réels, décrochage vers
+   * 0,5 mm de rayon. ×3 donnait des coulures de ≈ 5–8 mm (irréalistes) ; sous ×1, les gouttes tombent à ≈ 3 texels de
+   * rayon sur la texture mouillée de 1024 (scintillement).
    */
-  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 6, lens: 0.4, scale: 3, glint: 2.5, grain: 1 },
+  wet: { condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 6, lens: 0.4, scale: 1, glint: 2.5, grain: 1 },
   /** Pipeline d'image : étages actifs (TRAA, DoF, bloom, réflexions d'écran sur la capsule et sur le socle verni). */
   image: { ssr: true, traa: true, dof: true, bloom: true, coatSSR: true as boolean } satisfies ImageFlags,
   /** Profondeur de champ : ouverture (disque de flou) et distance de transition (m). */
