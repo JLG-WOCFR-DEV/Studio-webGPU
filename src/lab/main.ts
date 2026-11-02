@@ -318,7 +318,11 @@ function updateCaustics(): void {
 }
 
 // ============================================================================ studio (scène « bouteille », caché ailleurs)
-const stage = createStage(renderer, { backlightRadius: 0.10, objectHeight: 1.0, background: state.studio.background });
+// ?flaque=physique : flaque physique (volume conservé, séchage par à-coups, débordement ; src/studio/stage.ts).
+const physPuddle = qs0.get('flaque') === 'physique';
+const stage = createStage(renderer, {
+  backlightRadius: 0.10, objectHeight: 1.0, background: state.studio.background, ...(physPuddle ? { puddle: { physics: {} } } : {}),
+});
 stage.group.visible = false;
 stage.backlight.setIntensity(state.studio.backlight);
 // Caustiques + lueur de la flaque (C15). Le nœud récepteur est un vec3 : (E − 1) × diffus direct.
@@ -505,7 +509,7 @@ function applyWet(): void {
       Object.assign(o.wet.params, { fogTarget: W.fog, condensation: W.condensation, evaporation: W.evaporation, rain: W.rain, nucleation: W.nucleation, lensDepth: W.lens, scale: W.scale, frost: W.frost });
       if (fresh) o.wet.clear();   // état initial (givre : couverture de 0,9 × givre)
       // Flaque (C15) : chaque coulure qui sort par le bas du verre alimente la flaque du socle (bouteille seulement).
-      if (fresh && o.custom.userData.wrapU === true) o.wet.onDripEnd(() => dripToPuddle());
+      if (fresh && o.custom.userData.wrapU === true) o.wet.onDripEnd((u) => dripToPuddle(u));
       mat.setSurface(o.wet.inputs);
     } else mat.setSurface(null);
   }
@@ -519,8 +523,11 @@ function updateWet(): void {
   for (const o of objects) if (o.wet && !o.wet.idle) { o.wet.setLight(key.position); o.wet.update(dt); }
 }
 
-/** Une coulure est arrivée en bas du verre : même chemin pour l'abonnement `onDripEnd` et pour l'API de test (C15). */
-function dripToPuddle(): void { stage.puddle.addDrip(); }
+/**
+ * Une coulure est arrivée en bas du verre, à l'angle `u` de la surface : même chemin pour l'abonnement `onDripEnd` et pour
+ * l'API de test (C15). L'angle ne sert qu'à la flaque physique.
+ */
+function dripToPuddle(u?: number): void { stage.puddle.addDrip(u); }
 
 let puddleClock = performance.now();
 /** Flaque (C15) : séchage par temps réel (dt borné), dans la boucle seulement (les rendus de test restent déterministes). */
@@ -881,7 +888,7 @@ function loop(): void {
       if (typeof v === 'number' && Number.isFinite(v) && v > 0) gpuMs = gpuMs === null ? v : gpuMs * 0.9 + v * 0.1;
     }).catch(() => { /* instrumentation indisponible */ }).finally(() => { tsPending = false; });
   }
-  if (frameCount % 15 === 0) { gpuReadout.refresh(); schedReadout.refresh(); }
+  if (frameCount % 15 === 0) { gpuReadout.refresh(); schedReadout.refresh(); filmReadout?.refresh(); }
 }
 
 // ============================================================================ panneau
@@ -961,7 +968,14 @@ panel.color(studioSec, 'Couleur du fond', () => state.studio.background, (v) => 
   if (state.scene === 'bouteille') scene.environment = stage.environment;
   scheduler.invalidate();
 });
-panel.slider(studioSec, 'Flaque (coulures)', 0, 12, 0.1, () => stage.puddle.volume, (v) => { stage.puddle.setVolume(v); }, (v) => v.toFixed(1));
+panel.slider(studioSec, 'Flaque (coulures)', 0, physPuddle ? 400 : 12, 0.1, () => stage.puddle.volume, (v) => { stage.puddle.setVolume(v); }, (v) => v.toFixed(1));
+// Flaque physique : épaisseur du film, rayon, rayon de débordement, volume parti par le bord.
+const filmReadout = physPuddle ? panel.readout(studioSec, 'Film d’eau', () => {
+  const f = stage.puddle.film;
+  if (!f || stage.puddle.volume <= 0) return 'sec';
+  return `${(f.thickness * 1000).toFixed(1)} mm · rayon ${(stage.puddle.radius * 100).toFixed(1)} / ${(f.edgeRadius * 100).toFixed(0)} cm`
+    + (f.overflow > 0 ? ` · débordé ${f.overflow.toFixed(1)} coulures` : '');
+}) : null;
 
 const medSec = panel.section('Milieu de la bouteille', 'liquide sous la ligne de remplissage · mousse dorée · air dans le goulot');
 panel.toggle(medSec, 'Milieu composite actif', () => state.medium.on, (v) => { state.medium.on = v; applyMedium(); });
@@ -1152,7 +1166,7 @@ const lab = {
     panel.refreshAll();
   },
   /** Flaque (C15) : `n` coulures arrivées en bas du verre, par le chemin de l'abonnement `onDripEnd` (tests). */
-  emitDrip(n = 1) { for (let k = 0; k < n; k++) dripToPuddle(); },
+  emitDrip(n = 1, u?: number) { for (let k = 0; k < n; k++) dripToPuddle(u); },
   /** Flaque : fixe le volume (coulures) ; 0 = pas de flaque. */
   setPuddle(v: number) { stage.puddle.setVolume(v); },
   /** Flaque : séchage simulé de `seconds` secondes, par pas `dt` (tests : indépendant du temps réel). */

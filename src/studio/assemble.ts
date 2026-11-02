@@ -74,9 +74,13 @@ export const STUDIO_DEFAULTS = {
    * au reflet net (le vernis du socle suit la pente de l'eau), gouttelettes qui scintillent, lueur du rétroéclairage
    * modérée. L'essai de C20 (bord 0,024, rugosité 0,02, spéculaire 3) donnait un disque rose mat : reflet net d'un mur
    * uniforme, sans relief qui accroche les boîtes.
+   * Flaque physique (volume conservé, rayon sans plafond, débordement au bord du socle en gouttes) : volume d'une coulure
+   * réduit pour garder la mare compacte des réglages (6 coulures : rayon ≈ 0,15 m, comme `maxRadius` 0,17 sans elle).
+   * Le bord du socle est atteint vers 900 coulures (curseur « Arrosage » du panneau).
    */
   puddleLook: {
     edge: 0.01, meniscusWidth: 0.016, meniscusHeight: 0.016, coatNormal: true, maxRadius: 0.17, rimWidth: 0.012, rimGain: 0.6,
+    physics: { dripVolume: 5.5e-5 },
   } as PuddleLook,
   /** Reflets du socle à sa propre hauteur ; le verre garde son environnement photographique séparé. */
   localFloorEnvironment: true,
@@ -675,7 +679,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   });
   wet.clear();
   // Coulures → flaque au pied ; dans le bac, l'eau reste entre les glaçons.
-  if (!CAN?.tray) wet.onDripEnd(() => stage.puddle.addDrip());
+  if (!CAN?.tray) wet.onDripEnd((u) => stage.puddle.addDrip(u));
   // Masque par sommet `aWet` (C22) : 1 sur le verre, 0 dans le goulot percé du débouchage (foam.ts, openNeckGeometry), où
   // il n'y a ni buée ni gouttes. Sans lui, la ligne de la lèvre, étirée sur tout l'alésage, y dessinait des larmes en étoile.
   bottle.glass.setAttribute('aWet', new BufferAttribute(new Float32Array(bottle.glass.attributes.position!.count).fill(1), 1));
@@ -727,7 +731,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       wet.wipe(u, v, 1.6 * r, 0.9);
       if (drop) wet.addDrop(u, v, Math.min(0.01, 0.28 * r));
     },
-    onPuddle(dV) { stage.puddle.setVolume(stage.puddle.volume + dV); },
+    onPuddle(dV) { stage.puddle.addVolume(dV); },
     // Bouchon parti : le goulot est percé (sinon le sommet du verre plein reste un disque de verre fermé).
     onOpen(open) { glassMesh.geometry = open ? foam.openGlass : bottle.glass; scheduler.invalidate(); },
   });

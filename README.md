@@ -495,6 +495,46 @@ Limites : le film d'eau n'est pas un milieu transparent (aucune transmission ni 
 un Voronoï 2 cm, possiblement scintillantes sous TRAA ; le volume sature (R = 0,26 m au-delà de ~10 coulures) ; le coût GPU de
 la flaque n'est pas mesuré.
 
+### Flaque physique et débordement (`createStage({ puddle: { physics } })`, défaut du Studio)
+
+Reprise de la flaque physique de la branche r187-beta (07bd2a8), complétée par le débordement. La flaque reste un disque à
+bord irrégulier, sans simulation de fluide, mais son volume est conservé et **son rayon n'a plus de plafond** : elle grandit
+jusqu'au bord du socle, puis l'eau passe l'arête et coule du socle en gouttes. Page Studio : option active par défaut
+(coulure de 5,5e-5 m³ : 6 coulures donnent la mare compacte d'avant, rayon ≈ 0,15 m ; la page `?c18` garde le modèle de
+C15). Lab : `?flaque=physique` (curseur jusqu'à 400 coulures, afficheur « Film d'eau »). Sans l'option, le modèle de C15
+et son graphe sont inchangés (`puddle.film` vaut null).
+
+- **Épaisseur d'équilibre** : eau posée sur un vernis, angle de contact ≈ 50° : h = 2·l_c·sin(θ/2) ≈ 2,3 mm (longueur
+  capillaire 2,7 mm), soit 9 mm à l'échelle × 4 de la scène. Le volume s'étale à cette épaisseur autour de l'appui du pied
+  (rayon 0,10 m) : R = √(V·Vc / (π·h) + 0,1²).
+- **Ligne de contact accrochée** : une coulure qui arrive épaissit d'abord le film ; la ligne n'avance qu'au-delà de
+  l'épaisseur d'équilibre. Au séchage (flux par unité d'aire, 9e-5 m/s), le film s'amincit, le bourrelet s'aplatit, puis
+  sous 60 % de l'équilibre la ligne glisse jusqu'à 80 % : le bord recule par à-coups.
+- **Arrivée des coulures** : `onDripEnd` donne l'angle u de chaque coulure ; le centre de la flaque se déplace vers les
+  arrivées (uniforme `centerU`), le pied restant dans la flaque.
+- **Apport continu** : `puddle.setInflow(coulures/s)`, curseur « Arrosage de la flaque » du panneau LIVE STUDIO (0 à 80).
+  L'évaporation croît avec l'aire : à débit constant, la flaque se stabilise là où l'évaporation compense l'apport ; il
+  faut ≈ 9 coulures/s pour couvrir le socle. À 80 coulures/s, le bord est atteint en ≈ 12 s.
+- **Débordement** : le rayon de débordement est cherché sur 256 angles avec le même bruit de bord que le shader (texture
+  lue sur le CPU) : le bord irrégulier touche l'arête (marge 1 cm) là où il en est le plus proche. Au-delà, le volume part
+  par le bord (`puddle.film.overflow`, en coulures) :
+  - **canaux** (jusqu'à 4, uniformes `chanU`) : bande mouillée bombée (demi-largeur 2,2 cm) de la flaque jusqu'à l'arête,
+    puis filet sur le flanc du socle jusqu'au sol (UV du flanc). L'eau reprend un canal ouvert s'il touche encore ; un
+    canal sèche en e^(−t/12 s) une fois l'eau arrêtée ;
+  - **gouttes** (`src/studio/overflow.ts`, 160 instances au plus) : chacune perle sur l'arête (0,25 à 0,9 s), dévale le
+    flanc en accélérant, aplatie et étirée, puis s'étale au sol en une tache qui rétrécit en séchant (3 à 6 s). Une goutte
+    montre 2,5e-5 m³ ; débit borné à 24 gouttes/s, attente bornée à 150.
+- **Tests** : T91 (reprise du T84 de r187-beta, lab `?flaque=physique`) : rayon, conservation, séchage par à-coups,
+  décentrage, masque GPU ; à 400 coulures, rayon au bord, volume parti + restant = 400, et sur l'anneau de l'arête l'eau
+  n'est que dans les canaux. T92 (Studio) : 6 coulures → 0,15 m ; arrosage à 80 coulures/s par le curseur → rayon au bord
+  (> 1,25 m), canal ouvert, gouttes émises, en descente et au sol, toutes près du canal entre l'arête et 6 cm au-delà ;
+  gros plan de l'arête : les gouttes changent l'image (≥ 100 px, deux rendus sans elles identiques) ; arrosage coupé :
+  60 s plus tard, plus de goutte, canal sec, flaque revenue en deçà du bord.
+
+Limites : toujours un disque (l'eau ne suit ni pente ni creux du socle) ; les gouttes suivent un chemin fixé et ne
+s'éclaboussent pas ; les taches au sol ne mouillent pas le cyclorama (ce sont des gouttes aplaties) ; le film n'est
+toujours pas un milieu transparent.
+
 ## Caustiques (module séparé)
 
 ```ts
