@@ -11,6 +11,8 @@
     "test:r187": "node tools/run-tests.mjs tools/tests-r187.mjs",
     "test:features": "node tools/run-tests.mjs tools/tests-features.mjs",
     "test:manipulation": "node tools/run-tests.mjs tools/tests-manipulation.mjs",
+    "test:fluids": "node tools/run-tests.mjs tools/tests-fluids.mjs",
+    "test:fluid-effects": "node tools/run-tests.mjs tools/tests-fluid-effects.mjs",
     "test:preview": "node tools/run-tests.mjs tools/tests-preview.mjs",
     "test:puddle": "node tools/run-tests.mjs tools/check-puddle.mjs",
     "test:lightmap": "node tools/run-tests.mjs tools/tests-lightmap.mjs",

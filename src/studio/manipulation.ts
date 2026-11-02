@@ -1,18 +1,21 @@
 import {
-  Box3, Color, InstancedMesh, MeshPhysicalNodeMaterial, Object3D, Plane, Quaternion,
-  Raycaster, SphereGeometry, Vector2, Vector3, type PerspectiveCamera, type Scene,
+  Box3, Color, Object3D, Plane, Quaternion,
+  Raycaster, Vector2, Vector3, type PerspectiveCamera, type Scene,
 } from 'three/webgpu';
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { BottleScene } from './assemble.js';
 import { SOCLE_RADIUS } from './stage.js';
+import { LIQUID_STEP, LiquidDynamics, type VolumeCell } from './liquidDynamics.js';
+import { LiquidSpill } from './liquidSpill.js';
+import { LiquidInterior } from './liquidInterior.js';
+import { LiquidLace } from './liquidLace.js';
+import { LiquidAudio } from './liquidAudio.js';
 
 const UP = new Vector3(0, 1, 0);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-type Cell = { p: Vector3; weight: number; height: number };
-type Drop = { p: Vector3; v: Vector3; age: number; radius: number; landed: boolean };
 
 /** Interactive rigid object + reduced free-surface model (volume samples, damped slosh, ballistic spill).
- * This is a visual approximation, not a CFD solver. The renderer shares the same liquid plane.
+ * This is a visual approximation, not a CFD solver. The renderer shares the same wavy surface.
  * No animation or allocations of GPU resources while the mode is disabled. */
 export class ObjectManipulation {
   enabled = false;
@@ -23,8 +26,10 @@ export class ObjectManipulation {
   private offset = new Vector3();
   private velocity = new Vector3();
   private previous = new Vector3();
-  private slosh = new Vector2();
-  private sloshV = new Vector2();
+  private angularVelocity = new Vector3();
+  private previousRotation = new Quaternion();
+  private accumulator = 0;
+  private steps = 0;
   private tilt = new Vector2();
   private targetRotation = new Quaternion();
   private pivot = new Vector3();
@@ -35,22 +40,16 @@ export class ObjectManipulation {
   private plane = new Plane();
   private grabOffset = new Vector3();
   private lastPointer = new Vector2();
-  private cells: Cell[] = [];
-  private initialVolume = 0;
-  private volume = 0;
-  private capacity = 0;
-  private fill = 0;
-  private normal = new Vector3(0, 1, 0);
-  private mouth = new Vector3();
-  private mouthRadius = 0;
+  private fluid: LiquidDynamics | null = null;
+  private spill: LiquidSpill | null = null;
+  private interior: LiquidInterior | null = null;
+  private lace: LiquidLace | null = null;
+  private audio = new LiquidAudio();
+  private audioActive = true;
   private initialFill = 0;
   private foamAmount = 0;
   private foamHead: Object3D | undefined;
   private bubbleVisible = false;
-  private drops: Drop[] = [];
-  private particles: InstancedMesh | null = null;
-  private particleMatrix = new Object3D();
-  private emission = 0;
   private controlsWereEnabled = true;
   private previousTouchAction = '';
 
@@ -70,18 +69,29 @@ export class ObjectManipulation {
     canvas.addEventListener('pointermove', e => this.move(e), { capture: true });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
       canvas.addEventListener(type, e => this.up(e), { capture: true });
-    window.addEventListener('blur', () => this.release());
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.release(); });
+    window.addEventListener('blur', () => { this.audioActive = false; this.release(); this.audio.silence(this.fluid?.glugs); });
+    window.addEventListener('focus', () => { this.audioActive = true; });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) { this.release(); this.audio.silence(this.fluid?.glugs); } });
   }
 
   get held(): boolean { return this.pointer !== null; }
-  get hasLiquid(): boolean { return this.capacity > 0; }
+  get hasLiquid(): boolean { return this.fluid !== null; }
   get canOpen(): boolean { return !this.bs.object; }
-  get remaining(): number { return this.initialVolume > 0 ? this.volume / this.initialVolume : 0; }
+  get remaining(): number {
+    const fraction = this.fluid && this.fluid.initialVolume > 0 ? this.fluid.containedVolume / this.fluid.initialVolume : 0;
+    return Math.abs(1 - fraction) < 1e-12 ? 1 : clamp(fraction, 0, 1);
+  }
+  get soundEnabled(): boolean { return this.audio.enabled; }
+  async toggleSound(): Promise<boolean> { return this.audio.toggle(this.fluid?.glugs ?? 0); }
   get state() {
     return { enabled: this.enabled, held: this.held, opened: this.opened, remaining: this.remaining,
-      offset: this.offset.toArray(), normal: this.normal.toArray(), fill: this.fill,
-      drops: this.drops.length, spilled: this.initialVolume - this.volume };
+      offset: this.offset.toArray(), normal: this.fluid?.normal.toArray() ?? [0, 1, 0], fill: this.fluid?.fill ?? 0,
+      drops: (this.fluid?.parcels.length ?? 0) + (this.fluid?.puddles.length ?? 0),
+      spilled: this.fluid ? Math.max(0, this.fluid.initialVolume - this.fluid.containedVolume) : 0,
+      glugs: this.fluid?.glugs ?? 0, breaks: this.fluid?.breaks ?? 0, spray: this.fluid?.spray.length ?? 0,
+      airBubbles: this.fluid?.air.length ?? 0, pressureHead: this.fluid?.pressureHead ?? 0,
+      ledger: this.fluid?.ledger ?? null, waves: this.fluid?.amplitudes.toArray() ?? [0, 0, 0],
+      flow: this.fluid?.flow ?? 0, fixedSteps: this.steps, simulatedSeconds: this.steps * LIQUID_STEP };
   }
 
   private makeCells(bounds: Box3): void {
@@ -104,6 +114,7 @@ export class ObjectManipulation {
       return Math.max(0.004, radius - 0.003);
     };
     const dy = (top - bottom) / 48;
+    const cells: VolumeCell[] = [];
     for (let j = 0; j < 48; j++) {
       const y = bottom + (j + 0.5) * dy, radius = radiusAt(y - base);
       for (let k = 0; k < 36; k++) {
@@ -112,12 +123,16 @@ export class ObjectManipulation {
         const p = new Vector3(r * Math.cos(a), y, r * Math.sin(a));
         if (y < (md.liquidBottom.value as number) + (md.liquidBottomCurve.value as number) * r * r) continue;
         const weight = Math.PI * radius * radius * dy / 36;
-        this.cells.push({ p, weight, height: y }); this.capacity += weight;
-        if (y <= this.initialFill) this.initialVolume += weight;
+        cells.push({ p, weight });
       }
     }
-    this.volume = this.initialVolume;
-    this.mouth.set(0, top, 0); this.mouthRadius = radiusAt(top - base - 0.005);
+    this.fluid = new LiquidDynamics({ cells, mouth: new Vector3(0, top, 0), mouthRadius: radiusAt(top - base - 0.005),
+      radius: fallbackRadius, bottom, top, metersPerUnit: 0.25, floorY: bs.stage.socleTop, plinthRadius: SOCLE_RADIUS,
+      bottle: !bs.object, walls: Array.from({ length: 65 }, (_, i) => {
+        const y = bottom + (top - bottom) * i / 64; return { y, radius: radiusAt(y - base) };
+      }) }, this.initialFill);
+    // Carbonated drinks foam on impact (beers, the default bottle); perfumes do not.
+    this.fluid.foaminess = !bs.object ? 0.6 : bs.object.medium?.bubbles ? 1 : 0;
   }
 
   setEnabled(on: boolean): void {
@@ -125,7 +140,6 @@ export class ObjectManipulation {
     if (on) {
       this.bs.recork();
       this.initialFill = this.bs.glass.glass.medium.fillHeight.value as number;
-      this.initialVolume = this.cells.reduce((sum, c) => sum + (c.p.y <= this.initialFill ? c.weight : 0), 0);
       this.foamAmount = this.bs.glass.glass.medium.foamTopAmount.value as number;
       this.bubbleVisible = this.bs.bubbles.mesh.visible;
       this.previousTouchAction = this.canvas.style.touchAction;
@@ -137,6 +151,7 @@ export class ObjectManipulation {
       this.reset(); this.enabled = false;
       const md = this.bs.glass.glass.medium;
       md.motion.value = 0; md.inverseMotion.value.identity(); md.surfaceNormal.value.copy(UP);
+      md.waveAmplitudes.value.set(0, 0, 0);
       md.fillHeight.value = this.initialFill; md.foamTopAmount.value = this.foamAmount;
       this.bs.bubbles.mesh.visible = this.bubbleVisible;
       if (this.foamHead) this.foamHead.visible = true;
@@ -148,21 +163,25 @@ export class ObjectManipulation {
 
   reset(): void {
     this.release(); this.offset.set(0, 0, 0); this.target.set(0, 0, 0); this.previous.set(0, 0, 0);
-    this.velocity.set(0, 0, 0); this.tilt.set(0, 0); this.slosh.set(0, 0); this.sloshV.set(0, 0);
+    this.velocity.set(0, 0, 0); this.tilt.set(0, 0); this.angularVelocity.set(0, 0, 0); this.previousRotation.identity();
+    this.accumulator = this.steps = 0;
     this.targetRotation.identity(); this.item.position.copy(this.homePosition); this.item.quaternion.copy(this.homeRotation);
-    this.item.updateMatrixWorld(true); this.volume = this.initialVolume; this.fill = this.initialFill;
-    this.drops = []; if (this.particles) this.particles.count = 0;
+    this.item.updateMatrixWorld(true); this.fluid?.reset(this.initialFill); this.spill?.clear();
+    this.interior?.clear(); this.lace?.clear(); this.audio.silence();
+    if (this.fluid) this.previous.copy(this.fluid.origin).applyMatrix4(this.bs.root.matrixWorld);
     this.opened = !!this.bs.object?.medium && !this.bs.object.cap;
     this.bs.setHandlingOpen(false);
     this.bs.glass.glass.medium.fillHeight.value = this.initialFill;
     this.bs.glass.glass.medium.inverseMotion.value.identity();
     this.bs.glass.glass.medium.surfaceNormal.value.copy(UP);
+    this.bs.glass.glass.medium.waveAmplitudes.value.set(0, 0, 0);
     this.bs.scheduler.invalidate(); this.bs.key.shadow.needsUpdate = true;
   }
 
   toggleOpen(): void {
     if (!this.enabled || !this.canOpen) return;
     this.opened = !this.opened; this.bs.setHandlingOpen(this.opened); this.onChange();
+    if (!this.opened) this.audio.silence(this.fluid?.glugs);
   }
 
   private cast(x: number, y: number): void {
@@ -223,89 +242,65 @@ export class ObjectManipulation {
   }
 
   update(dt: number): void {
-    if (!this.enabled || dt <= 0) return;
-    dt = Math.min(dt, 1 / 20);
-    const bs = this.bs, md = bs.glass.glass.medium;
-    this.previous.copy(this.offset);
-    this.offset.lerp(this.target, 1 - Math.exp(-12 * dt));
-    const v = this.offset.clone().sub(this.previous).divideScalar(dt);
-    const accel = v.clone().sub(this.velocity).divideScalar(dt); this.velocity.copy(v);
-    this.item.quaternion.slerp(this.targetRotation.clone().multiply(this.homeRotation), 1 - Math.exp(-10 * dt));
-    const rotation = this.item.quaternion.clone().multiply(this.homeRotation.clone().invert());
-    this.item.position.copy(this.pivot).sub(this.pivot.clone().sub(this.homePosition).applyQuaternion(rotation)).add(this.offset);
-    this.item.updateMatrixWorld(true);
-    // Keep the rigid object above the display surface, even when held sideways.
-    const minY = new Box3().setFromObject(bs.object?.can ? this.item : bs.glassMesh).min.y;
-    if (minY < bs.stage.socleTop) {
-      this.item.position.y += bs.stage.socleTop - minY;
-      this.item.updateMatrixWorld(true);
+    if (!this.enabled || dt <= 0 || !Number.isFinite(dt)) return;
+    // Bounded catch-up after interruptions; ordinary 15/30/60/144 Hz all execute the same 120 Hz physics.
+    this.accumulator += Math.min(dt, 0.25);
+    while (this.accumulator + 1e-10 >= LIQUID_STEP) {
+      this.substep(LIQUID_STEP); this.steps++;
+      this.accumulator = Math.max(0, this.accumulator - LIQUID_STEP);
     }
-    if (this.hasLiquid) {
-      this.sloshV.x += (-30 * this.slosh.x - 4.8 * this.sloshV.x + clamp(accel.x, -12, 12) * 0.35) * dt;
-      this.sloshV.y += (-30 * this.slosh.y - 4.8 * this.sloshV.y + clamp(accel.z, -12, 12) * 0.35) * dt;
-      this.slosh.addScaledVector(this.sloshV, dt); this.slosh.clampScalar(-0.35, 0.35);
-      const worldNormal = new Vector3(this.slosh.x, 1, this.slosh.y).normalize();
-      this.normal.copy(worldNormal).applyQuaternion(rotation.clone().invert());
-      // Root is identity at rest; its inverse maps fragments back to the coordinates of the samples.
-      md.inverseMotion.value.copy(bs.root.matrixWorld).invert(); md.surfaceNormal.value.copy(this.normal);
-      let low = Infinity, high = -Infinity;
-      for (const c of this.cells) { c.height = c.p.dot(this.normal); low = Math.min(low, c.height); high = Math.max(high, c.height); }
-      const volumeBelow = (h: number) => this.cells.reduce((s, c) => s + (c.height <= h ? c.weight : 0), 0);
-      for (let i = 0; i < 13; i++) { const h = (low + high) / 2; if (volumeBelow(h) < this.volume) low = h; else high = h; }
-      this.fill = this.volume <= 1e-9 ? low - 0.05 : (low + high) / 2;
-      const rim = this.mouth.clone();
-      const lateral = Math.hypot(this.normal.x, this.normal.z);
-      if (lateral > 1e-5) { rim.x -= this.mouthRadius * this.normal.x / lateral; rim.z -= this.mouthRadius * this.normal.z / lateral; }
-      const head = this.fill - rim.dot(this.normal);
-      if (this.opened && head > 0 && this.volume > 0) {
-        const loss = Math.min(this.volume, this.capacity * Math.sqrt(head) * dt * 1.8);
-        this.volume -= loss; this.emit(rim.applyMatrix4(bs.root.matrixWorld), loss, dt);
-      }
-      md.fillHeight.value = this.fill;
-      md.foamTopAmount.value = 1;
+    const f = this.fluid, bs = this.bs, md = bs.glass.glass.medium;
+    if (f) {
+      md.inverseMotion.value.copy(bs.root.matrixWorld).invert(); md.surfaceNormal.value.copy(f.normal);
+      md.waveOrigin.value.copy(f.origin); md.waveBasisX.value.copy(f.basisX); md.waveBasisZ.value.copy(f.basisZ);
+      md.waveNumbers.value.copy(f.waveNumbers); md.waveAmplitudes.value.copy(f.amplitudes);
+      md.fillHeight.value = f.fill; md.foamTopAmount.value = 1;
       if (this.foamHead) this.foamHead.visible = false;
-      // The legacy CO₂ paths are vertical in container space; omit them while the liquid is tilted.
-      bs.bubbles.mesh.visible = this.bubbleVisible && this.normal.y > 0.995 && this.remaining > 0.98;
+      bs.bubbles.mesh.visible = this.bubbleVisible && f.normal.y > 0.995 && this.remaining > 0.98;
+      if (!this.spill && (f.parcels.length || f.puddles.length))
+        this.spill = new LiquidSpill(this.scene, bs.stage.materials.socle.envMap);
+      this.spill?.update(f, md.liquidColor.value as Color, md.liquidDistance.value as number,
+        bs.object?.medium?.foamColor ?? md.foamTopColor.value as Color, dt);
+      if (!this.interior && (f.spray.length || f.air.length || f.foam.length))
+        this.interior = new LiquidInterior(this.scene, md.liquidColor.value as Color);
+      this.interior?.update(f, bs.root.matrixWorld, md.liquidColor.value as Color);
+      // Foam lace on the wall of a beer glass (a head of foam on the liquid).
+      if (bs.object?.medium?.head) {
+        this.lace ??= new LiquidLace(bs.root, f);
+        this.lace.update(f, dt, md.foamThickness.value as number, bs.object.medium.foamColor);
+      }
+      if (this.audioActive) this.audio.update(f.glugs, f.shape.mouthRadius * 0.65 * f.shape.metersPerUnit);
+      else this.audio.silence(f.glugs);
     }
-    this.updateDrops(dt);
-    if (this.offset.lengthSq() > 1e-8 || rotation.angleTo(new Quaternion()) > 1e-4 || this.held || this.drops.some(d => !d.landed)) {
+    if (this.offset.lengthSq() > 1e-8 || this.item.quaternion.angleTo(this.homeRotation) > 1e-4 || this.held
+      || (f && (f.parcels.length || f.splashes.length || f.spray.length || f.air.length || f.foam.length || f.amplitudes.lengthSq() > 1e-10))) {
       bs.scheduler.invalidate(); bs.key.shadow.needsUpdate = true;
     }
   }
 
-  private emit(origin: Vector3, volume: number, dt: number): void {
-    if (!this.particles) {
-      const material = new MeshPhysicalNodeMaterial({ color: this.bs.glass.glass.medium.liquidColor.value as Color,
-        roughness: 0.16, metalness: 0, clearcoat: 1, transparent: true, opacity: 0.8 });
-      this.particles = new InstancedMesh(new SphereGeometry(1, 8, 6), material, 240);
-      this.particles.frustumCulled = false; this.particles.count = 0; this.scene.add(this.particles);
+  private substep(dt: number): void {
+    const bs = this.bs;
+    this.offset.lerp(this.target, 1 - Math.exp(-12 * dt));
+    this.item.quaternion.slerp(this.targetRotation.clone().multiply(this.homeRotation), 1 - Math.exp(-10 * dt));
+    const rotation = this.item.quaternion.clone().multiply(this.homeRotation.clone().invert());
+    this.item.position.copy(this.pivot).sub(this.pivot.clone().sub(this.homePosition).applyQuaternion(rotation)).add(this.offset);
+    this.item.updateMatrixWorld(true);
+    const minY = new Box3().setFromObject(bs.object?.can ? this.item : bs.glassMesh).min.y;
+    if (minY < bs.stage.socleTop) {
+      this.item.position.y += bs.stage.socleTop - minY; this.item.updateMatrixWorld(true);
     }
-    this.emission += dt * 110;
-    while (this.emission >= 1) {
-      this.emission--;
-      if (this.drops.length >= 240) this.drops.shift();
-      const spread = this.drops.length * 2.39996;
-      this.drops.push({ p: origin.clone(), v: new Vector3(Math.sin(spread) * 0.06, -0.12, Math.cos(spread) * 0.06).addScaledVector(this.velocity, 0.3),
-        radius: clamp(Math.cbrt(volume / Math.max(1, dt * 110)) * 0.3, 0.005, 0.012), age: 0, landed: false });
-    }
-  }
-  private updateDrops(dt: number): void {
-    if (!this.particles) return;
-    const floor = this.bs.stage.socleTop;
-    this.drops = this.drops.filter(d => d.age < 18);
-    this.drops.forEach((d, i) => {
-      d.age += dt;
-      if (!d.landed) {
-        d.v.y -= 3.8 * dt; d.p.addScaledVector(d.v, dt);
-        // Outside the display plinth, droplets continue down to the studio floor.
-        const ground = Math.hypot(d.p.x, d.p.z) < SOCLE_RADIUS ? floor : 0;
-        if (d.p.y <= ground + 0.003) { d.p.y = ground + 0.003; d.landed = true; }
-      }
-      const r = d.radius * Math.min(1, (18 - d.age) / 2);
-      this.particleMatrix.position.copy(d.p);
-      this.particleMatrix.scale.set(r * (d.landed ? 2.7 : 1), r * (d.landed ? 0.18 : 1.6), r * (d.landed ? 2.7 : 1));
-      this.particleMatrix.updateMatrix(); this.particles!.setMatrixAt(i, this.particleMatrix.matrix);
-    });
-    this.particles.count = this.drops.length; this.particles.instanceMatrix.needsUpdate = true;
+    if (!this.fluid) return;
+    // Measure actual motion of the fluid centre, including rotation about the hand and contact correction.
+    const centre = this.fluid.origin.clone().applyMatrix4(bs.root.matrixWorld);
+    const v = centre.clone().sub(this.previous).divideScalar(dt);
+    const acceleration = v.clone().sub(this.velocity).divideScalar(dt);
+    this.previous.copy(centre); this.velocity.copy(v);
+    const dq = rotation.clone().multiply(this.previousRotation.clone().invert());
+    if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+    const axis = new Vector3(dq.x, dq.y, dq.z), length = axis.length();
+    const omega = length > 1e-10 ? axis.multiplyScalar(2 * Math.atan2(length, dq.w) / (length * dt)) : axis;
+    const alpha = omega.clone().sub(this.angularVelocity).divideScalar(dt);
+    this.angularVelocity.copy(omega); this.previousRotation.copy(rotation);
+    this.fluid.step(dt, bs.root.matrixWorld, rotation, acceleration, v, omega, alpha, this.opened);
   }
 }

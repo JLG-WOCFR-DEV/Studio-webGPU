@@ -70,6 +70,7 @@ try {
   await page.mouse.up();
   await page.setViewportSize({ width: 390, height: 844 }); await advance(0.1);
   await page.waitForFunction(() => __studio.renderer.domElement.getBoundingClientRect().width <= innerWidth);
+  await advance(0.1); // noloop: redraw after ResizeObserver has applied the new camera aspect.
   assert.ok(await page.locator('#manipulate-reset').isVisible());
   results.mobile = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth,
     overflow: [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 16).map(e => ({ tag: e.tagName, id: e.id, class: e.className, right: e.getBoundingClientRect().right })) }));

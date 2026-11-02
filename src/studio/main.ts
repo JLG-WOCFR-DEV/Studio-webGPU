@@ -150,6 +150,9 @@ const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
   highQuality: SHADOWS_HQ,
   bottle: reference ? referenceBottle(reference) ?? undefined : undefined,
 });
+// Construct before asynchronous panel setup: the existing pop-button timer can run during asset loading.
+const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
+  () => !pt.active && !exrBusy && !S.free);
 /** Haut de l'objet au-dessus du socle, capot compris (tour de la chorégraphie). */
 const objectHeight = object
   ? object.height ?? Math.max(...[object.geometry, object.cap?.geometry].filter((g) => !!g).map((g) => (g!.computeBoundingBox(), g!.boundingBox!.max.y))) + object.y
@@ -332,7 +335,7 @@ function undoDolly(): void {
 }
 
 /** Un pas de temps simulé : givre, caméra, objectif, surface mouillée, flaque, bulles, mise au point. */
-function step(dt: number): void {
+function step(dt: number, liquidDt = dt): void {
   simT += dt;
   // Tiroir de l'étiquette ouvert : la chorégraphie reste suspendue (la bouteille ne tourne pas sous le pointeur).
   // Caméra libre : de même, la chorégraphie ne reprend la main qu'au retour à l'orbite (premier pas : pose de départ).
@@ -349,7 +352,7 @@ function step(dt: number): void {
   if (S.free) camera.lookAt(controls.target); else controls.update();
   applyLens(dt);
   bs.simulate(dt, camera, renderer.domElement.height);
-  manipulation.update(dt);
+  manipulation.update(liquidDt);
   if (manipulation.enabled) paintHandlingState();
   // Plateau tournant : objet et socle autour de l'axe vertical (vélocité par objet : flou de mouvement, TRAA). La
   // carte d'ombre suit ; caustiques et captures du verre suivent par leurs traqueurs. Arrêté pendant la manipulation.
@@ -1344,6 +1347,7 @@ const endDrag = (e: PointerEvent): void => {
 canvasEl.addEventListener('pointerup', endDrag, { capture: true });
 canvasEl.addEventListener('pointercancel', endDrag, { capture: true });
 canvasEl.addEventListener('wheel', (e) => {
+  if (manipulation.enabled) return;
   const l = current();
   if (labelOpts.hidden || !l || !(e.shiftKey || e.altKey)) return;
   e.preventDefault();
@@ -1654,15 +1658,15 @@ wireSw.checked = S.wire;
 wireSw.addEventListener('change', () => { S.wire = wireSw.checked; saveState(); });
 
 // ---------------------------------------------------------------- manipulation directe
-const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
-  () => !pt.active && !exrBusy && !S.free);
 const handlingBtn = document.getElementById('manipulate-btn') as HTMLButtonElement;
 const handlingHelp = document.getElementById('manipulate-help') as HTMLElement;
 const handlingTilt = document.getElementById('manipulate-tilt') as HTMLButtonElement;
 const handlingOpen = document.getElementById('manipulate-open') as HTMLButtonElement;
+const handlingSound = document.getElementById('manipulate-sound') as HTMLButtonElement;
 const handlingState = document.getElementById('manipulate-state') as HTMLOutputElement;
 function paintHandlingState(): void {
   handlingOpen.hidden = !manipulation.canOpen;
+  handlingSound.hidden = !manipulation.hasLiquid || !manipulation.canOpen;
   handlingOpen.textContent = manipulation.opened ? 'Fermer le récipient' : 'Ouvrir le récipient';
   const text = manipulation.hasLiquid
     ? `${manipulation.opened ? 'Récipient ouvert' : 'Récipient fermé'} · liquide restant : ${Math.round(manipulation.remaining * 100)} %`
@@ -1683,6 +1687,16 @@ handlingTilt.addEventListener('click', () => {
   handlingTilt.textContent = manipulation.tiltMode ? 'Geste : incliner' : 'Geste : soulever';
 });
 handlingOpen.addEventListener('click', () => { manipulation.toggleOpen(); paintHandlingState(); });
+handlingSound.addEventListener('click', async () => {
+  handlingSound.disabled = true;
+  try {
+    const on = await manipulation.toggleSound();
+    handlingSound.setAttribute('aria-pressed', String(on));
+    handlingSound.textContent = on ? 'Son : activé' : 'Son : désactivé';
+  } catch {
+    handlingSound.textContent = 'Son indisponible — réessayer';
+  } finally { handlingSound.disabled = false; }
+});
 document.getElementById('manipulate-reset')!.addEventListener('click', () => { manipulation.reset(); paintHandlingState(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && manipulation.enabled) setHandling(false); });
 navSel.addEventListener('change', () => { if (S.free) setHandling(false); });
@@ -1726,11 +1740,11 @@ document.documentElement.dataset.ready = '1';
 
 let last = performance.now();
 function loop(): void {
-  const now = performance.now(), dt = Math.min((now - last) / 1000, 1 / 20);
+  const now = performance.now(), elapsed = Math.min((now - last) / 1000, 0.25), dt = Math.min(elapsed, 1 / 20);
   last = now;
   free.step(dt);
   if (pt.active || exrBusy) return;   // lancer de rayons / lecture HDR : scène figée
-  step(dt);
+  step(dt, elapsed);
   draw();
   countFrame(now);
 }

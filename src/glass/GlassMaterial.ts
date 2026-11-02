@@ -10,6 +10,7 @@ import {
   buildDecalNodes, buildLayerNodes, type DecalFinishKinds, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
 } from './surface.js';
 import { GlassLightingModel } from './GlassLightingModel.js';
+import { liquidCoordinate } from './liquidSurface.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassMedium, type GlassParams, type GlassUniforms } from './uniforms.js';
 
@@ -425,7 +426,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       if (tint) {
         // Liquide sous fillHeight − mousse, air au-dessus de fillHeight (positions monde, comme le milieu composite).
         const md = this.glass.medium;
-        const mediumY = select(md.motion.greaterThan(0.5), md.inverseMotion.mul(vec4(positionWorld, 1)).xyz.dot(md.surfaceNormal), positionWorld.y);
+        const mediumY = select(md.motion.greaterThan(0.5), liquidCoordinate(md, md.inverseMotion.mul(vec4(positionWorld, 1)).xyz), positionWorld.y);
         const wLiq = clamp(md.fillHeight.sub(mediumY).div(max(md.foamThickness, 1e-4)), 0.0, 1.0);
         veilCol = mix(materialColor, vec3(this.veilTintU as unknown as Node<'vec3'>), wLiq);
       }
