@@ -2307,6 +2307,178 @@ const canHelpers = () => {
   rec('T90', 'Canette dans le bac : coulures émises, flaque du socle vide (l’eau reste dans le bac)', r.coulures > 0 && r.flaque === 0, r);
 }
 
+// ------------------------------------------------------------------ T91 flaque physique (src/studio/stage.ts, option `physics`)
+// Reprise du T84 de la branche r187-beta (07bd2a8). Page du lab ?flaque=physique, scène « bouteille ». Réglages par défaut :
+// épaisseur 9 mm, coulure 1,6e-4 m³, évaporation 9e-5 m/s, décrochage 0,6, glissement 0,8, pied 0,1 m. Rayon
+// R(n) = √(n·Vc / (π·h) + Rf²) sans plafond ; séchage : ligne accrochée puis à-coups, rayon jamais croissant ; décentrage
+// du côté des coulures (masque lu sur le GPU) ; bourrelet proportionnel à l'épaisseur ; débordement au bord du socle, l'eau
+// ne franchissant l'arête que par les canaux de débordement ; coulures réelles de la surface mouillée.
+{
+  const { browser, page } = await open({ w: 640, h: 400, qs: '?nots&noloop&gi=low&flaque=physique' });
+  const r = await page.evaluate(async () => {
+    const L = window.__lab;
+    L.setMode('custom'); L.setCaustics(false); L.setGI(false); L.setWet({ on: false }); L.applyPreset('clair'); L.setScene('bouteille');
+    const P = L.stage.puddle, f = P.film;
+    const Vc = 1.6e-4, hEq = 0.009, E = 9e-5, Rf = 0.1;
+    const aire = (R) => Math.PI * (R * R - Rf * Rf);
+    // Croissance : 40 coulures au centre.
+    P.setVolume(0);
+    const radii = [];
+    for (let n = 1; n <= 40; n++) { L.emitDrip(1); radii.push(P.radius); }
+    const attendu = (n) => Math.sqrt((n * Vc) / (Math.PI * hEq) + Rf * Rf);
+    const ecartRayon = Math.max(...radii.map((R, k) => Math.abs(R - attendu(k + 1))));
+    const monotone = radii.every((v, k) => k === 0 || v > radii[k - 1]);
+    const conservation = Math.abs(P.volume * Vc - f.thickness * aire(P.radius)) / (P.volume * Vc);
+    // Bourrelet : pente moyenne sur la transition du bord (0,05 < W < 0,95), à plus d'1 cm à l'intérieur du rayon nominal
+    // (les gouttelettes, centrées au-delà de R + 3 mm et de rayon ≤ 6 mm, n'y arrivent pas).
+    const penteBord = async () => {
+      const { w, h, data } = await L.readPuddle();
+      const [cx, cz] = f.center, R = P.radius;
+      let s = 0, n = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4, W = data[i];
+        const px = ((y + 0.5) / h - 0.5) * 3, pz = ((x + 0.5) / w - 0.5) * 3, rr = Math.hypot(px - cx, pz - cz);
+        if (W > 0.05 && W < 0.95 && rr < R - 0.01) { s += data[i + 2]; n++; }
+      }
+      return s / Math.max(n, 1);
+    };
+    const pente0 = await penteBord(), h0 = f.thickness, R40 = P.radius, v40 = P.volume;
+    // Séchage : 1 s exacte (ligne accrochée), puis 119 s.
+    L.puddleStep(1);
+    const v1 = P.volume, v1Attendu = v40 - (E * aire(R40) * 1) / Vc;
+    const trace = [{ t: 1, R: P.radius }];
+    let pente30 = 0, h30 = 0;
+    for (let s = 2; s <= 120; s++) {
+      L.puddleStep(1); trace.push({ t: s, R: P.radius });
+      if (s === 30) { pente30 = await penteBord(); h30 = f.thickness; }
+    }
+    const sauts = trace.filter((p, k) => k > 0 && p.R < trace[k - 1].R).map((p) => p.t);
+    const jamaisCroit = trace.every((p, k) => k === 0 || p.R <= trace[k - 1].R);
+    const accrochee = trace.filter((p) => p.t < (sauts[0] ?? Infinity)).every((p) => p.R === R40);
+    // Décentrage : 15 coulures à u = 0,25 (x > 0), puis 15 à u = 0,75 (symétrique) ; masque contre modèle.
+    P.clear(); L.emitDrip(15, 0.25);
+    const cA = [...f.center], RA = P.radius;
+    const { w, h, data } = await L.readPuddle();
+    let sx = 0, sz = 0, nW = 0, nan = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 4; c++) if (!Number.isFinite(data[i + c])) nan++;
+      if (data[i] > 0.5) { sx += ((y + 0.5) / h - 0.5) * 3; sz += ((x + 0.5) / w - 0.5) * 3; nW++; }
+    }
+    const centroide = [sx / nW, sz / nW], aireMasque = (nW * 9) / (w * h);
+    P.clear(); L.emitDrip(15, 0.75);
+    const cB = [...f.center];
+    // Débordement : 400 coulures d'un coup. Sur l'anneau de l'arête (1,49 à 1,5 m), l'eau n'est que dans les canaux.
+    P.clear(); P.setVolume(400);
+    const deb = { R: P.radius, bord: f.edgeRadius, parti: f.overflow, reste: P.volume, canaux: f.channels.map((c) => c.theta), gouttes: f.drops.pending };
+    const m = await L.readPuddle();
+    let horsCanal = 0, dansCanal = 0;
+    for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
+      const px = 3 * ((y + 0.5) / m.h - 0.5), pz = 3 * ((x + 0.5) / m.w - 0.5), rr = Math.hypot(px, pz);
+      if (rr <= 1.49 || rr >= 1.5 || !(m.data[(y * m.w + x) * 4] > 0)) continue;
+      const th = Math.atan2(px, pz);
+      if (deb.canaux.some((c) => Math.abs(Math.atan2(Math.sin(th - c), Math.cos(th - c))) < 0.04)) dansCanal++; else horsCanal++;
+    }
+    // Coulures réelles (givre 0,6, 60 s simulées) : chaque coulure arrive avec son angle.
+    P.clear();
+    L.setWet({ on: false, frost: 0.6, fog: 0.75, condensation: 0.5, evaporation: 0.15, rain: 0, nucleation: 2.5, lens: 0.25, scale: 2.5 });
+    const wg = L.wet(0);
+    let recues = 0;
+    wg.onDripEnd(() => { recues++; });
+    L.wetStep(1800, 1 / 30);
+    const reelles = { coulures: wg.drips, recues, volume: P.volume, centre: [...f.center], rayon: P.radius };
+    L.setWet({ on: false, frost: 0 });
+    P.clear();
+    return {
+      r1: +radii[0].toFixed(4), r10: +radii[9].toFixed(4), r40: +R40.toFixed(4), ecartRayon, monotone, conservation,
+      v1, v1Attendu, sauts, jamaisCroit, accrochee,
+      pente0: +pente0.toFixed(4), pente30: +pente30.toFixed(4), ratioPente: pente30 / pente0, ratioEpaisseur: h30 / h0,
+      cA, cB, RA: +RA.toFixed(4), centroide, aireMasque: +aireMasque.toFixed(4), aireModele: +(Math.PI * RA * RA).toFixed(4), nan,
+      deb, horsCanal, dansCanal, reelles,
+    };
+  });
+  await browser.close();
+  const ok = r.ecartRayon < 1e-9 && r.monotone && r.r40 > 1.8 * r.r10 && r.conservation < 1e-9
+    && Math.abs(r.v1 - r.v1Attendu) < 1e-9 * r.v1Attendu
+    && r.jamaisCroit && r.accrochee && r.sauts.length >= 2 && r.sauts[0] >= 30
+    && r.pente0 > 0.05 && Math.abs(r.ratioPente - r.ratioEpaisseur) < 0.05
+    && r.cA[0] > 0.05 && Math.abs(r.cA[1]) < 1e-9 && Math.abs(r.cA[0] + r.cB[0]) < 1e-12 && Math.hypot(...r.cA) <= r.RA - 0.1 + 1e-12
+    && Math.abs(r.centroide[0] - r.cA[0]) < 0.02 && Math.abs(r.centroide[1]) < 0.02
+    && Math.abs(r.aireMasque - r.aireModele) < 0.1 * r.aireModele && r.nan === 0
+    && r.deb.R <= r.deb.bord + 1e-12 && r.deb.parti > 0 && Math.abs(r.deb.parti + r.deb.reste - 400) < 1e-9
+    && r.deb.canaux.length >= 1 && r.deb.gouttes > 0 && r.horsCanal === 0 && r.dansCanal > 0
+    && r.reelles.coulures >= 1 && r.reelles.recues === r.reelles.coulures && Math.abs(r.reelles.volume - r.reelles.coulures) < 1e-9;
+  rec('T91', 'Flaque physique : rayon √(n·Vc/(π·h) + Rf²) sans plafond, volume conservé ; séchage à ligne accrochée (dV = E·aire·dt) puis à-coups, rayon jamais croissant ; bourrelet ∝ épaisseur (± 0,05) ; décentrage symétrique du côté des coulures, masque GPU conforme (centre ± 2 cm, aire ± 10 %) ; débordement au bord du socle, l’eau ne passe l’arête que par les canaux ; coulures réelles reçues',
+    ok, r);
+}
+
+// T92 — débordement dans le Studio (flaque physique par défaut) : à 6 coulures, la mare compacte d'avant (rayon ≈ 0,15 m) ;
+// curseur « Arrosage » à 80 coulures/s : la flaque grandit sans plafond jusqu'au bord du socle, puis l'eau passe l'arête
+// par un canal et part en gouttes qui perlent, dévalent le flanc et s'étalent au sol, près du canal. Gros plan de l'arête :
+// les gouttes changent l'image. Arrosage coupé : en 60 s, plus de goutte, canal sec, flaque revenue en deçà du bord.
+{
+  const { browser, page } = await open({ w: 640, h: 400, qs: C20_BASE, file: 'studio.html' });
+  const r = await page.evaluate(async () => {
+    const S = window.__studio, B = S.bs, P = B.stage.puddle, f = P.film, q = S.renderer.backend.device.queue;
+    if (!f) return { physique: false };
+    // Sans TRAA (historique temporel) : deux rendus du même état sont comparables.
+    B.image.configure({ ssr: false, traa: false, dof: false, bloom: false });
+    await B.prepare();
+    S.seek(20.6);
+    P.clear(); P.setVolume(6);
+    const r6 = P.radius, r6Attendu = Math.sqrt((6 * 5.5e-5) / (Math.PI * 0.009) + 0.01);
+    P.clear();
+    const ctl = document.getElementById('g-pour'), inp = document.getElementById('c-pour');
+    const visible = ctl.style.display !== 'none';
+    inp.value = '80'; inp.dispatchEvent(new Event('input'));
+    const texte = document.getElementById('v-pour').textContent, debit = f.inflow;
+    const rayons = [];
+    for (let s = 0; s < 24; s++) { S.advance(1, 1 / 30); rayons.push(P.radius); }
+    const bord = f.edgeRadius, canaux = f.channels, top = B.stage.socleTop;
+    const gouttes = f.drops.snapshot();
+    const pres = (g) => canaux.some((c) => { const th = Math.atan2(g.x, g.z); return Math.abs(Math.atan2(Math.sin(th - c.theta), Math.cos(th - c.theta))) < 0.05; });
+    const place = gouttes.every((g) => { const rr = Math.hypot(g.x, g.z); return rr >= 1.5 - 1e-9 && rr <= 1.56 && g.y >= 0 && g.y <= top + 1e-9; });
+    const etat = {
+      R: P.radius, bord, parti: f.overflow, canaux: canaux.length, force: Math.max(...canaux.map((c) => c.strength)),
+      emises: f.drops.emitted, au_sol: f.drops.landed, presentes: gouttes.length, descente: gouttes.filter((g) => g.phase === 1).length,
+      place, pres: gouttes.every(pres),
+    };
+    // Gros plan de l'arête, au canal : avec et sans les gouttes.
+    const th = canaux[0]?.theta ?? 0, ex = 1.5 * Math.sin(th), ez = 1.5 * Math.cos(th);
+    S.camera.position.set(ex + 0.45 * Math.sin(th) + 0.25 * Math.cos(th), 0.14, ez + 0.45 * Math.cos(th) - 0.25 * Math.sin(th));
+    S.controls.target.set(ex, 0.02, ez); S.camera.lookAt(ex, 0.02, ez);
+    const lire = async () => { for (let k = 0; k < 3; k++) S.render(); await q.onSubmittedWorkDone(); return atob((await window.__readCanvas()).b64); };
+    const Y = (b, i) => 0.2126 * b.charCodeAt(i) + 0.7152 * b.charCodeAt(i + 1) + 0.0722 * b.charCodeAt(i + 2);
+    const avec = await lire();
+    f.drops.mesh.visible = false;
+    const sans = await lire(), sans2 = await lire();
+    f.drops.mesh.visible = true;
+    let pixGouttes = 0, bruit = 0;
+    for (let i = 0; i < avec.length; i += 4) {
+      if (Math.abs(Y(avec, i) - Y(sans, i)) > 8) pixGouttes++;
+      if (Math.abs(Y(sans2, i) - Y(sans, i)) > 8) bruit++;
+    }
+    // Arrosage coupé : séchage.
+    inp.value = '0'; inp.dispatchEvent(new Event('input'));
+    for (let s = 0; s < 6; s++) S.advance(10, 1 / 30);
+    const apres = { R: P.radius, bord: f.edgeRadius, presentes: f.drops.active, attente: f.drops.pending, canaux: f.channels.length, debit: f.inflow };
+    return { physique: true, r6, r6Attendu, visible, texte, debit, rayons, etat, pixGouttes, bruit, apres };
+  });
+  await browser.close();
+  const e = r.etat ?? {};
+  // Croissance : jusqu'au bord, le rayon croît à chaque seconde ; au bord, il suit le rayon de débordement (qui bouge de
+  // quelques millimètres avec le centre de la flaque).
+  const rayons = r.rayons ?? [], croissance = rayons.slice(0, rayons.findIndex((v) => v >= 0.97 * (e.bord ?? Infinity)) + 1);
+  const ok = r.physique && Math.abs(r.r6 - r.r6Attendu) < 1e-9 && r.r6 < 0.17 && r.visible && r.texte === '80 coulures/s' && r.debit === 80
+    && croissance.length >= 6 && croissance.every((v, k) => k === 0 || v > croissance[k - 1]) && Math.min(...r.rayons.slice(croissance.length)) > 1.3
+    && e.R > 1.25 && Math.abs(e.R - e.bord) < 1e-9
+    && e.parti > 0 && e.canaux >= 1 && e.force === 1 && e.emises > 0 && e.au_sol > 0 && e.descente > 0 && e.place && e.pres
+    && r.pixGouttes >= 100 && r.bruit === 0
+    && r.apres.presentes === 0 && r.apres.attente === 0 && r.apres.canaux === 0 && r.apres.R < r.apres.bord && r.apres.debit === 0;
+  rec('T92', 'Débordement (Studio) : 6 coulures → mare de 0,15 m ; arrosage 80 coulures/s par le curseur → flaque sans plafond jusqu’au bord du socle (R > 1,25 m), eau qui passe l’arête par un canal, gouttes qui perlent, dévalent le flanc et s’étalent au sol près du canal, visibles en gros plan (≥ 100 px) ; arrosage coupé : gouttes et canal secs en 60 s, flaque revenue en deçà du bord',
+    ok, { ...r, rayons: r.rayons?.map((v) => +v.toFixed(3)) });
+}
+
 // T79 — neutralité : terme de mousse vue de dessus présent mais à valeur neutre (amount 0) ≡ graphe sans ce terme, au bit près
 // (même page, même méthode que T52). Puis le terme actif modifie l'image et sa remise à zéro redonne le neutre.
 {

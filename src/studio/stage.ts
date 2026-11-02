@@ -7,7 +7,7 @@
 // Unités : mètres. Le socle est en y = 0 ; son dessus est `socleTop`. L'objet posé (bouteille de 1 m) a sa base à
 // `socleTop` ; les lumières visent son centre `targetY = socleTop + objectHeight / 2`.
 import {
-  Color, Group, Mesh, Scene, Vector3, BufferGeometry, Float32BufferAttribute, CylinderGeometry, CircleGeometry,
+  Color, Group, Mesh, Scene, Vector2, Vector3, Vector4, BufferGeometry, Float32BufferAttribute, CylinderGeometry, CircleGeometry,
   PlaneGeometry, PMREMGenerator, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial,
   RectAreaLight, RectAreaLightNode, SpotLight, DoubleSide, DataTexture, LinearFilter, NoBlending, QuadMesh,
   type ColorRepresentation, type Texture, type CubeRenderTarget, type WebGPURenderer, type Material, type Node,
@@ -15,9 +15,10 @@ import {
 import {
   Fn, If, uniform, renderGroup, texture, uv, normalLocal, normalView, materialColor, materialRoughness, transformNormalToView,
   vec2, vec3, vec4, float, floor, fract, sin, dot, sqrt, exp, length, max, min, clamp, select, smoothstep, step, mix, normalize,
-  normalMap,
+  normalMap, abs,
 } from 'three/tsl';
 import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js';
+import { createOverflow, mulberry32, type Overflow } from './overflow.js';
 
 /**
  * Couleur du cyclorama, rugosité 0,9. Choisie pour le rendu à l'écran (après tone mapping) : mur au milieu
@@ -143,8 +144,49 @@ export interface PuddleLook {
    * ménisque et gouttelettes ne perturbent que la couche de base (floue) et ne captent jamais un reflet net. Défaut false.
    */
   coatNormal?: boolean;
-  /** Rayon de la flaque à volume saturé (m). Défaut 0,26 (C15). */
+  /** Rayon de la flaque à volume saturé (m). Défaut 0,26 (C15). Ignoré par la flaque physique (pas de plafond). */
   maxRadius?: number;
+  /**
+   * Flaque physique : volume conservé à épaisseur d'équilibre (rayon sans plafond), ligne de contact accrochée au
+   * séchage puis reculant par à-coups, flaque décentrée du côté où arrivent les coulures, débordement au bord du socle.
+   * Absent : modèle de C15 (rayon plafonné, séchage exponentiel), graphe inchangé au bit près.
+   */
+  physics?: PuddlePhysics;
+}
+
+/** Réglages de la flaque physique (unités de la scène, quatre fois le réel). Valeurs par défaut : constantes FILM_*. */
+export interface PuddlePhysics {
+  /** Épaisseur d'équilibre du film (m) : la ligne de contact avance au-delà. Défaut 0,009. */
+  thickness?: number;
+  /** Volume d'une coulure (m³). Défaut 1,6e-4 (réglage artistique). */
+  dripVolume?: number;
+  /** Évaporation (m d'épaisseur par seconde). Défaut 9e-5. */
+  evaporation?: number;
+  /** Fraction de l'épaisseur d'équilibre sous laquelle la ligne décroche. Défaut 0,6. */
+  recede?: number;
+  /** Fraction de l'épaisseur d'équilibre retrouvée après un glissement de la ligne. Défaut 0,8. */
+  slip?: number;
+}
+
+/** État du film d'eau (flaque physique). */
+export interface PuddleFilm {
+  /** Épaisseur moyenne (m) ; 0 sans flaque. */
+  readonly thickness: number;
+  /** Centre du disque mouillé (m) : x et z du socle. */
+  readonly center: readonly [number, number];
+  /** Rayon au-delà duquel l'eau déborde, pour le centre actuel (m). */
+  readonly edgeRadius: number;
+  /** Volume parti par le bord du socle (coulures), cumulé depuis le dernier `clear()`. */
+  readonly overflow: number;
+  /** Apport continu (coulures/s, `setInflow`). */
+  readonly inflow: number;
+  /**
+   * Canaux de débordement : angle θ du bord (rad ; x = R·sin θ, z = R·cos θ) et force (1 pendant que l'eau passe, puis
+   * décroît au séchage). Un canal mouille le dessus du socle jusqu'à l'arête et le flanc jusqu'au sol.
+   */
+  readonly channels: readonly { theta: number; strength: number }[];
+  /** Gouttes du débordement (arête → flanc → sol). */
+  readonly drops: Overflow;
 }
 
 export interface Backlight {
@@ -194,6 +236,37 @@ const PUDDLE_MIN_VOLUME = 1e-3;
  */
 const PUDDLE_GLOW_K = 0.1;
 const PUDDLE_FOOT_R = 0.1;
+/**
+ * Flaque physique : épaisseur d'équilibre du film (m). Eau posée sur un vernis (angle de contact ≈ 50°) :
+ * h = 2·l_c·sin(θ/2) ≈ 2,3 mm avec la longueur capillaire l_c = 2,7 mm ; quatre fois plus à l'échelle de la scène.
+ */
+const FILM_THICKNESS = 0.009;
+/** Volume d'une coulure (m³) : dix coulures couvrent le disque de C15 (rayon ≈ 0,26 m). Réglage artistique. */
+const FILM_DRIP_VOLUME = 1.6e-4;
+/**
+ * Évaporation (m/s) : le film perd son épaisseur d'équilibre en 100 s (le τ de C15), environ 800 fois le réel, pour que
+ * le séchage se voie. Un à-coup toutes les 20 s ; chacun ôte un quart de l'aire (0,6 / 0,8).
+ */
+const FILM_EVAPORATION = 9e-5;
+/** Décrochage de la ligne de contact sous 60 % de l'épaisseur d'équilibre ; après le glissement, 80 % (à-coups). */
+const FILM_RECEDE = 0.6;
+const FILM_SLIP = 0.8;
+/** Distance minimale (m) entre le bord mouillé et le bord du socle : au-delà, l'eau déborde. */
+const FILM_EDGE_MARGIN = 0.01;
+/** Anneau (m) autour du pied sous lequel le film se rompt et sèche d'un coup. */
+const FILM_MIN_RING = 0.003;
+/** Le bruit du bord étend le rayon jusqu'à × 1,125 (`fields`, Re = R·(1 + (bruit − 0,5)·0,25)). */
+const EDGE_NOISE_MAX = 1.125;
+/** Angles où se cherche le point du bord mouillé le plus proche de l'arête (débordement). */
+const EDGE_ANGLES = 256;
+/** Canaux de débordement (uniforms) ; demi-largeur (m) d'un canal sur le dessus, sur le flanc (filet plus étroit). */
+const FILM_CHANNELS = 4;
+const CHANNEL_W = 0.022;
+const CHANNEL_SIDE_W = 0.012;
+/** Séchage d'un canal après le passage de l'eau : force × e^(−t/τ), τ en secondes ; éteint sous 2 %. */
+const CHANNEL_TAU = 12;
+/** Volume d'eau (m³, scène) que montre une goutte du débordement : le débit des gouttes reste lisible. */
+const OVERFLOW_PACKET = 2.5e-5;
 
 /** Rayon nominal (m) de la flaque pour un volume V (coulures). 0 sans flaque. */
 function puddleRadiusOf(v: number, rMax = PUDDLE_R_MAX): number {
@@ -203,17 +276,30 @@ function puddleRadiusOf(v: number, rMax = PUDDLE_R_MAX): number {
 /**
  * Flaque au pied de la bouteille (C15). Volume V (coulures arrivées en bas du verre, `addDrip`), décroissant au
  * séchage. Rayon R(V) = PUDDLE_R_MAX · (1 − e^(−V/3)) ; V = 0 : aucun effet (défaut, rendu inchangé).
+ * Flaque physique (`PuddleLook.physics`) : R tel que V × volume d'une coulure = épaisseur × aire mouillée, sans plafond.
  */
 export interface Puddle {
   /** Volume (unités : coulures). 0 = pas de flaque. */
   readonly volume: number;
   /** Rayon nominal de l'anneau mouillé (m). 0 sans flaque. */
   readonly radius: number;
-  /** Une coulure arrive en bas du verre : même effet que l'abonnement `onDripEnd` de la surface mouillée. */
-  addDrip(): void;
+  /**
+   * Une coulure arrive en bas du verre : même effet que l'abonnement `onDripEnd` de la surface mouillée. `u` (∈ [0, 1],
+   * u de la surface) : angle d'arrivée au pied, utilisé par la flaque physique seulement ; absent : au centre.
+   */
+  addDrip(u?: number): void;
+  /** Ajoute `dv` coulures (≥ 0, débouchage, apport continu), arrivées à l'angle `u` comme `addDrip`. */
+  addVolume(dv: number, u?: number): void;
+  /** État du film (flaque physique) ; null avec le modèle de C15. */
+  readonly film: PuddleFilm | null;
   /** Fixe le volume (≥ 0, fini). */
   setVolume(v: number): void;
-  /** Séchage sur dt secondes réelles. */
+  /**
+   * Apport continu (coulures/s, ≥ 0), versé au pied à des angles tirés au hasard, dans `update`. Flaque physique seulement
+   * (sans elle : sans effet). Au-delà de l'évaporation, la flaque grandit jusqu'au bord du socle puis déborde.
+   */
+  setInflow(rate: number): void;
+  /** Séchage (et apport continu, gouttes du débordement) sur dt secondes réelles. */
   update(dt: number): void;
   /** Supprime la flaque. */
   clear(): void;
@@ -298,7 +384,7 @@ interface PlateNodes { on: PN; repeat: PN; color: PN; roughness: PN; normal: PN 
 /** Force du relief des textures de la plaque (normale), sous le vernis : 1 donnait des reflets d'écran en blocs. */
 export const PLATE_NORMAL_SCALE = 0.5;
 
-function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>, look: PuddleLook, plate: PlateNodes | null): { puddle: Puddle; dispose(): void } {
+function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'vec3'>, look: PuddleLook, plate: PlateNodes | null): { puddle: Puddle; object?: Mesh; dispose(): void } {
   // Aspect (C20) : valeurs de C15 par défaut ; les nombres sont ceux des expressions d'origine (même graphe, au bit près).
   const edgeW = look.edge ?? 0.006;
   const rimW = look.rimWidth ?? 0.012;
@@ -308,12 +394,20 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   const menW = look.meniscusWidth ?? PUDDLE_RIM_W;
   const menH = look.meniscusHeight ?? PUDDLE_RIM_H;
   const rMax = look.maxRadius ?? PUDDLE_R_MAX;
-  const noiseTex = new DataTexture(puddleNoiseData(PUDDLE_MASK_SIZE), PUDDLE_MASK_SIZE, PUDDLE_MASK_SIZE);
+  const noiseData = puddleNoiseData(PUDDLE_MASK_SIZE);
+  const noiseTex = new DataTexture(noiseData, PUDDLE_MASK_SIZE, PUDDLE_MASK_SIZE);
   noiseTex.magFilter = LinearFilter; noiseTex.minFilter = LinearFilter; noiseTex.generateMipmaps = false;
   noiseTex.needsUpdate = true;
   const onU = uniform(0).setGroup(renderGroup);
   const radiusU = uniform(0).setGroup(renderGroup);
   const densU = uniform(0).setGroup(renderGroup);
+  // Flaque physique : centre du disque mouillé (m) et épaisseur relative (h / h_équilibre), qui règle la hauteur du
+  // bourrelet. Absents du graphe sans l'option.
+  const phys = look.physics;
+  const centerU = phys ? uniform(new Vector2()).setGroup(renderGroup) : null;
+  const thickU = phys ? uniform(1).setGroup(renderGroup) : null;
+  // Canaux de débordement (flaque physique) : (sin θ, cos θ, force, θ / 2π) ; force 0 : canal fermé.
+  const chanU = phys ? Array.from({ length: FILM_CHANNELS }, () => uniform(new Vector4()).setGroup(renderGroup)) : null;
 
   /**
    * Champs de la flaque au point UV du socle : (W, ∂h/∂x, ∂h/∂z, S) avec S la lueur du rétroéclairage (sans K). `capIn` vaut 1 sur la face supérieure, 0 ailleurs
@@ -322,15 +416,17 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
    */
   const fields = Fn(([uvIn, capIn]: [Node<'vec2'>, Node<'float'>]) => {
     const P = vec2(uvIn.y, uvIn.x).sub(0.5).mul(SOCLE_UV_SPAN).toVar('puddleP');
-    const r = length(P).toVar('puddleRad');
+    // Q : point relatif au centre de la flaque (flaque physique) ; sans l'option, Q = P (même graphe).
+    const Q = centerU ? P.sub(centerU).toVar('puddleQ') : P;
+    const r = length(Q).toVar('puddleRad');
     const gate = onU.mul(capIn).toVar('puddleGate');
     const nz = texture(noiseTex, uvIn).level(float(0)).r;
     const Re = radiusU.mul(float(1).add(nz.sub(0.5).mul(0.25))).toVar('puddleEdge');
     const wetPool = float(1).sub(smoothstep(Re.sub(edgeW), Re.add(edgeW), r)).mul(gate).toVar('puddlePool');
     // bourrelet de bord : h = H·e^(−x²), x = (r − Re)/w ; pente radiale dh/dr = −2x/w · h
     const xr = r.sub(Re).div(menW).toVar('puddleRimX');
-    const dhdr = xr.mul(-2).div(menW).mul(menH).mul(exp(xr.mul(xr).negate())).mul(gate).toVar('puddleRimSlope');
-    const rimGrad = P.div(max(r, 1e-4)).mul(dhdr).toVar('puddleRimGrad');
+    const dhdr = xr.mul(-2).div(menW).mul(thickU ? thickU.mul(menH) : menH).mul(exp(xr.mul(xr).negate())).mul(gate).toVar('puddleRimSlope');
+    const rimGrad = Q.div(max(r, 1e-4)).mul(dhdr).toVar('puddleRimGrad');
     // gouttelettes : calottes k·√(rd² − d²) dans la cellule de Voronoï (3 × 3), max des calottes ; hors de la flaque seulement
     const cover = float(0).toVar('puddleCover');
     const hBest = float(0).toVar('puddleHBest');
@@ -343,7 +439,7 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const c = gi.add(vec2(dx, dy));
         const centre = c.add(vec2(cellHash(c, 0), cellHash(c, 7)).mul(0.7).add(0.15)).mul(PUDDLE_CELL);
-        const rc = length(centre);
+        const rc = centerU ? length(centre.sub(centerU)) : length(centre);
         const rd = float(PUDDLE_CELL).mul(cellHash(c, 13).mul(0.2).add(0.1));
         const d = length(P.sub(centre));
         const present = step(cellHash(c, 29), densU)
@@ -359,13 +455,33 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
       }
     };
     If(inReach.greaterThan(0.5), dropBlock);
+    // Canaux de débordement (flaque physique) : bande au bord ondulé, de la flaque jusqu'à l'arête dans la direction θ,
+    // bombée (h = H·(1 − (l/w)²), l l'écart latéral) pour accrocher les reflets ; sèche avec la force du canal. Pas sous
+    // l'eau de la flaque (elle y est déjà), ni hors de la face supérieure. Absents du graphe sans l'option.
+    let chanW: PN = null, chanGrad: PN = null;
+    if (chanU) {
+      const cw = float(0).toVar('puddleChanW');
+      const cg = vec2(0, 0).toVar('puddleChanGrad');
+      const dry = float(1).sub(wetPool).mul(capIn);
+      for (const C of chanU) {
+        const along = P.x.mul(C.x).add(P.y.mul(C.y));
+        const lat = P.x.mul(C.y).sub(P.y.mul(C.x)).add(sin(along.mul(41).add(C.w.mul(37))).mul(0.005));
+        const w = C.z.mul(0.6).add(0.4).mul(CHANNEL_W);
+        const on = step(0.02, C.z).mul(step(0, along)).mul(min(C.z.mul(4), 1)).mul(dry);
+        cw.assign(max(cw, float(1).sub(smoothstep(w.sub(edgeW), w.add(edgeW), abs(lat))).mul(on)));
+        const dhdl = lat.mul(-2).div(w.mul(w)).mul(C.z.mul(menH)).mul(step(abs(lat), w)).mul(on);
+        cg.addAssign(vec2(C.y, C.x.negate()).mul(dhdl));
+      }
+      chanW = cw; chanGrad = cg;
+    }
     // pente totale (m/m), bornée à 1,2 : une calotte près de son bord tend vers l'infini
-    const gTot = rimGrad.add(gBest).toVar('puddleGradTot');
+    const gTot = (chanGrad ? rimGrad.add(gBest).add(chanGrad) : rimGrad.add(gBest)).toVar('puddleGradTot');
     const gC = gTot.mul(min(float(1), float(1.2).div(max(length(gTot), 1e-6)))).toVar('puddleGrad');
     const mag = length(gC).toVar('puddleSlope');
-    const W = clamp(max(wetPool, cover), 0, 1).toVar('puddleWet');
+    const W = clamp(chanW ? max(max(wetPool, cover), chanW) : max(wetPool, cover), 0, 1).toVar('puddleWet');
     // lueur (C15, retouche) : pied et ménisque (décroissance radiale) sur l'eau, un peu sur les gouttelettes
-    const foot = exp(max(r.sub(PUDDLE_FOOT_R), 0).div(0.05).negate()).toVar('puddleFoot');
+    // le pied est au centre du socle, pas au centre de la flaque
+    const foot = exp(max((centerU ? length(P) : r).sub(PUDDLE_FOOT_R), 0).div(0.05).negate()).toVar('puddleFoot');
     const rimQ = r.sub(Re).div(rimW).toVar('puddleRimQ');
     const rimTerm = rimGain === 1 ? exp(rimQ.mul(rimQ).negate()) : exp(rimQ.mul(rimQ).negate()).mul(rimGain);
     const radial = max(foot, rimTerm).toVar('puddleRadial');
@@ -376,6 +492,22 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   // Socle : seule la face supérieure est mouillée (normale +y en objet). Sorties : x = W, y/z = pente, w = lueur.
   const F = fields(uv(), step(0.5, normalLocal.y)).toVar('socleFields');
   const slope = vec2(F.y, F.z);
+  // Flanc du socle (flaque physique) : filet mouillé sous chaque canal de débordement, de l'arête au sol. UV du flanc :
+  // u = θ / 2π (x = R·sin θ, z = R·cos θ), v de 0 (sol) à 1 (arête). Sans l'option : F.x seul, graphe inchangé.
+  let wetMask: PN = F.x;
+  if (chanU) {
+    const side = float(1).sub(step(0.5, abs(normalLocal.y)));
+    const su = uv();
+    // Max des canaux en une expression (hors Fn : pas d'assign).
+    let sw: PN = float(0);
+    for (const C of chanU) {
+      const lat = fract(su.x.sub(C.w).add(0.5)).sub(0.5).mul(2 * Math.PI * SOCLE_RADIUS)
+        .add(sin(su.y.mul(23).add(C.w.mul(53))).mul(0.003));
+      const w = C.z.mul(0.5).add(0.5).mul(CHANNEL_SIDE_W);
+      sw = max(sw, float(1).sub(smoothstep(w.sub(0.003), w.add(0.003), abs(lat))).mul(step(0.02, C.z)).mul(min(C.z.mul(4), 1)));
+    }
+    wetMask = max(F.x, sw.mul(side)).toVar('socleWet');
+  }
   // Plaque (option) : textures coupées par `on` (select : sans texture, valeurs d'origine au bit près).
   let baseColor: PN = vec3(materialColor), baseRough: PN = materialRoughness, baseN: PN = normalView;
   if (plate) {
@@ -385,10 +517,10 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
     baseRough = select(pOn, materialRoughness.mul(plate.roughness.sample(pUV).g), materialRoughness).toVar('plateRough');
     baseN = mix(normalView, normalMap(plate.normal.sample(pUV).xyz, vec2(PLATE_NORMAL_SCALE)) as PN, select(pOn, float(1), float(0))).toVar('plateNormal');
   }
-  socleMat.roughnessNode = mix(baseRough, float(wetRough), F.x);
-  socleMat.colorNode = baseColor.mul(mix(float(1), float(wetAlbedo), F.x));
+  socleMat.roughnessNode = mix(baseRough, float(wetRough), wetMask);
+  socleMat.colorNode = baseColor.mul(mix(float(1), float(wetAlbedo), wetMask));
   // Reflets du film (C20, option) : intensité spéculaire mélangée sur la zone mouillée. Absente par défaut.
-  if (look.specular !== undefined) socleMat.specularIntensityNode = mix(float(1), float(look.specular), F.x);
+  if (look.specular !== undefined) socleMat.specularIntensityNode = mix(float(1), float(look.specular), wetMask);
   // Normale : pente réelle de l'eau (comme src/glass/surface.ts), hors zone mouillée la normale géométrique d'origine.
   // mix et non select : select émet une branche, et `normalView` (variable du sous-bloc NORMAL) y serait assignée
   // dans un seul chemin puis lue après (piège 1, lint T42). Poids 0 : mix(a, b, 0) = a au bit près.
@@ -407,6 +539,181 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
     return vec4(G.x, G.w, length(vec2(G.y, G.z)), mix(float(0.15), float(WET_ROUGHNESS), G.x));
   })();
   const debugQuad = new QuadMesh(dbgMat);
+  const dispose = (): void => { noiseTex.dispose(); dbgMat.dispose(); };
+
+  // Flaque physique : volume conservé (coulures), ligne de contact de rayon R, centre c, volume débordé cumulé.
+  if (phys && centerU && thickU && chanU) {
+    const hEq = phys.thickness ?? FILM_THICKNESS;
+    const vDrip = phys.dripVolume ?? FILM_DRIP_VOLUME;
+    const evap = phys.evaporation ?? FILM_EVAPORATION;
+    const hRec = hEq * (phys.recede ?? FILM_RECEDE);
+    const hSlip = hEq * (phys.slip ?? FILM_SLIP);
+    const Rf = PUDDLE_FOOT_R;
+    const rand = mulberry32(7919);
+    const drops = createOverflow({ socleRadius: SOCLE_RADIUS, socleTop: SOCLE_TOP });
+    let vol = 0, R = 0, cx = 0, cz = 0, spilled = 0, inflow = 0;
+    /** Aire mouillée (m²) : disque de rayon R moins l'appui du pied, qui reste dans le disque (|c| ≤ R − Rf). */
+    const area = (rad: number): number => Math.PI * Math.max(rad * rad - Rf * Rf, 0);
+    /** Rayon de la ligne de contact pour un volume v (coulures) étalé à l'épaisseur h. */
+    const radiusFor = (v: number, h: number): number => Math.sqrt((v * vDrip) / (Math.PI * h) + Rf * Rf);
+    const thickness = (): number => (vol > 0 ? (vol * vDrip) / Math.max(area(R), 1e-12) : 0);
+    /** Bruit du bord (le même texel que `fields`) au point (x, z) du socle. */
+    const noiseAt = (x: number, z: number): number => {
+      const N = PUDDLE_MASK_SIZE;
+      const col = Math.min(N - 1, Math.max(0, Math.floor((z / SOCLE_UV_SPAN + 0.5) * N)));
+      const row = Math.min(N - 1, Math.max(0, Math.floor((x / SOCLE_UV_SPAN + 0.5) * N)));
+      return noiseData[(row * N + col) * 4]! / 255;
+    };
+    /**
+     * Bord du socle vu du centre (cx, cz) : pour chaque angle θ, rayon nominal R_θ auquel le bord irrégulier
+     * (Re = R·(1 + (bruit − 0,5)·0,25)) atteint le cercle de l'arête moins la marge. Le minimum est le rayon de
+     * débordement ; l'eau passe là où R_θ en est proche. Recalculé quand le centre bouge.
+     */
+    const edgeAt = new Float64Array(EDGE_ANGLES);
+    let edgeCx = NaN, edgeCz = NaN, edgeR = 0, edgeK = 0;
+    const edge = (): void => {
+      if (cx === edgeCx && cz === edgeCz) return;
+      edgeCx = cx; edgeCz = cz; edgeR = Infinity;
+      const lim = SOCLE_RADIUS - FILM_EDGE_MARGIN, c2 = cx * cx + cz * cz;
+      for (let k = 0; k < EDGE_ANGLES; k++) {
+        const th = (2 * Math.PI * k) / EDGE_ANGLES, dx = Math.sin(th), dz = Math.cos(th);
+        const cd = cx * dx + cz * dz, rho = -cd + Math.sqrt(Math.max(cd * cd - c2 + lim * lim, 0));
+        const Rk = rho / (1 + (noiseAt(cx + rho * dx, cz + rho * dz) - 0.5) * 0.25);
+        edgeAt[k] = Rk;
+        if (Rk < edgeR) { edgeR = Rk; edgeK = k; }
+      }
+    };
+    const edgeRadius = (): number => {
+      // Loin du bord (borne du bruit), pas de recherche.
+      const bound = (SOCLE_RADIUS - FILM_EDGE_MARGIN - Math.hypot(cx, cz)) / EDGE_NOISE_MAX;
+      if (R <= bound) return bound;
+      edge();
+      return Math.max(edgeR, bound);
+    };
+    /** Canaux de débordement : angle (indice de `edgeAt`), force, temps depuis le dernier passage de l'eau (s). */
+    const channels: { k: number; s: number; t: number }[] = [];
+    const angleOf = (k: number): number => (2 * Math.PI * k) / EDGE_ANGLES;
+    /** L'eau passe l'arête : par un canal ouvert là où le bord touche, sinon par un nouveau canal là où il touche. */
+    const overflowAt = (dv: number): void => {
+      edge();
+      const touch = (k: number): boolean => edgeAt[k]! <= edgeR * 1.01;
+      const open = channels.filter((c) => c.s > 0.3 && touch(c.k));
+      let ch = open.length > 0 ? open[Math.floor(rand() * open.length)]! : null;
+      if (!ch) {
+        const near: number[] = [];
+        for (let k = 0; k < EDGE_ANGLES; k++) if (touch(k)) near.push(k);
+        const k = near.length > 0 ? near[Math.floor(rand() * near.length)]! : edgeK;
+        // Un canal voisin (à 5 pas d'angle près) se rouvre ; sinon un nouveau, ou le plus sec est déplacé.
+        ch = channels.find((c) => Math.abs(((c.k - k + EDGE_ANGLES * 1.5) % EDGE_ANGLES) - EDGE_ANGLES / 2) < 5) ?? null;
+        if (!ch) {
+          if (channels.length < FILM_CHANNELS) channels.push(ch = { k, s: 0, t: 0 });
+          else ch = channels.reduce((a, b) => (b.s < a.s ? b : a));
+          ch.k = k;
+        }
+      }
+      ch.s = 1; ch.t = 0;
+      drops.emit(angleOf(ch.k), (dv * vDrip) / OVERFLOW_PACKET, CHANNEL_W / SOCLE_RADIUS);
+    };
+    const clampCenter = (): void => {
+      const d = Math.hypot(cx, cz), lim = Math.max(R - Rf, 0);
+      if (d > lim) { const k = lim / d; cx *= k; cz *= k; }
+    };
+    /** Débordement : la ligne s'arrête au bord du socle, le volume au-delà de l'épaisseur d'équilibre s'en va. */
+    const spill = (): void => {
+      const rMaxEdge = edgeRadius();
+      if (R <= rMaxEdge) return;
+      R = rMaxEdge;
+      const cap = (area(R) * hEq) / vDrip;
+      if (vol > cap) { const dv = vol - cap; spilled += dv; vol = cap; overflowAt(dv); }
+    };
+    const sync = (): void => {
+      if (vol <= PUDDLE_MIN_VOLUME) { vol = 0; R = 0; cx = 0; cz = 0; }
+      onU.value = vol > 0 ? 1 : 0;
+      radiusU.value = R;
+      densU.value = PUDDLE_DENSITY * (1 - Math.exp(-vol / PUDDLE_V_SCALE));
+      centerU.value.set(cx, cz);
+      thickU.value = vol > 0 ? thickness() / hEq : 1;
+      chanU.forEach((u, i) => {
+        const c = channels[i], th = c ? angleOf(c.k) : 0;
+        u.value.set(Math.sin(th), Math.cos(th), c ? c.s : 0, c ? c.k / EDGE_ANGLES : 0);
+      });
+    };
+    const addVolume = (dv: number, u?: number): void => {
+      if (!(dv > 0)) return;
+      // arrivée au pied, du côté de la coulure (LatheGeometry : x = r·sin 2πu, z = r·cos 2πu)
+      const px = u === undefined ? 0 : Rf * Math.sin(2 * Math.PI * u);
+      const pz = u === undefined ? 0 : Rf * Math.cos(2 * Math.PI * u);
+      const v1 = vol + dv;
+      if (vol <= 0) { R = radiusFor(v1, hEq); cx = px; cz = pz; }
+      else if ((v1 * vDrip) / area(R) > hEq) {
+        // la ligne avance : le nouveau disque contient l'ancien (|Δc| ≤ ΔR), décalé vers l'arrivée de l'eau
+        const R1 = radiusFor(v1, hEq);
+        const tx = ((px - cx) * dv) / v1, tz = ((pz - cz) * dv) / v1;
+        const d = Math.hypot(tx, tz), k = d > R1 - R ? (R1 - R) / d : 1;
+        cx += tx * k; cz += tz * k; R = R1;
+      }
+      // sinon la ligne reste accrochée : le film s'épaissit jusqu'à l'épaisseur d'équilibre
+      vol = v1;
+      clampCenter(); spill(); sync();
+    };
+    const film: PuddleFilm = {
+      get thickness() { return thickness(); },
+      get center() { return [cx, cz] as const; },
+      get edgeRadius() { return edgeRadius(); },
+      get overflow() { return spilled; },
+      get inflow() { return inflow; },
+      get channels() { return channels.map((c) => ({ theta: angleOf(c.k), strength: c.s })); },
+      drops,
+    };
+    const filmPuddle: Puddle = {
+      get volume() { return vol; },
+      get radius() { return R; },
+      film,
+      addDrip(u?: number) { addVolume(1, u); },
+      addVolume(dv: number, u?: number) {
+        if (!Number.isFinite(dv) || dv < 0) throw new RangeError(`apport de flaque ∈ [0, ∞), reçu ${dv}`);
+        addVolume(dv, u);
+      },
+      setVolume(v: number) {
+        if (!Number.isFinite(v) || v < 0) throw new RangeError(`volume de flaque ∈ [0, ∞), reçu ${v}`);
+        vol = v;
+        R = v > PUDDLE_MIN_VOLUME ? radiusFor(v, hEq) : 0;
+        clampCenter(); spill(); sync();
+      },
+      setInflow(rate: number) {
+        if (!Number.isFinite(rate) || rate < 0) throw new RangeError(`apport de flaque ∈ [0, ∞), reçu ${rate}`);
+        inflow = rate;
+      },
+      update(dt: number) {
+        if (!(dt > 0)) return;
+        // Canaux : la force reste à 1 tant que l'eau passe, puis le filet sèche.
+        for (let i = channels.length - 1; i >= 0; i--) {
+          const c = channels[i]!;
+          c.t += dt;
+          if (c.t > 0.3) c.s *= Math.exp(-dt / CHANNEL_TAU);
+          if (c.s < 0.02) channels.splice(i, 1);
+        }
+        drops.update(dt);
+        if (vol > 0) {
+          // évaporation par unité d'aire : à ligne accrochée, l'épaisseur baisse linéairement
+          vol -= (evap * area(R) * dt) / vDrip;
+          if (vol > 0 && thickness() < hRec) {
+            // la ligne décroche et glisse jusqu'à retrouver l'épaisseur hSlip (séchage par à-coups)
+            R = radiusFor(vol, hSlip);
+            if (R - Rf < FILM_MIN_RING) vol = 0;
+            clampCenter();
+          }
+        }
+        // Apport continu : versé au pied, à un angle tiré à chaque pas.
+        if (inflow > 0) addVolume(inflow * dt, rand());
+        sync();
+      },
+      clear() { vol = 0; spilled = 0; channels.length = 0; drops.clear(); sync(); },
+      debugQuad,
+      glow,
+    };
+    return { puddle: filmPuddle, object: drops.mesh, dispose() { dispose(); drops.dispose(); } };
+  }
 
   let volume = 0;
   const apply = (v: number): void => {
@@ -418,7 +725,13 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   const puddle: Puddle = {
     get volume() { return volume; },
     get radius() { return puddleRadiusOf(volume, rMax); },
+    film: null,
     addDrip() { apply(volume + 1); },
+    addVolume(dv: number) {
+      if (!Number.isFinite(dv) || dv < 0) throw new RangeError(`apport de flaque ∈ [0, ∞), reçu ${dv}`);
+      apply(volume + dv);
+    },
+    setInflow() { /* flaque physique seulement */ },
     setVolume(v: number) {
       if (!Number.isFinite(v) || v < 0) throw new RangeError(`volume de flaque ∈ [0, ∞), reçu ${v}`);
       apply(v);
@@ -433,7 +746,7 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   };
   return {
     puddle,
-    dispose() { noiseTex.dispose(); dbgMat.dispose(); },
+    dispose,
   };
 }
 
@@ -545,6 +858,8 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     color: texture(neutral(255, 255, 255)), roughness: texture(neutral(255, 255, 255)), normal: texture(neutral(128, 128, 255)),
   } : null;
   const puddleKit = createPuddle(socleMat, backlightRGB, opts.puddle ?? {}, plateNodes);
+  // Gouttes du débordement (flaque physique) : dans le décor, au bord du socle.
+  if (puddleKit.object) group.add(puddleKit.object);
   const diskMat = new MeshBasicNodeMaterial({ colorNode: backlightColor });
   const disk = new Mesh(new CircleGeometry(backlightRadius, 96), diskMat);
   disk.name = 'backlight';

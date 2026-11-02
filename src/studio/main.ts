@@ -445,6 +445,10 @@ const sliders: Slider[] = [
     fmt: (v) => (Math.abs(v) < 0.02 ? 'neutre' : v > 0 ? 'chaude ' + Math.round(v * 100) + ' %' : 'froide ' + Math.round(-v * 100) + ' %') },
   { id: 'ambient', value: () => S.ambient, set: (v) => { S.ambient = v; bs.setAmbient(v); }, fmt: (v) => v.toFixed(2) },
   { id: 'fstop', value: () => S.stops, set: (v) => { S.stops = v; applyAperture(); }, fmt: () => `f/${fmtF(LENS.fNumber)}` },
+  // Arrosage de la flaque (flaque physique) : apport continu au pied. Au-delà de l'évaporation (≈ 9 coulures/s quand la
+  // flaque couvre le socle), elle grandit jusqu'au bord et déborde en gouttes ; à 0, elle sèche par à-coups.
+  { id: 'pour', value: () => bs.stage.puddle.film?.inflow ?? 0, set: (v) => { bs.stage.puddle.setInflow(v); },
+    fmt: (v) => (v > 0 ? `${Math.round(v)} coulures/s` : 'coupé') },
 ];
 
 // ---------------------------------------------------------------- objectif
@@ -783,6 +787,8 @@ if (bs.object) {
 }
 // Glaçons (canette dans le bac) : curseur de fonte, à la place du CO₂.
 if (bs.hasIce) (document.getElementById('g-melt') as HTMLElement).style.display = '';
+// Arrosage : flaque physique sur le socle du studio (pas dans le bac à glaçons ni sur un autre décor).
+if (bs.stage.puddle.film && bs.stage.socle.visible && !bs.hasIce) (document.getElementById('g-pour') as HTMLElement).style.display = '';
 // Givre : sur ce qui sort du frigo (bouteilles, bières, canettes). Parfum : coupé par défaut (un flacon ne sort pas du
 // frigo), mais l'interrupteur reste là pour l'allumer (?givre=… le garde). Objet du lab : ni givre ni CO₂, la bande
 // n'a plus de curseur.
