@@ -440,6 +440,11 @@
         <div class="ctl-top"><label for="c-co2">CO₂</label><output id="v-co2" for="c-co2">80 %</output></div>
         <input class="rng" id="c-co2" type="range" min="0" max="1" step="0.01" value="0.8">
       </div>
+      <div class="ctl">
+        <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-drops" aria-label="Gouttes affichées"><label for="c-drops">Gouttes</label></span>
+          <output id="v-drops" for="c-drops">×3.00</output></div>
+        <input class="rng" id="c-drops" type="range" min="0.5" max="6" step="0.05" value="3">
+      </div>
       <div class="ctl" id="g-melt" style="display: none">
         <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-melt" aria-label="Fonte au fil du temps"><label for="c-melt">Fonte des glaçons</label></span>
           <output id="v-melt" for="c-melt">givrés</output></div>
@@ -471,6 +476,12 @@
       <span class="decor-color"><input class="clr" type="color" id="o-decor-color" value="#c9ab7c"><button class="btn" type="button" id="o-decor-color-reset">D'origine</button></span></div></div>
     <div class="grp"><div class="l-head"><h2 id="h-plate">Plaque</h2><span class="pick-val" id="plate-name"></span></div>
       <div class="swatches" id="p-plate" role="group" aria-labelledby="h-plate"></div><select id="o-plate" hidden></select></div>
+    <div class="grp">
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-turn">Plateau tournant</label><output id="v-turn" for="c-turn">arrêté</output></div>
+        <input class="rng" id="c-turn" type="range" min="0" max="30" step="0.5" value="0">
+      </div>
+    </div>
     <p class="note">Changer de décor recharge la scène (quelques secondes) ; la plaque change sur place.</p>
   </div>
   <!-- Volet « Lumière » (bouton en haut à droite) : ambiances prêtes, puis les curseurs. -->

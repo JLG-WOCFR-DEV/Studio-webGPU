@@ -180,6 +180,10 @@ const S = {
   frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', 1, 0.25, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
   light: num('lum', 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', 1, 0, 2),
   fog: qs.get('buee') !== '0', drops: qs.get('gouttes') !== '0',
+  /** Taille des gouttes (échelle `scale` de la surface mouillée) : curseur de la bande et du panneau Moteur. */
+  dropScale: num('gouttes-taille', settings.wet.scale, 0.5, 6),
+  /** Plateau tournant : socle et objet tournent autour de l'axe vertical (tours par minute, 0 = arrêté). */
+  turn: num('tournant', 0, 0, 30),
   plate: (qPlate && qPlate in PLATES ? qPlate : defaultPlate) as PlateId,
   /**
    * Mode caméra (bouton « Caméra », facultatif) : objectif simulé et mise au point au clic. Par défaut, vue d'orbite
@@ -220,7 +224,8 @@ const URL_KEYS: [string, () => string, string][] = [
   ['givre', () => String(S.frost), String(FROST_DEFAULT)], ['res', () => String(S.res), '1'], ['co2', () => String(S.co2), String(settings.co2)],
   ['retro', () => String(S.backlight), String(settings.backlight)], ['lum', () => String(S.light), '1'],
   ['dir', () => String(S.azimuth), String(settings.sun.az)], ['teinte', () => String(S.warmth), '0'], ['amb', () => String(S.ambient), '1'],
-  ['buee', () => (S.fog ? '1' : '0'), '1'], ['gouttes', () => (S.drops ? '1' : '0'), '1'], ['plaque', () => S.plate, defaultPlate],
+  ['buee', () => (S.fog ? '1' : '0'), '1'], ['gouttes', () => (S.drops ? '1' : '0'), '1'],
+  ['gouttes-taille', () => String(S.dropScale), String(settings.wet.scale)], ['tournant', () => String(S.turn), '0'], ['plaque', () => S.plate, defaultPlate],
   ['cam', () => (S.camera ? '1' : ''), ''], ['vue', () => (S.free ? 'libre' : ''), ''], ['objectif', () => S.lens, DEFAULT_LENS],
   ['diaph', () => String(S.stops), '0'], ['cadrage', () => (S.keepFraming ? '1' : '0'), '1'],
   ['fonte', () => String(Math.round(S.melt * 1000) / 1000), '0'], ['fondre', () => (S.meltAuto ? '1' : '0'), '0'],
@@ -234,6 +239,7 @@ function saveState(): void {
 }
 renderer.setPixelRatio(NATIVE_DPR * S.res);
 bs.setCO2(S.co2);
+bs.wet.params.scale = S.dropScale;
 bs.setIceMelt(S.melt);
 bs.setBacklight(S.backlight);
 bs.setLight({ intensity: S.light, azimuth: S.azimuth, warmth: S.warmth });
@@ -345,6 +351,14 @@ function step(dt: number): void {
   bs.simulate(dt, camera, renderer.domElement.height);
   manipulation.update(dt);
   if (manipulation.enabled) paintHandlingState();
+  // Plateau tournant : objet et socle autour de l'axe vertical (vélocité par objet : flou de mouvement, TRAA). La
+  // carte d'ombre suit ; caustiques et captures du verre suivent par leurs traqueurs. Arrêté pendant la manipulation.
+  if (S.turn > 0 && !manipulation.enabled) {
+    const da = (S.turn * 2 * Math.PI / 60) * dt;
+    bs.root.rotation.y += da;
+    bs.stage.socle.rotation.y += da;
+    bs.key.shadow.needsUpdate = true;
+  }
   // Mise au point de l'étage `dof` : profondeur du point cliqué, sinon distance caméra → cible de l'orbite (suit la
   // chorégraphie et l'orbite de l'utilisateur).
   const depth = focusPoint ? focusPoint.clone().sub(camera.position).dot(camera.getWorldDirection(new Vector3())) : 0;
@@ -436,6 +450,9 @@ const sliders: Slider[] = [
   { id: 'frost', value: () => S.frost, set: (v) => { S.frost = v; if (v > 0) frostLast = v; paintFrostSwitch(); },
     fmt: (v) => (v > 0 ? `${Math.round(v * 100)} %` : 'coupé') },
   { id: 'co2', value: () => S.co2, set: (v) => { S.co2 = v; bs.setCO2(v); }, fmt: (v) => `${Math.round(v * 100)} %` },
+  { id: 'drops', value: () => S.dropScale, set: (v) => { S.dropScale = v; bs.wet.params.scale = v; if (bs.wet.idle) bs.wet.update(0); },
+    fmt: (v) => `×${v.toFixed(2)}` },
+  { id: 'turn', value: () => S.turn, set: (v) => { S.turn = v; }, fmt: (v) => (v > 0 ? `${String(v).replace('.', ',')} tr/min` : 'arrêté') },
   { id: 'melt', value: () => S.melt, set: (v) => { S.melt = v; meltShown = v; bs.setIceMelt(v); },
     fmt: (v) => (v < 0.01 ? 'givrés' : `${Math.round(v * 100)} %`) },
   { id: 'backlight', value: () => S.backlight, set: (v) => { S.backlight = v; bs.setBacklight(v); }, fmt: (v) => v.toFixed(2) },
@@ -817,6 +834,7 @@ const DECOR_THUMB: Record<DecorId, string> = {
   soiefluide: 'repeating-linear-gradient(95deg, #cdb3a8 0 6%, #f6e9e2 10%, #d9c1b6 15%)',
   travertin: 'repeating-linear-gradient(0deg, rgba(110,90,64,.18) 0 2px, transparent 2px 7px), linear-gradient(#e2d2b4, #c9b48f)',
   eau: 'linear-gradient(#1b2226, #3c3428 45%, #05080a 55%, #1c2023)',
+  salle: 'radial-gradient(ellipse 22% 30% at 50% 32%, #ffd89a, transparent 70%), linear-gradient(transparent 58%, #2a1c0b 58%, #120c05), linear-gradient(90deg, #6e4e22, #c99a48 20%, #efe7d8 24%, #b8893f 28%, #6e4e22 50%, #b8893f 72%, #efe7d8 76%, #c99a48 80%, #6e4e22)',
   bokeh: 'radial-gradient(circle at 26% 36%, #defcff 0 2%, transparent 5%), radial-gradient(circle at 74% 58%, #b6dadd 0 5%, transparent 10%), repeating-linear-gradient(165deg, #080f12 0 18%, #5d7d80 24%, #17272a 30%)',
   petale: 'radial-gradient(ellipse 30% 60% at 45% 50%, #f3eee6 60%, #e3b45a 64%, transparent 68%), radial-gradient(circle at 50% 40%, #6b4a22, #070605 70%)',
 };
@@ -886,9 +904,14 @@ function selectDrink(d: Drink): void {
 drinkSel.addEventListener('change', () => selectDrink(drinkSel.value as Drink));
 const fogChk = document.getElementById('o-fog') as HTMLInputElement, dropsChk = document.getElementById('o-drops') as HTMLInputElement;
 fogChk.checked = S.fog; dropsChk.checked = S.drops;
-const onShow = (): void => { S.fog = fogChk.checked; S.drops = dropsChk.checked; bs.setShow(S.fog, S.drops); saveState(); };
+// Interrupteur des gouttes de la bande : même état que la case du tiroir d'options.
+const dropsSw = document.getElementById('t-drops') as HTMLInputElement;
+const paintDropsSwitch = (): void => { dropsSw.checked = S.drops; dropsSw.closest('.ctl')!.classList.toggle('off', !S.drops); };
+const onShow = (): void => { S.fog = fogChk.checked; S.drops = dropsChk.checked; bs.setShow(S.fog, S.drops); paintDropsSwitch(); saveState(); };
 fogChk.addEventListener('change', onShow);
 dropsChk.addEventListener('change', onShow);
+dropsSw.addEventListener('change', () => { dropsChk.checked = dropsSw.checked; onShow(); });
+paintDropsSwitch();
 const lensSel = document.getElementById('o-lens') as HTMLSelectElement;
 for (const l of LENSES) lensSel.add(new Option(l.label, l.id, false, l.id === S.lens));
 const frameChk = document.getElementById('o-frame') as HTMLInputElement;
@@ -1374,7 +1397,11 @@ const engineEl = document.getElementById('engine') as HTMLElement;
 /** Réflexions d'écran possibles : pas sous ?nossr, ni après un refus du compilateur de shaders (repli plus bas). */
 const ssrState = { ok: !qs.has('nossr') };
 const engine = mountEnginePanel(document.getElementById('engine-body') as HTMLElement, {
-  bs, renderer, get ssr() { return ssrState.ok; }, onChange: () => { suspend(); quick.refreshAll(); },
+  bs, renderer, get ssr() { return ssrState.ok; }, onChange: () => {
+    suspend(); quick.refreshAll();
+    // Taille des gouttes réglée dans le panneau : la bande et l'adresse la suivent.
+    if (bs.wet.params.scale !== S.dropScale) { setSlider('drops', bs.wet.params.scale); saveState(); }
+  },
 });
 function showEngine(open: boolean): void {
   if (open) showLight(false);
