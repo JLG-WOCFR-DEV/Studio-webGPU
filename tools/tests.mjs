@@ -2343,14 +2343,14 @@ const canHelpers = () => {
 }
 
 // S6 — balayage de la page Studio : chaque modèle de bouteille, chaque objet (listes lues dans la page : un objet ajouté
-// est couvert sans toucher au test), et le décor « or ». Une seule page, rechargée à chaque scène. Par scène : 4 s
+// est couvert sans toucher au test), et les décors « or » et « vent ». Une seule page, rechargée à chaque scène. Par scène : 4 s
 // simulées ; chaque tiroir et volet ouvert puis fermé ; givre allumé là où il existe (bouteilles, bières, canettes),
 // caché ailleurs ; ambiances de lumière ; préréglages Rapide, Cinéma, Élevé ; mode appareil photo et mise au point au clic ;
 // débouchage (bouteilles) ; image lue. Échec : erreur de page, image plate ou noire, givre proposé là où il ne doit pas.
 {
   const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
   const { modeles, objets } = await page.evaluate(() => ({ modeles: window.__studio.models, objets: window.__studio.objects.map((o) => [o.id, o.category]) }));
-  const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
+  const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ['&decor=vent', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
   const parScene = [];
   for (const [extra, categorie] of scenes) {
     const n0 = logs.length;
@@ -2400,7 +2400,7 @@ const canHelpers = () => {
   }
   await browser.close();
   const rates = parScene.filter((s) => !s.ok);
-  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
+  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décors or et vent) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
     rates.length === 0 && parScene.length >= 20, rates.length ? { echecs: rates, scenes: parScene.length } : { scenes: parScene.length, detail: parScene.map((s) => `${s.scene}:${s.couleurs}`) });
 }
 
@@ -2428,6 +2428,68 @@ const canHelpers = () => {
   const ok = nouvelles === 0 && apres.couleurs > 50 && (FXC_FALLBACK ? repli && !avant.ssr : avant.ssr && !repli);
   rec('S7', 'Repli des réflexions d’écran : sous FXC, l’étage est coupé au premier refus du shader, puis aucune erreur ; ailleurs, il reste actif sans erreur ; image non plate',
     ok, { fxc: FXC_FALLBACK, ssrApresChargement: avant.ssr, avertissementRepli: repli, erreursApres: nouvelles, couleurs: apres.couleurs });
+}
+
+// S8 — décor « vent » (soie au vent, src/studio/windCloth.ts) : choisi par sa carte dans le tiroir Scène (la page se
+// recharge sur ?decor=vent), sans erreur, curseurs du ventilateur montrés. Caméra figée (molette : chorégraphie
+// suspendue) : 0,5 s simulée change l'image dans la zone des tissus bien plus qu'un second rendu du même état (contrôle :
+// gigue TRAA) ; la vélocité de la passe de scène est non nulle sur les tissus après un pas, nulle au même état (le flou
+// de mouvement et le TRAA voient les tissus bouger). Vent coupé au curseur : adresse et ventilateur suivent, le vent
+// effectif retombe.
+{
+  const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
+  const n0 = logs.length;
+  let r;
+  try {
+    const avant = await page.evaluate(() => ({ carte: !!document.querySelector('#p-decor button[data-value="vent"]'), ventCache: document.getElementById('g-wind').hidden }));
+    await page.evaluate(() => { document.getElementById('scene-btn').click(); document.querySelector('#p-decor button[data-value="vent"]').click(); });
+    await page.waitForURL(/decor=vent/, { timeout: 30000 });
+    await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 120000 });
+    r = await page.evaluate(async () => {
+      const S = window.__studio, B = S.bs, R = S.renderer, q = () => R.backend.device.queue.onSubmittedWorkDone();
+      const grab = async () => { await q(); return atob((await window.__readCanvas()).b64); };
+      const diff = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) if (i % 4 !== 3) d += Math.abs(a.charCodeAt(i) - b.charCodeAt(i)); return +(d / (a.length / 4 * 3)).toFixed(3); };
+      const decor = new URLSearchParams(location.search).get('decor');
+      const ventMontre = !document.getElementById('g-wind').hidden;
+      S.seek(1); S.wheel();
+      S.advance(2, 1 / 30);
+      const a = await grab();
+      const phase0 = S.wind.state().phase;
+      S.advance(0.5, 1 / 30);
+      const b = await grab();
+      S.render();
+      const c = await grab();
+      // Vélocité (MRT de la passe de scène, demi-flottants) : part des pixels en mouvement, caméra figée.
+      const rt = B.image.scenePass.renderTarget, idx = rt.textures.findIndex((t) => t.name === 'velocity');
+      const half = (h) => { const e = (h >> 10) & 31, f = h & 1023, v = e === 0 ? f * 2 ** -24 : (1 + f / 1024) * 2 ** (e - 15); return h & 0x8000 ? -v : v; };
+      const moving = async () => {
+        const px = await R.readRenderTargetPixelsAsync(rt, 0, 0, rt.width, rt.height, idx);
+        const n = rt.width * rt.height, ch = px.length / n; let m = 0;
+        for (let i = 0; i < n; i++) if (Math.hypot(half(px[i * ch]), half(px[i * ch + 1])) > 1e-4) m++;
+        return +(100 * m / n).toFixed(2);
+      };
+      S.advance(1 / 30, 1 / 30); await q();
+      const velPas = await moving();
+      S.render(); await q();
+      const velMeme = await moving();
+      // Vent coupé au curseur.
+      const inp = document.getElementById('c-wind');
+      inp.value = '0'; inp.dispatchEvent(new Event('input'));
+      S.advance(4, 1 / 30);
+      return {
+        decor, ventMontre, bouge: diff(a, b), controle: diff(b, c), phase: +(S.wind.state().phase - phase0).toFixed(3), velPas, velMeme,
+        coupe: { force: S.wind.get().strength, adresse: new URLSearchParams(location.search).get('vent'), effectif: +S.wind.state().wind.toFixed(3),
+          affiche: document.getElementById('v-wind').textContent },
+      };
+    });
+    r = { ...avant, ...r };
+  } catch (e) { r = { plantage: String(e.message ?? e).slice(0, 200) }; }
+  const erreurs = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l));
+  await browser.close();
+  rec('S8', 'Décor « vent » : choisi par sa carte du tiroir Scène (?decor=vent), sans erreur, curseurs du ventilateur montrés (cachés ailleurs) ; caméra figée, 0,5 s simulée change l’image (≥ 3 × un second rendu du même état, ≥ 1) ; vélocité non nulle sur les tissus après un pas (≥ 5 % des pixels), nulle au même état ; vent coupé au curseur : adresse vent=0, vent effectif < 0,1',
+    !r.plantage && erreurs.length === 0 && r.carte && r.ventCache && r.decor === 'vent' && r.ventMontre && r.bouge >= 1 && r.bouge >= 3 * r.controle
+      && r.phase > 0 && r.velPas >= 5 && r.velMeme === 0 && r.coupe.force === 0 && r.coupe.adresse === '0' && r.coupe.effectif < 0.1,
+    erreurs.length ? { ...r, erreurs: erreurs.slice(0, 3) } : r);
 }
 
 // ------------------------------------------------------------------ Typographie en cartes volantes (C19)

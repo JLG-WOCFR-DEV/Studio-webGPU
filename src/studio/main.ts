@@ -23,6 +23,7 @@ import { LENSES } from '../render/lens.js';
 import { createFreeCamera, FREE_CAMERA_HELP } from '../render/freeCamera.js';
 import { STUDIO_OBJECTS, createStudioObject, type StudioObject, type StudioObjectId } from './objects.js';
 import { DECORS, decorDef, type DecorId } from './decor.js';
+import { WIND_DEFAULTS, WIND_MAX, WIND_MIN } from './windCloth.js';
 import { exportSceneEXR, downloadEXR, type EXRCompression } from '../render/exportEXR.js';
 import { ObjectManipulation } from './manipulation.js';
 import { StudioLightmap, LIGHTMAP_QUALITY, type LightmapQuality } from './lightmap.js';
@@ -195,6 +196,10 @@ const S = {
   melt: num('fonte', 0, 0, 1), meltAuto: qs.get('fondre') === '1',
   /** Affichage en fil de fer (menu du compteur d'images). */
   wire: qs.get('filaire') === '1',
+  /** Ventilateur du décor « vent » : force, direction (degrés, 0 = vers la caméra), rafales. */
+  wind: num('vent', WIND_DEFAULTS.strength, WIND_MIN.strength, WIND_MAX.strength),
+  windDir: num('vent-dir', WIND_DEFAULTS.direction, WIND_MIN.direction, WIND_MAX.direction),
+  gusts: num('rafales', WIND_DEFAULTS.gusts, WIND_MIN.gusts, WIND_MAX.gusts),
 };
 // Étiquette en calques (src/studio/layers.ts) : gardée dans ce navigateur (calques, images, polices importées), trop
 // lourde pour l'adresse. ?marque=… remplace le texte du calque « marque » de l'étiquette d'origine.
@@ -225,6 +230,8 @@ const URL_KEYS: [string, () => string, string][] = [
   ['diaph', () => String(S.stops), '0'], ['cadrage', () => (S.keepFraming ? '1' : '0'), '1'],
   ['fonte', () => String(Math.round(S.melt * 1000) / 1000), '0'], ['fondre', () => (S.meltAuto ? '1' : '0'), '0'],
   ['filaire', () => (S.wire ? '1' : '0'), '0'],
+  ['vent', () => String(S.wind), String(WIND_DEFAULTS.strength)], ['vent-dir', () => String(S.windDir), String(WIND_DEFAULTS.direction)],
+  ['rafales', () => String(S.gusts), String(WIND_DEFAULTS.gusts)],
 ];
 function saveState(): void {
   const q = new URLSearchParams(location.search);
@@ -238,6 +245,7 @@ bs.setIceMelt(S.melt);
 bs.setBacklight(S.backlight);
 bs.setLight({ intensity: S.light, azimuth: S.azimuth, warmth: S.warmth });
 bs.setAmbient(S.ambient);
+bs.wind?.set({ strength: S.wind, direction: S.windDir, gusts: S.gusts });
 if (settings.liveOptions) bs.setShow(S.fog, S.drops);
 bs.setLabelLayers(layers);
 /** Plaque : textures chargées à la demande (la dernière demande gagne). */
@@ -445,6 +453,12 @@ const sliders: Slider[] = [
     fmt: (v) => (Math.abs(v) < 0.02 ? 'neutre' : v > 0 ? 'chaude ' + Math.round(v * 100) + ' %' : 'froide ' + Math.round(-v * 100) + ' %') },
   { id: 'ambient', value: () => S.ambient, set: (v) => { S.ambient = v; bs.setAmbient(v); }, fmt: (v) => v.toFixed(2) },
   { id: 'fstop', value: () => S.stops, set: (v) => { S.stops = v; applyAperture(); }, fmt: () => `f/${fmtF(LENS.fNumber)}` },
+  { id: 'wind', value: () => S.wind, set: (v) => { S.wind = v; bs.wind?.set({ strength: v }); },
+    fmt: (v) => (v < 0.01 ? 'arrêté' : `${Math.round(v * 100)} %`) },
+  { id: 'winddir', value: () => S.windDir, set: (v) => { S.windDir = v; bs.wind?.set({ direction: v }); },
+    fmt: (v) => (Math.abs(v) < 3 ? 'vers l’objectif' : (v > 0 ? 'droite ' : 'gauche ') + Math.round(Math.abs(v)) + '°') },
+  { id: 'gusts', value: () => S.gusts, set: (v) => { S.gusts = v; bs.wind?.set({ gusts: v }); },
+    fmt: (v) => (v < 0.01 ? 'aucune' : `${Math.round(v * 100)} %`) },
 ];
 
 // ---------------------------------------------------------------- objectif
@@ -819,6 +833,7 @@ const DECOR_THUMB: Record<DecorId, string> = {
   eau: 'linear-gradient(#1b2226, #3c3428 45%, #05080a 55%, #1c2023)',
   bokeh: 'radial-gradient(circle at 26% 36%, #defcff 0 2%, transparent 5%), radial-gradient(circle at 74% 58%, #b6dadd 0 5%, transparent 10%), repeating-linear-gradient(165deg, #080f12 0 18%, #5d7d80 24%, #17272a 30%)',
   petale: 'radial-gradient(ellipse 30% 60% at 45% 50%, #f3eee6 60%, #e3b45a 64%, transparent 68%), radial-gradient(circle at 50% 40%, #6b4a22, #070605 70%)',
+  vent: 'linear-gradient(170deg, transparent 52%, #d39f4f 53%, #f0cf86 56%, transparent 57%), repeating-linear-gradient(80deg, rgba(246,236,218,.55) 0 7%, rgba(246,236,218,.2) 12%, rgba(246,236,218,.6) 18%), linear-gradient(#8a7150, #6b563b 70%, #0c0b0a 70%)',
 };
 picker(decorSel, 'p-decor', (id) => { const s = document.createElement('span'); s.className = 'thumb'; s.style.background = DECOR_THUMB[id as DecorId]; return s; });
 decorSel.addEventListener('change', () => {
@@ -850,6 +865,8 @@ if (bs.decorDefaultColor) {
     bs.setDecorColor(null); decorColorIn.value = bs.decorDefaultColor!; setColorParam(null);
   });
 }
+// Ventilateur du décor « vent » : curseurs montrés pour ce décor seulement.
+(document.getElementById('g-wind') as HTMLElement).hidden = !bs.wind;
 // Marque gravée sur le bouchon (flacons) : ?marque=…, « rabanne » par défaut ; redessinée à la frappe.
 const brandGrp = document.getElementById('g-brand') as HTMLElement;
 const brandIn = document.getElementById('o-brand') as HTMLInputElement;
@@ -1802,6 +1819,8 @@ const ctx = {
   recork(): void { recork(); },
   /** État de la mousse (paquets en vol, sur le verre, au sol ; milieu ; bouchon). */
   foam() { return bs.foam.stats(); },
+  /** Ventilateur du décor « vent » (réglages et état simulé) ; null pour les autres décors. */
+  wind: bs.wind ? { get: () => bs.wind!.get(), state: () => bs.wind!.state() } : null,
   /** Dimensions du tampon de rendu. */
   drawing(): [number, number] { const v = renderer.getDrawingBufferSize(new Vector2()); return [v.x, v.y]; },
 };

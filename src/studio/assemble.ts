@@ -23,6 +23,7 @@ import { Bubbles } from './bubbles.js';
 import { createFoamHead, type FoamHead } from './foamHead.js';
 import type { StudioObject } from './objects.js';
 import { createDecorSet, decorDef, type DecorId, type DecorSet } from './decor.js';
+import type { WindControls } from './windCloth.js';
 import { FoamGusher, type Drink } from './foam.js';
 import type { DecalLayout } from '../glass/surface.js';
 import { LayerLabel, type Layer } from './layers.js';
@@ -374,6 +375,8 @@ export interface BottleScene {
   setDecorColor(hex: string | null): void;
   /** Couleur d'origine du décor (#rrggbb) ; null : décor sans couleur réglable. */
   readonly decorDefaultColor: string | null;
+  /** Ventilateur du décor « vent » (force, direction, rafales) ; null pour les autres décors. */
+  readonly wind: WindControls | null;
   /** Fonte des glaçons du bac (0 : givrés, 1 : petits, ronds, mouillés, dans l'eau de fonte) ; sans bac, sans effet. */
   setIceMelt(m: number): void;
   /** La scène a des glaçons (canette dans le bac). */
@@ -850,6 +853,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       stage.setBackground(decorSet ? decorSet.setColor(hex) : hex ?? studioBackground);
     },
     decorDefaultColor: decorSet ? decorSet.defaultColor : '#' + new Color(studioBackground).getHexString(),
+    wind: decorSet?.wind ?? null,
     setIceMelt(m) {
       if (!ice || m === ice.value) return;
       ice.setMelt(m);
@@ -874,8 +878,11 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       if (!wet.idle || foam.active) wet.update(dt);
       stage.puddle.update(dt);
       bubbles.update(dt);
+      // Tissus au vent : les rubans portent ombre, la carte d'ombre suit leur mouvement.
+      if (decorSet?.update) { decorSet.update(dt); key.shadow.needsUpdate = true; }
     },
     render(sceneNow, cam) {
+      decorSet?.beforeRender?.();
       scheduler.run();
       manager.capture(sceneNow, cam);
       // Pipeline en recompilation (reconfiguration) : pas de rendu direct, dont les pipelines (cible du canevas, sans MRT)
