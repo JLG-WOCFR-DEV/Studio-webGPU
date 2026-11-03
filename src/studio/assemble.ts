@@ -503,6 +503,13 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       thickness: 0.1, dispersion: 0.08, internalBlur: 0.25, attenuationColor: new Color('#d3ecf7'), attenuationDistance: 0.5,
     });
   }
+  if (obj?.interior) {
+    // Contenu en maillages : la réfraction s'arrête à la cavité, 4 mm derrière la paroi. Avec la mesure jusqu'à la face arrière, le
+    // rayon sortait loin de la cavité et le jus ne se voyait plus qu'au centre. Le disque du rétroéclairage déborderait
+    // du petit fond du flacon.
+    glass.setGlassParams({ thickness: 0.018 });
+    stage.backlight.disk.visible = false;
+  }
   // Glaçons : givre de surface, cœur laiteux et fonte (src/studio/ice.ts ; rugosité et flou interne repris par la fonte).
   const ice = CAN?.tray ? new IceLook(CAN.tray.ice, glass, { count: CAN.tray.count, floorY: CAN.tray.floorY, trayInner }) : null;
   /** Canette : corps (surface mouillée), languette, bac ; matériaux posés après la surface mouillée. */
@@ -529,7 +536,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   }
   const manager = new BackdropManager(renderer);
   const group = manager.addGroup(glassMesh, { captureSamples: 1 });
-  manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: 0.75, backsideResolutionScale: 0.5 });
+  // Contenu en maillages (obj.interior) : il n'existe que dans ces captures, à pleine résolution pour rester net.
+  manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: obj?.interior ? 1 : 0.75, backsideResolutionScale: obj?.interior ? 1 : 0.5 });
   caustics.addSource(glassMesh);
   // Canette sans bac : pas de verre visible, pas de caustiques.
   if (CAN && !CAN.tray) caustics.enabled = false;
@@ -573,6 +581,11 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     objCap.position.copy(glassMesh.position); objCap.rotation.y = glassMesh.rotation.y;
     objCap.castShadow = true; objCap.receiveShadow = true;
     root.add(objCap);
+    for (const part of C.parts ?? []) {
+      const material = new MeshPhysicalNodeMaterial({color:part.color,metalness:part.metalness,roughness:part.roughness,transmission:part.transmission??0,thickness:.008,ior:1.46,vertexColors:part.geometry.hasAttribute('color')});
+      if(stage.highlightEnvironment) material.envMap=stage.highlightEnvironment;
+      const mesh=new Mesh(part.geometry,material);mesh.name=part.name??'Détail de monture';mesh.castShadow=true;mesh.receiveShadow=true;objCap.add(mesh);
+    }
   }
   // Strass du chaînon (« Pure Diamonds ») : taille brillant, facettes claires et sombres, éclats (createJewelMaterial,
   // perfume.ts) ; reflets : l'environnement du verre (boîte frontale comprise).
@@ -615,6 +628,12 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     }
   };
   aimObject();
+
+  // Intérieur du flacon : maillages de capture, dans le repère du verre.
+  for (const part of obj?.interior?.meshes(glass.glass.medium, stage.highlightEnvironment ?? null, glassMesh.position.y) ?? []) {
+    part.position.copy(glassMesh.position); part.rotation.y = glassMesh.rotation.y;
+    root.add(part);
+  }
 
   // Milieu composite (C10) : liquide sous la ligne de remplissage, mousse dorée, air dans le goulot. Objet : verre plein.
   const M = SET.medium;

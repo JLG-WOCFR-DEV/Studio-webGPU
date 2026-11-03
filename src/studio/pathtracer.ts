@@ -19,7 +19,7 @@ import {
   MeshBasicMaterial, RectAreaLight, Vector2, Vector3, type CircleGeometry, type Light, type Material, type Object3D,
   type PerspectiveCamera, type Scene, type Texture, type WebGPURenderer,
 } from 'three/webgpu';
-import { BACKDROP_ONLY_LAYER } from '../glass/index.js';
+import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER } from '../glass/index.js';
 import type { DecalLayout } from '../glass/surface.js';
 import type { BottleScene } from './assemble.js';
 import { plateLook, type PlateId } from './plates.js';
@@ -388,8 +388,12 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
       for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
+        if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.layers.mask === 1 << CLEAN_CAPTURE_LAYER || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
         else if (mat === glass) { if (bottleMode) skip.add(mat); else roles.set(mat, (m) => glassLook(m, glass.roughness)); }
+        else if (mat.userData.reliefNormals) roles.set(mat, (m) => {   // relief gravé (bouton du flacon Lady Million)
+          fromNode(mat)(m);
+          m.normalMap = texOf((mat.userData.reliefNormals as () => Texture)(), false);
+        });
         else if (mesh.name === 'liquide') roles.set(mat, (m) => {   // gouttes du débouchage
           m.transmissionWeight = 1; m.specularIor = MED.iorLiquid.value as number; m.specularRoughness = 0.02;
           m.transmissionColor = rgb(MED.liquidColor.value as Color); m.transmissionDepth = MED.liquidDistance.value as number;
@@ -418,6 +422,20 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       const profile = bs.bottle.profile;
       proxy('verre', bs.bottle.glass, shellLook);
       proxy('verre-int', new LatheGeometry(insetProfile(profile, WALL).reverse(), SEGMENTS), shellLook);
+    }
+    // Flacon Lady Million : paroi de la cavité, jus, pompe et tige en vrais volumes imbriqués.
+    const inside = bs.object?.interior;
+    if (inside) {
+      proxy('cavite', inside.proxies.cavity, shellLook);
+      proxy('tige', inside.proxies.tube, shellLook);
+      proxy('jus', inside.proxies.juice, (m) => {
+        m.baseColor = [1, 1, 1]; m.transmissionWeight = 1; m.specularRoughness = 0;
+        m.specularIor = MED.iorLiquid.value as number;
+        m.transmissionColor = rgb(inside.juice); m.transmissionDepth = inside.juiceDistance;
+      });
+      proxy('pompe', inside.proxies.pump, (m) => {
+        m.baseColor = rgb(new Color(inside.pumpColor)); m.baseMetalness = 1; m.specularRoughness = 0.22;
+      });
     }
     const drop = (mesh: Mesh | null): null => {
       if (mesh) { mesh.geometry.dispose(); mesh.removeFromParent(); added.splice(added.indexOf(mesh), 1); }

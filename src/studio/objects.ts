@@ -11,7 +11,8 @@
 //
 // Parfums (catégorie « Parfums ») : flacon taillé « For Her » de tools/parfum-blender.py (src/studio/perfume.ts), volume
 // plein lui aussi ; son haut fumé est la bande de « mousse » du milieu, sombre et sans lueur, et son capot doré un
-// maillage opaque à part (`cap`).
+// maillage opaque à part (`cap`). Le flacon Lady Million (src/studio/lady.ts) fait exception : sa cavité et
+// son jus sont des maillages vus seulement dans les captures, réfractés par les facettes (`interior`).
 //
 // Loupe (catégorie « Objets du lab ») : lentille biconvexe en verre (le verre de la scène), monture et manche opaques (le
 // capot). Elle n'est pas posée : elle se tourne vers le soleil et se place pour que son foyer tombe sur le socle (`aim`),
@@ -26,7 +27,7 @@ import {
   PERFUME_BODY_HEIGHT, PERFUME_BOWL, PERFUME_JUICE_BOTTOM, PERFUME_SMOKE_FROM, engraveBrand, perfumeBodyGeometry, perfumeCapGeometry,
   perfumeJewelsGeometry,
 } from './perfume.js';
-import { LADY_FRONT_ROTATION, LADY_GLASS_TOP, LADY_JUICE_BOTTOM, engraveLadyTable, ladyCapGeometry, ladyGlassGeometry } from './lady.js';
+import { engraveLadyTable, ladyButtonGeometry, ladyCapParts, ladyGlassGeometry, ladyInterior, type LadyInterior } from './lady.js';
 
 export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | 'biere-rousse' | 'biere-brune';
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
@@ -93,6 +94,9 @@ export interface StudioMedium {
 
 /** Pièce opaque posée sur l'objet (capot d'un flacon), dans le repère de l'objet. */
 export interface StudioCap {
+  readonly transmission?: number;
+  readonly name?: string;
+  readonly parts?: readonly StudioCap[];
   readonly geometry: BufferGeometry;
   readonly color: string;
   readonly metalness: number;
@@ -119,6 +123,8 @@ export interface StudioAim {
 }
 
 export interface StudioObject {
+  /** Intérieur d'un flacon (Lady Million) : cavité, jus et pompe, vus à travers le verre. */
+  readonly interior?: LadyInterior;
   readonly id: StudioObjectId;
   /** Géométrie avec UV (surface mouillée). */
   readonly geometry: BufferGeometry;
@@ -378,24 +384,29 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
       };
     }
     case 'lady-million': case 'lady-million-royal': {
-      // Lady Million (src/studio/lady.ts) : diamant de 7,6 cm (0,30 unité), capot en couronne d'or gravé, pavillon de
-      // verre. Jus jusqu'au haut du verre, fond de verre épais ; doré (Eau de Parfum, photos du site Rabanne) ou rubis
-      // (Royal : « motif floral rouge », d'après les revendeurs).
-      const geometry = cylindricalUV(ladyGlassGeometry(SCALE), LADY_GLASS_TOP * SCALE);
+      // Lady Million (src/studio/lady.ts), relevé sur un flacon réel : posé sur le flanc (pose dans la géométrie), capot
+      // d'or champagne dont le bouton gravé est la pièce principale. Le jus vit dans `interior` : le milieu du verre garde
+      // seulement son niveau (manipulation) et ne teinte plus rien (distance très longue), sinon les parois seraient
+      // ambrées. Doré (Eau de Parfum) ou rubis (Royal : « motif floral rouge », d'après les revendeurs).
+      const glass = ladyGlassGeometry(SCALE);
+      glass.computeBoundingBox();
+      const geometry = cylindricalUV(glass, glass.boundingBox!.max.y);
       geometry.computeBoundingBox(); geometry.computeBoundingSphere();
-      const juice = id === 'lady-million' ? lin(0.80, 0.55, 0.16) : lin(0.75, 0.08, 0.12);
+      const juice = id === 'lady-million' ? lin(0.86, 0.55, 0.07) : lin(0.75, 0.08, 0.12);
+      const gold = '#edc994', interior = ladyInterior(SCALE, juice, 0.05 * SCALE);
       return {
-        // Cerf-volant de l'orifice du diffuseur face à la caméra, comme sur les photos.
-        id, geometry, y: 0, rotationY: LADY_FRONT_ROTATION, wrapU: true, credit: null, orbit: 1.4, background: '#d8d0c6',
-        caustics: { extent: 0.6, centerY: 0.12, grid: 512 },
+        // Plaque gravée vers la caméra, orifice en bas, comme sur les photos.
+        id, geometry, y: 0, rotationY: 0, wrapU: true, credit: null, orbit: 1.4, background: '#d8d0c6',
+        caustics: { extent: 0.6, centerY: 0.16, grid: 512 },
         cap: {
-          geometry: ladyCapGeometry(SCALE), color: '#ffdc9a', metalness: 1, roughness: 0.1,
-          engrave: (mat) => engraveLadyTable(mat, SCALE), brand: 'Lady Million',
+          geometry: ladyButtonGeometry(SCALE), color: gold, metalness: 1, roughness: 0.17,
+          engrave: (mat) => engraveLadyTable(mat, SCALE), brand: 'Lady Million', parts: ladyCapParts(SCALE, gold),
         },
+        interior,
         medium: {
-          fill: LADY_GLASS_TOP * SCALE, bottom: LADY_JUICE_BOTTOM * SCALE, foamThickness: 0,
-          liquid: juice, liquidDistance: 0.05 * SCALE, foamColor: lin(0.03, 0.015, 0.008), foamDensity: 12,
-          scatter: 0.5, foamAmbient: 0, foamScatter: 0,
+          fill: interior.fill, bottom: interior.floor, foamThickness: 0,
+          liquid: juice, liquidDistance: 1000, foamColor: lin(0.03, 0.015, 0.008), foamDensity: 12,
+          scatter: 0, foamAmbient: 0, foamScatter: 0,
         },
       };
     }
