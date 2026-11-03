@@ -90,7 +90,10 @@ export class LiquidDynamics {
   }
 
   reset(fill: number): void {
-    this.initialVolume = this.volume = this.shape.cells.reduce((s, c) => s + (c.p.y <= fill ? c.weight : 0), 0);
+    // Same smoothed quadrature as solveFill (upright, calm surface): at rest the solved level gives back `fill`, not the
+    // next sample layer.
+    const band = this.fillBand;
+    this.initialVolume = this.volume = this.shape.cells.reduce((s, c) => s + c.weight * clamp((fill - c.p.y) / (2 * band) + 0.5, 0, 1), 0);
     this.fill = fill; this.flow = this.exitSpeed = 0; this.running = false; this.run = 0;
     this.normal.copy(UP); this.basisX.set(1, 0, 0); this.basisZ.set(0, 0, 1);
     this.slopes.set(0, 0); this.slopeVelocity.set(0, 0); this.amplitudes.set(0, 0, 0); this.waveVelocity.set(0, 0, 0);
@@ -254,6 +257,9 @@ export class LiquidDynamics {
     }
   }
 
+  /** Half-width of the smoothed cell indicator used to turn a volume into a level. */
+  private get fillBand(): number { return Math.max(0.001, (this.shape.top - this.shape.bottom) / 96); }
+
   private solveFill(): void {
     let low = Infinity, high = -Infinity;
     const cells = this.shape.cells;
@@ -262,7 +268,7 @@ export class LiquidDynamics {
       low = Math.min(low, h); high = Math.max(high, h);
     }
     // Smooth quadrature avoids a staircase as the surface passes successive sample layers.
-    const band = Math.max(0.001, (this.shape.top - this.shape.bottom) / 96);
+    const band = this.fillBand;
     if (this.volume <= 1e-12) { this.fill = low - band - 0.03; return; }
     low -= band; high += band;
     for (let n = 0; n < 13; n++) {

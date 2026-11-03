@@ -1405,7 +1405,7 @@ const engineEl = document.getElementById('engine') as HTMLElement;
 /** Réflexions d'écran possibles : pas sous ?nossr, ni après un refus du compilateur de shaders (repli plus bas). */
 const ssrState = { ok: !qs.has('nossr') };
 const engine = mountEnginePanel(document.getElementById('engine-body') as HTMLElement, {
-  bs, renderer, get ssr() { return ssrState.ok; }, onChange: () => {
+  bs, renderer, get ssr() { return ssrState.ok; }, setFill: (h) => manipulation.setFill(h), onChange: () => {
     suspend(); quick.refreshAll();
     // Taille des gouttes réglée dans le panneau : la bande et l'adresse la suivent.
     if (bs.wet.params.scale !== S.dropScale) { setSlider('drops', bs.wet.params.scale); saveState(); }

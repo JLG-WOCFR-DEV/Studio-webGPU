@@ -163,6 +163,13 @@ export class ObjectManipulation {
     this.onChange();
   }
 
+  /** Fill level chosen in the panel while handling: it becomes the starting volume and the scene restarts from it. */
+  setFill(height: number): boolean {
+    if (!this.enabled) return false;
+    this.initialFill = height; this.reset(); this.onChange();
+    return true;
+  }
+
   reset(): void {
     this.release(); this.offset.set(0, 0, 0); this.target.set(0, 0, 0); this.previous.set(0, 0, 0);
     this.velocity.set(0, 0, 0); this.tilt.set(0, 0); this.angularVelocity.set(0, 0, 0); this.previousRotation.identity();

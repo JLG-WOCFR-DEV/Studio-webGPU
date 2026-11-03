@@ -132,7 +132,9 @@
   .engine .lbl { font: 400 12px/1.25 var(--font-ui); color: var(--ink); }
   .engine .val { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .engine .aux { font: 400 10px/1.3 var(--font-mono); color: var(--muted); }
-  .engine .row-toggle, .engine .row-readout { grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+  .engine .row-toggle, .engine .row-readout { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+  /* Lecture longue (format d'export, détail d'un calcul) : retour à la ligne, sans élargir le panneau. */
+  .engine .row-readout .val { white-space: normal; overflow-wrap: anywhere; text-align: right; line-height: 1.3; }
   .engine .row-toggle { cursor: pointer; }
   .engine .row-toggle.off { opacity: .45; cursor: default; }
   .engine .row-color { grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; cursor: pointer; }
