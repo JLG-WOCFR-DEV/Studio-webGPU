@@ -52,12 +52,15 @@ const edge = fixture();
 edge.volume -= 0.01;
 edge.parcels.push({ p: new Vector3(1.3, 0.1, 0), velocity: new Vector3(0, -30, 0), volume: 0.01, age: 0, run: -1 });
 step(edge);
-assert.ok(edge.puddles[0].p.y === edge.shape.floorY && edge.ledger.deposited > 0);
+const [plinth, floor] = edge.films;
+assert.ok(plinth.volume > 0 && floor.volume === 0 && edge.ledger.deposited > 0);
 assert.ok(edge.parcels.every(p => p.p.x > edge.shape.plinthRadius), 'only newly emitted rim runoff may remain airborne');
 for (let i = 0; i < 1200; i++) step(edge);
-assert.ok(edge.puddles.some(p => p.p.y === 0), 'overflow must reach ground, not float outside the plinth');
-for (const p of edge.puddles.filter(p => p.p.y > 0)) assert.ok(Math.hypot(p.p.x, p.p.z) + p.radius <= edge.shape.plinthRadius);
-result.edgeRunoff = edge.ledger;
+assert.ok(floor.volume > 0, 'overflow must reach ground, not float outside the plinth');
+// The plinth holds a pool of a few millimetres; what it cannot hold has run over its edge.
+const held = plinth.volume / (plinth.wetCells * plinth.area);
+assert.ok(held > 0.006 && held < 0.02, `resting depth ${held}`);
+result.edgeRunoff = { ...edge.ledger, plinth: plinth.volume, floor: floor.volume, depth: held };
 // Compare the same timed forcing through four frame accumulators, including frames slower than 20 Hz.
 function cadence(hz) {
   const f = fixture(); let accumulator = 0, ticks = 0;
@@ -73,6 +76,6 @@ function cadence(hz) {
 }
 result.cadences = Object.fromEntries([15, 30, 60, 144].map(hz => [hz, cadence(hz)]));
 for (const r of Object.values(result.cadences)) assert.deepEqual(r, result.cadences[60]);
-wide.reset(0.55); assert.equal(wide.parcels.length + wide.puddles.length, 0); assert.equal(wide.ledger.error, 0);
+wide.reset(0.55); assert.ok(wide.parcels.length === 0 && wide.films.every(f => f.volume === 0 && !f.active)); assert.equal(wide.ledger.error, 0);
 fs.writeFileSync('shots/fluid-v2/physics-results.json', JSON.stringify(result, null, 2));
-console.log('PASS fluid physics: sealed vessel, equilibrium, rotational inertia, wave damping, aperture-dependent flow, volume conservation, persistent puddles, reset, identical 15/30/60/144 Hz.');
+console.log('PASS fluid physics: sealed vessel, equilibrium, rotational inertia, wave damping, aperture-dependent flow, volume conservation, persistent shallow-water films, edge runoff, reset, identical 15/30/60/144 Hz.');

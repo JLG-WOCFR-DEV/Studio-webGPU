@@ -1,19 +1,15 @@
 import { Matrix4, Quaternion, Vector2, Vector3 } from 'three/webgpu';
+import { LiquidFilm } from './liquidFilm.js';
 
 export const LIQUID_STEP = 1 / 120;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const UP = new Vector3(0, 1, 0);
 /** Foam volume per deposited volume for a reference impact (fall of 0.8 unit ≈ 20 cm), times `foaminess`. */
 const FOAM_EXPANSION = 1;
-/** The heap of foam at the impact spreads out in ~3 s. */
-const FOAM_FRESH_LIFETIME = 3;
 /** Impacts faster than ~1.2 m/s (4.8 units/s) splash; at most this share of the packet leaves as a crown of droplets. */
 const SPLASH_SPEED = 4.8, SPLASH_SHARE = 0.05, MAX_SPLASHES = 160;
 export type VolumeCell = { p: Vector3; weight: number };
 export type LiquidParcel = { p: Vector3; velocity: Vector3; volume: number; age: number; run: number };
-/** `foam`: foam volume riding on the puddle (visual marker, not liquid mass); `fresh`: its part still heaped at the
- * impact. `seed` in [0, 1) shapes the irregular contour. */
-export type LiquidPuddle = { p: Vector3; volume: number; radius: number; foam: number; fresh: number; seed: number };
 export type AirSlug = { p: Vector3; radius: number; age: number };
 export type CrestParcel = LiquidParcel & { tangent: Vector3 };
 export type FoamPatch = { p: Vector3; age: number; radius: number };
@@ -26,7 +22,8 @@ export interface LiquidShape {
 }
 
 /** Reduced free-surface model. SI gravity converted to scene units; all volumes in scene units³.
- * Three damped surface modes, quadrature of the wetted aperture, ballistic volume parcels, persistent puddles.
+ * Three damped surface modes, quadrature of the wetted aperture, ballistic volume parcels, shallow-water films on the
+ * plinth and the floor (liquidFilm.ts).
  * Reduced gas-head oscillator and crest shedding; not a full two-phase pressure solve.
  * Internal spray remains part of the contained volume. Foam and air are visual markers, not liquid mass. */
 export class LiquidDynamics {
@@ -37,7 +34,8 @@ export class LiquidDynamics {
   readonly amplitudes = new Vector3();
   readonly waveNumbers = new Vector3();
   readonly parcels: LiquidParcel[] = [];
-  readonly puddles: LiquidPuddle[] = [];
+  /** Spilled liquid: plinth top (~3 mm cells) and the floor around it (~5 mm cells). */
+  readonly films: LiquidFilm[];
   readonly spray: CrestParcel[] = [];
   readonly air: AirSlug[] = [];
   readonly foam: FoamPatch[] = [];
@@ -58,8 +56,8 @@ export class LiquidDynamics {
   foaminess = 0;
   /** Time constant (s) of the foam draining on the table: ~20 s for a beer, a few seconds for a soda. */
   foamLifetime = 20;
-  private puddleCount = 0;
   private splashCount = 0;
+  private filmTicks = 0;
   private airTime = 0;
   private breakCooldown = 0;
   private slopes = new Vector2();
@@ -74,6 +72,13 @@ export class LiquidDynamics {
     this.capacity = shape.cells.reduce((s, c) => s + c.weight, 0);
     this.gravity = 9.81 / shape.metersPerUnit;
     this.heights = new Float64Array(shape.cells.length);
+    const rim = shape.plinthRadius, mpu = shape.metersPerUnit;
+    this.films = [
+      new LiquidFilm({ y: shape.floorY, half: rim, n: 128, metersPerUnit: mpu, radius: rim, spills: true,
+        edge: (x, z) => rim - 0.002 - Math.hypot(x, z) }),
+      new LiquidFilm({ y: 0, half: rim + 0.75, n: 192, metersPerUnit: mpu, radius: rim, spills: false,
+        edge: (x, z) => Math.hypot(x, z) - rim - 0.002 }),
+    ];
     for (const c of shape.cells) this.origin.addScaledVector(c.p, c.weight / Math.max(this.capacity, 1e-12));
     const k = 1.84 / Math.max(shape.radius, 0.01);
     this.waveNumbers.set(k * 1.6, k * 2.1, k * 2.6);
@@ -89,14 +94,15 @@ export class LiquidDynamics {
     this.fill = fill; this.flow = this.exitSpeed = 0; this.running = false; this.run = 0;
     this.normal.copy(UP); this.basisX.set(1, 0, 0); this.basisZ.set(0, 0, 1);
     this.slopes.set(0, 0); this.slopeVelocity.set(0, 0); this.amplitudes.set(0, 0, 0); this.waveVelocity.set(0, 0, 0);
-    this.parcels.length = this.puddles.length = this.splashes.length = 0;
+    this.parcels.length = this.splashes.length = 0;
+    for (const film of this.films) film.clear();
     this.spray.length = this.air.length = this.foam.length = 0;
-    this.glugs = this.breaks = this.pressureHead = this.airTime = this.breakCooldown = this.puddleCount = this.splashCount = 0;
+    this.glugs = this.breaks = this.pressureHead = this.airTime = this.breakCooldown = this.splashCount = this.filmTicks = 0;
   }
   get containedVolume(): number { return this.volume + this.spray.reduce((s, p) => s + p.volume, 0); }
   get ledger() {
     const airborne = this.parcels.reduce((s, p) => s + p.volume, 0) + this.splashes.reduce((s, p) => s + p.volume, 0);
-    const deposited = this.puddles.reduce((s, p) => s + p.volume, 0);
+    const deposited = this.films.reduce((s, f) => s + f.volume, 0);
     return { initial: this.initialVolume, inside: this.containedVolume, airborne, deposited,
       error: this.containedVolume + airborne + deposited - this.initialVolume };
   }
@@ -333,25 +339,14 @@ export class LiquidDynamics {
     }
   }
 
-  private deposit(p: Vector3, volume: number, speed: number): void {
+  private deposit(p: Vector3, volume: number, velocity: Vector3): void {
     // A drop landing on the very rim of the plinth runs onto its top, not past its edge.
-    const radial = Math.hypot(p.x, p.z), rim = this.shape.plinthRadius - 0.02;
-    if (p.y === this.shape.floorY && radial > rim) { p = p.clone(); p.x *= rim / radial; p.z *= rim / radial; }
+    const radial = Math.hypot(p.x, p.z), rim = this.shape.plinthRadius - 0.02, onPlinth = p.y === this.shape.floorY;
+    if (onPlinth && radial > rim) { p = p.clone(); p.x *= rim / radial; p.z *= rim / radial; }
     // Entrained air grows with the impact energy per volume: a gentle trickle barely foams, a high pour does.
+    const speed = velocity.length();
     const foam = volume * this.foaminess * FOAM_EXPANSION * clamp(speed * speed / (this.gravity * 1.6), 0.1, 2);
-    let nearest: LiquidPuddle | undefined, distance = Infinity;
-    for (const pool of this.puddles) {
-      const d = pool.p.distanceToSquared(p);
-      if (Math.abs(pool.p.y - p.y) < 0.002 && d < distance) { nearest = pool; distance = d; }
-    }
-    if (nearest && (distance < Math.max(0.08, nearest.radius) ** 2 || this.puddles.length >= 96)) {
-      nearest.p.multiplyScalar(nearest.volume).addScaledVector(p, volume).divideScalar(nearest.volume + volume);
-      nearest.volume += volume; nearest.foam += foam; nearest.fresh += foam;
-    } else {
-      // Born no thicker than ~4 mm (gravity flattens a pool beyond about twice the capillary length).
-      this.puddles.push({ p: p.clone(), volume, radius: Math.max(Math.cbrt(volume) * 1.8, Math.sqrt(volume / (Math.PI * 0.016))), foam, fresh: foam,
-        seed: (++this.puddleCount * 0.6180339887) % 1 });
-    }
+    this.films[onPlinth ? 0 : 1]!.deposit(p.x, p.z, volume, foam, velocity.x, velocity.z, speed);
   }
 
   /** Crown of droplets from a fast impact, taken from the packet (volume conserved); deterministic directions. */
@@ -390,41 +385,19 @@ export class LiquidDynamics {
       }
       if (impact) {
         if (splashing) this.splash(impact, p);
-        this.deposit(impact, p.volume, p.velocity.length()); list.splice(i, 1);
+        this.deposit(impact, p.volume, p.velocity); list.splice(i, 1);
       }
     }
   }
 
   private spread(dt: number): void {
-    // Spread with fixed volume. Merge touching pools on the same surface, weighted by their deposited volume.
-    const drain = Math.exp(-dt / this.foamLifetime), settle = Math.exp(-dt / FOAM_FRESH_LIFETIME);
-    for (const p of this.puddles) {
-      const target = Math.sqrt(p.volume / (Math.PI * 0.012));
-      p.radius += (Math.max(Math.cbrt(p.volume) * 1.8, target) - p.radius) * (1 - Math.exp(-1.4 * dt));
-      p.radius = Math.max(p.radius, Math.sqrt(p.volume / (Math.PI * 0.016)));
-      p.foam *= drain; p.fresh *= drain * settle;
-      if (p.foam < 1e-12) p.foam = p.fresh = 0;
-    }
-    for (let i = this.puddles.length - 1; i >= 0; i--) for (let j = i - 1; j >= 0; j--) {
-      const a = this.puddles[i]!, b = this.puddles[j]!;
-      if (Math.abs(a.p.y - b.p.y) < 0.002 && a.p.distanceTo(b.p) < (a.radius + b.radius) * 0.65) {
-        b.p.multiplyScalar(b.volume).addScaledVector(a.p, a.volume).divideScalar(a.volume + b.volume);
-        b.volume += a.volume; b.radius = Math.sqrt(a.radius ** 2 + b.radius ** 2);
-        b.foam += a.foam; b.fresh += a.fresh;
-        this.puddles.splice(i, 1); break;
-      }
-    }
-    // A puddle cannot float past the edge of the plinth. Excess volume runs over the nearest rim.
-    for (const p of this.puddles) {
-      if (Math.abs(p.p.y - this.shape.floorY) > 0.002) continue;
-      const radial = Math.hypot(p.p.x, p.p.z), limit = Math.max(0.015, this.shape.plinthRadius - radial - 0.003);
-      p.radius = Math.min(p.radius, limit);
-      const held = 2 * Math.PI / 3 * limit * limit * 0.025;
-      if (p.radius < limit * 0.98 || p.volume <= held || radial < 1e-6) continue;
-      const loss = (p.volume - held) * (1 - Math.exp(-8 * dt)); p.volume -= loss;
-      const direction = new Vector3(p.p.x / radial, 0, p.p.z / radial);
-      const edge = direction.clone().multiplyScalar(this.shape.plinthRadius + 0.004); edge.y = this.shape.floorY + 0.001;
-      this.parcels.push({ p: edge, velocity: direction.multiplyScalar(0.12), volume: loss, age: 0.2, run: -1 });
-    }
+    // Liquid running over the edge of the plinth falls to the floor as drops.
+    const overflow = (x: number, z: number, nx: number, nz: number, speed: number, volume: number) => {
+      const out = 0.12 + speed;
+      this.parcels.push({ p: new Vector3(x, this.shape.floorY + 0.001, z), velocity: new Vector3(nx * out, 0, nz * out),
+        volume, age: 0.2, run: -1 });
+    };
+    // The films flow at 60 Hz: slow, millimetre-thin sheets do not need the 120 Hz of the jet.
+    if (++this.filmTicks % 2 === 0) for (const film of this.films) film.step(2 * dt, this.gravity, this.foamLifetime, overflow);
   }
 }

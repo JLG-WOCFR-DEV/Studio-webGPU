@@ -86,7 +86,7 @@ export class ObjectManipulation {
   get state() {
     return { enabled: this.enabled, held: this.held, opened: this.opened, remaining: this.remaining,
       offset: this.offset.toArray(), normal: this.fluid?.normal.toArray() ?? [0, 1, 0], fill: this.fluid?.fill ?? 0,
-      drops: (this.fluid?.parcels.length ?? 0) + (this.fluid?.puddles.length ?? 0),
+      drops: (this.fluid?.parcels.length ?? 0) + (this.fluid?.films.reduce((s, f) => s + f.wetCells, 0) ?? 0),
       spilled: this.fluid ? Math.max(0, this.fluid.initialVolume - this.fluid.containedVolume) : 0,
       glugs: this.fluid?.glugs ?? 0, breaks: this.fluid?.breaks ?? 0, spray: this.fluid?.spray.length ?? 0,
       airBubbles: this.fluid?.air.length ?? 0, pressureHead: this.fluid?.pressureHead ?? 0,
@@ -259,10 +259,10 @@ export class ObjectManipulation {
       md.fillHeight.value = f.fill; md.foamTopAmount.value = 1;
       if (this.foamHead) this.foamHead.visible = false;
       bs.bubbles.mesh.visible = this.bubbleVisible && f.normal.y > 0.995 && this.remaining > 0.98;
-      if (!this.spill && (f.parcels.length || f.puddles.length))
+      if (!this.spill && (f.parcels.length || f.films.some(m => m.active)))
         this.spill = new LiquidSpill(this.scene, bs.stage.materials.socle.envMap);
       this.spill?.update(f, md.liquidColor.value as Color, md.liquidDistance.value as number,
-        bs.object?.medium?.foamColor ?? md.foamTopColor.value as Color, dt);
+        bs.object?.medium?.foamColor ?? md.foamTopColor.value as Color);
       if (!this.interior && (f.spray.length || f.air.length || f.foam.length))
         this.interior = new LiquidInterior(this.scene, md.liquidColor.value as Color);
       this.interior?.update(f, bs.root.matrixWorld, md.liquidColor.value as Color);
