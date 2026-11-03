@@ -133,6 +133,8 @@ export class ObjectManipulation {
       }) }, this.initialFill);
     // Carbonated drinks foam on impact (beers, the default bottle); perfumes do not.
     this.fluid.foaminess = !bs.object ? 0.6 : bs.object.medium?.bubbles ? 1 : 0;
+    // Soda foam collapses in seconds; a beer head is held by its proteins.
+    this.fluid.foamLifetime = !bs.object ? 5 : 20;
   }
 
   setEnabled(on: boolean): void {

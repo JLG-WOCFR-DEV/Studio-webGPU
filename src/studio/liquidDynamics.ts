@@ -5,8 +5,8 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const UP = new Vector3(0, 1, 0);
 /** Foam volume per deposited volume for a reference impact (fall of 0.8 unit ≈ 20 cm), times `foaminess`. */
 const FOAM_EXPANSION = 1;
-/** Foam drains in ~20 s on the table; the heap at the impact spreads out in ~3 s. */
-const FOAM_LIFETIME = 20, FOAM_FRESH_LIFETIME = 3;
+/** The heap of foam at the impact spreads out in ~3 s. */
+const FOAM_FRESH_LIFETIME = 3;
 /** Impacts faster than ~1.2 m/s (4.8 units/s) splash; at most this share of the packet leaves as a crown of droplets. */
 const SPLASH_SPEED = 4.8, SPLASH_SHARE = 0.05, MAX_SPLASHES = 160;
 export type VolumeCell = { p: Vector3; weight: number };
@@ -56,6 +56,8 @@ export class LiquidDynamics {
   pressureHead = 0;
   /** Foam produced by an impact on the table: 0 (perfume, water) to ~1 (beer). */
   foaminess = 0;
+  /** Time constant (s) of the foam draining on the table: ~20 s for a beer, a few seconds for a soda. */
+  foamLifetime = 20;
   private puddleCount = 0;
   private splashCount = 0;
   private airTime = 0;
@@ -395,7 +397,7 @@ export class LiquidDynamics {
 
   private spread(dt: number): void {
     // Spread with fixed volume. Merge touching pools on the same surface, weighted by their deposited volume.
-    const drain = Math.exp(-dt / FOAM_LIFETIME), settle = Math.exp(-dt / FOAM_FRESH_LIFETIME);
+    const drain = Math.exp(-dt / this.foamLifetime), settle = Math.exp(-dt / FOAM_FRESH_LIFETIME);
     for (const p of this.puddles) {
       const target = Math.sqrt(p.volume / (Math.PI * 0.012));
       p.radius += (Math.max(Math.cbrt(p.volume) * 1.8, target) - p.radius) * (1 - Math.exp(-1.4 * dt));
