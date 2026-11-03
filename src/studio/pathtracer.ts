@@ -263,12 +263,22 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
 
   const denoiser = () => (denoise ? { type: 'oidn' as const, model: 'standard' as const, schedule: 'progressive' as const } : null);
 
+  /** Débruitage appliqué à une boucle : un échec (OIDN introuvable) laisse le calcul non débruité. */
+  const applyDenoiser = (loop: InstanceType<MT['RenderLoop']>): void => {
+    loop.final.setDenoiser(denoiser()).catch((e: unknown) => console.warn('mutracer : débruitage indisponible', e));
+  };
+
   function start(M: MT): void {
     // Canevas neuf à chaque calcul : engine.dispose() déconfigure le contexte WebGPU du précédent. Propre à la session :
     // sa destruction retire le sien, pas celui d'une autre.
     const canvas = Object.assign(document.createElement('canvas'), { className: 'pt-canvas' });
     canvas.style.pointerEvents = 'none';   // l'orbite reste sur le canevas temps réel, dessous
     host.append(canvas);
+    // Construction ratée (moteur, synchronisation) : pas encore de session à détruire, le canevas est retiré ici.
+    try { open(M, canvas); } catch (e) { canvas.remove(); throw e; }
+  }
+
+  function open(M: MT, canvas: HTMLCanvasElement): void {
     const engine = new M.Engine({ canvas, backend: 'webgpu' });
     const offError = engine.on('error', (e) => { error = e.message; notify(true); });
     const offProgress = engine.on('progress', (p) => { stage = { name: p.stage, value: p.progress }; notify(); });
@@ -533,7 +543,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       preview: { resolutionScale: 0.5, adaptiveResolution: { targetFrameMs: 33, minScale: 0.25 }, bounces: 4, bevel: false, dispersionWavelengths: 1, directLightCandidates: 2 },
       final: { maxSamples, bounces, resolutionScale: resolution, bevel: false, clamping: 16, batchSamples: true },
     });
-    void loop.final.setDenoiser(denoiser());
+    applyDenoiser(loop);
     const offStatus = loop.on('status', ({ status: s }) => {
       if (s === 'previewing') accum.t0 = 0;   // mouvement : l'accumulation repartira de zéro
       setStatus(s);
@@ -589,7 +599,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
     get bounces() { return bounces; },
     set bounces(v: number) { bounces = v; if (session) session.loop.final.bounces = v; },
     get denoise() { return denoise; },
-    set denoise(v: boolean) { denoise = v; if (session) void session.loop.final.setDenoiser(denoiser()); },
+    set denoise(v: boolean) { denoise = v; if (session) applyDenoiser(session.loop); },
     get resolution() { return resolution; },
     set resolution(v: number) { resolution = v; if (session) session.loop.final.resolutionScale = v; },
     get toneMapping() { return toneMapping; },

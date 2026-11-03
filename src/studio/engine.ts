@@ -150,7 +150,7 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
       const f = img.currentFlags;
       if (!f) return;
       img.configure({ ...f, [k]: v });
-      void img.prepare().then(() => panel.refreshAll());
+      img.prepare().then(() => panel.refreshAll(), (e: unknown) => console.warn('Moteur : graphe d’image non compilé', e));
       ctx.onChange();
     }, needsSSR ? () => !ctx.ssr : undefined);
   };

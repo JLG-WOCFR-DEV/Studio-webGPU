@@ -1287,6 +1287,10 @@ async function addFont(label: string, data: string): Promise<string> {
     statusEl.textContent = 'Fichier d’étiquette illisible (JSON exporté par cette page attendu).';
     return;
   }
+  // Images des calques remplacés que la nouvelle étiquette n'utilise plus : effacées d'abord (place libérée pour les
+  // nouvelles), comme à la suppression d'un calque.
+  const kept = new Set(next.flatMap((l) => (l.kind === 'image' ? [l.image] : [])));
+  for (const l of layers) if (l.kind === 'image' && !kept.has(l.image)) { storeSet(IMAGE_KEY + l.image, null); LL.forgetImage(l.image); }
   const fontIds = new Map<string, string>(), lost: string[] = [];
   for (const [id, f] of fonts) {
     const got = installFont(f);
@@ -1422,7 +1426,8 @@ engineBtn.addEventListener('click', () => showEngine(engineEl.hidden));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || (e.target as HTMLElement).closest?.('input[type="text"], textarea')) return;
   if (!fpsMenu.hidden) { showFpsMenu(false); fpsEl.focus(); } else if (!engineEl.hidden) { showEngine(false); engineBtn.focus(); } else if (!lightOpts.hidden) { showLight(false); lightBtn.focus(); }
-  else { const open = DRAWERS.find(([, d]) => !d.hidden); if (open) { openDrawer(null); open[0].focus(); } }
+  else { const open = DRAWERS.find(([, d]) => !d.hidden); if (open) { openDrawer(null); open[0].focus(); } else return; }
+  e.preventDefault();   // touche consommée : la manipulation (plus bas) ne s'arrête pas sur le même Échap
 });
 
 // Qualité en tête du volet Graphismes : préréglages des étages d'image et résolution de rendu. Le détail suit (panneau Moteur).
@@ -1597,7 +1602,7 @@ quick.segmented(qSec, 'Préréglage', [{ value: 'rapide', label: 'Rapide' }, { v
   const f = IMG.currentFlags;
   if (!f) return;
   IMG.configure({ ...f, ...qualityFlags(q) });
-  void IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); });
+  IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Préréglage : graphe d’image non compilé', e));
   engine.refresh();
 });
 quick.segmented(qSec, 'Résolution de rendu', [0.5, 0.75, 1].map((v) => ({ value: v, label: `${v * 100} %` })), () => S.res, (v) => {
@@ -1627,7 +1632,10 @@ type GpuErrorEvent = Event & { error: { message: string } };
   if (!ssrState.ok || !/SSRNode/.test((ev as GpuErrorEvent).error.message)) return;
   ssrState.ok = false;
   const f = IMG.currentFlags;
-  if (f) { IMG.configure({ ...f, ssr: false, coatSSR: false }); void IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }); }
+  if (f) {
+    IMG.configure({ ...f, ssr: false, coatSSR: false });
+    IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Repli sans SSR : graphe d’image non compilé', e));
+  }
   console.warn('Réflexions d’écran coupées : le compilateur de shaders de ce navigateur refuse leur shader (voir ?nossr).');
 });
 
@@ -1698,7 +1706,11 @@ handlingSound.addEventListener('click', async () => {
   } finally { handlingSound.disabled = false; }
 });
 document.getElementById('manipulate-reset')!.addEventListener('click', () => { manipulation.reset(); paintHandlingState(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && manipulation.enabled) setHandling(false); });
+// Échap quitte la manipulation, sauf dans un champ texte ou s'il vient de fermer un volet ou un tiroir.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || (e.target as HTMLElement).closest?.('input[type="text"], textarea')) return;
+  if (manipulation.enabled) setHandling(false);
+});
 navSel.addEventListener('change', () => { if (S.free) setHandling(false); });
 
 // ---------------------------------------------------------------- démarrage
