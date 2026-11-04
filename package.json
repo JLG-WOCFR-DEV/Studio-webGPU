@@ -16,6 +16,7 @@
     "test:preview": "node tools/run-tests.mjs tools/tests-preview.mjs",
     "test:puddle": "node tools/run-tests.mjs tools/check-puddle.mjs",
     "test:lightmap": "node tools/run-tests.mjs tools/tests-lightmap.mjs",
+    "test:startup": "node tools/run-tests.mjs tools/tests-startup.mjs",
     "prepare:preview": "node tools/prepare-preview.mjs",
     "test:gi": "node tools/run-tests.mjs tools/tests-gi.mjs all",
     "test:gi:19": "node tools/run-tests.mjs tools/tests-gi.mjs 19"

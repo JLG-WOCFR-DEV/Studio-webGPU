@@ -84,22 +84,37 @@ function poseAt(t: number): { p: Vector3; tg: Vector3 } {
 }
 
 // ============================================================================ page
-const status = document.getElementById('status') as HTMLElement;
 const host = document.getElementById('canvas-host') as HTMLElement;
 const qs = new URLSearchParams(location.search);
 
+/** Garde-fou du démarrage : script classique de index.template.html, actif avant ce module. */
+const boot = (window as unknown as { __studioBoot: {
+  noWebGPU: string; fail(code: string, message: string): void; remember(message: string): void;
+  setGPU(gpu: string): void; step(label: string): void; ready(): void; deviceLost(info: { reason?: string; message?: string }): void;
+} }).__studioBoot;
+
 function fail(msg: string): never {
-  status.hidden = false;
-  status.textContent = msg;
+  boot.fail('R01', msg);
   throw new Error(msg);
 }
 
-if (!('gpu' in navigator)) fail('WebGPU n’est pas disponible dans ce navigateur. La page Studio exige WebGPU : ouvrez-la dans Chrome, Edge ou Safari récent.');
+if (!('gpu' in navigator)) fail(boot.noWebGPU);
 
 // Pas de MSAA du canevas : le pipeline d'image (TRAA, copies de profondeur) l'exige.
 const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: !qs.has('nots') });
 try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
-if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Le renderer est retombé sur WebGL. La page Studio exige le backend WebGPU.');
+if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Ce navigateur n’a pas pu activer WebGPU sur cet appareil. Vérifiez qu’il est à jour et que l’accélération matérielle est activée.');
+{
+  // Types WebGPU absents du projet : forme minimale.
+  const device = (renderer.backend as unknown as { device: EventTarget & { adapterInfo?: { vendor?: string; architecture?: string; description?: string } } }).device;
+  const gpu = device.adapterInfo;
+  boot.setGPU([gpu?.vendor, gpu?.architecture, gpu?.description].filter(Boolean).join(' '));
+  device.addEventListener('uncapturederror', (ev) => boot.remember((ev as Event & { error: { message: string } }).error.message));
+  const owner = renderer as unknown as { onDeviceLost(info: { reason?: string; message?: string }): void };
+  const logDeviceLoss = owner.onDeviceLost;
+  owner.onDeviceLost = (info) => { logDeviceLoss.call(renderer, info); boot.deviceLost(info); };
+}
+boot.step('Préparation de la scène…');
 renderer.toneMapping = ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 host.append(renderer.domElement);
@@ -1740,14 +1755,13 @@ if (reference) {
   placeReference();
   suspendedUntil = Infinity;
 }
-status.textContent = 'Compilation des shaders…';
-status.hidden = false;
+boot.step('Compilation des shaders…');
 step(0);
 // Pas de renderer.compileAsync(scene, camera) : il compilait pour le canevas, que le pipeline d'image n'utilise pas
 // (≈ 2 s, mesuré) ; bs.prepare compile la scène dans ses vrais contextes.
 await platePending;
 await bs.prepare();
-status.hidden = true;
+boot.ready();
 document.documentElement.dataset.ready = '1';
 
 let last = performance.now();

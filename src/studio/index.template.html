@@ -27,6 +27,14 @@
 
   .status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(460px, calc(100% - 32px)); text-align: center;
             font: 400 14px/1.5 var(--font-ui); color: var(--ink); background: rgba(24, 16, 16, .85); border: 1px solid var(--line); padding: 16px 18px; border-radius: 4px; }
+  /* Problème de démarrage ou GPU perdu : le message passe devant tout, avec ses actions. */
+  .status.problem { z-index: 100; width: min(460px, calc(100% - 32px)); box-sizing: border-box; background: rgba(24, 16, 16, .96); }
+  .status .problem-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+  .status button { min-height: 44px; padding: 0 14px; font: 500 13px/1 var(--font-ui); color: var(--ink); background: rgba(255, 255, 255, .1); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+  .status button:hover { background: rgba(255, 255, 255, .18); }
+  .status button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .status .problem-code { margin: 12px 0 0; font: 400 11px/1.4 var(--font-mono); color: var(--muted); }
+  .status textarea { width: 100%; height: 120px; box-sizing: border-box; margin-top: 12px; font: 400 11px/1.4 var(--font-mono); color: var(--ink); background: rgba(0, 0, 0, .4); border: 1px solid var(--line); }
 
   /* Panneau LIVE STUDIO : bande translucide en bas, trois colonnes (libellé à gauche, valeur à droite, curseur dessous). */
   .live { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
@@ -593,6 +601,129 @@
       <button id="engine-reset" type="button">Valeurs d’origine</button></div>
   </aside>
 </main>
+<script>
+// Garde-fou du démarrage. Script classique, lancé avant le module : il reste actif si le module ou Three.js ne se
+// chargent pas (réseau, CDN, navigateur trop ancien). src/studio/main.ts le pilote par window.__studioBoot.
+// Codes : R00 erreur inattendue, R01 WebGPU indisponible, R02 fichier absent, R03 plus de progrès, R05 GPU perdu.
+(function () {
+  var QUIET_MS = 45000, QUIET_AFTER_ERROR_MS = 10000;
+  var status = document.getElementById('status');
+  var step = status.textContent, errors = [], context = {};
+  var idle = 0, last = performance.now(), ready = false, leaving = false, shown = null, waited = false;
+
+  function remember(message) {
+    errors.push(String(message).slice(0, 300));
+    if (errors.length > 8) errors.shift();
+  }
+  function diagnostic(code) {
+    var nav = navigator;
+    return JSON.stringify({ code: code, etape: step, tempsMs: Math.round(performance.now()), page: location.pathname + location.search,
+      navigateur: nav.userAgent, memoireGo: nav.deviceMemory || null, coeurs: nav.hardwareConcurrency || null,
+      ecran: [screen.width, screen.height, window.devicePixelRatio], webgpu: 'gpu' in nav, gpu: context.gpu || null, erreurs: errors }, null, 2);
+  }
+  function button(parent, label, action) {
+    var node = document.createElement('button');
+    node.type = 'button'; node.textContent = label; node.addEventListener('click', action);
+    parent.appendChild(node);
+    return node;
+  }
+  function copyDiagnostic(node, code) {
+    var text = diagnostic(code);
+    function manual() {
+      var area = document.createElement('textarea');
+      area.value = text; area.readOnly = true; area.setAttribute('aria-label', 'Diagnostic à copier');
+      node.parentNode.parentNode.appendChild(area); area.select();
+    }
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { node.textContent = 'Diagnostic copié'; }, manual);
+    else manual();
+  }
+  function hide() {
+    shown = null;
+    status.classList.remove('problem');
+    status.removeAttribute('role');
+    status.textContent = step;
+    status.hidden = ready;
+  }
+  // `fatal` : la page ne repartira pas seule. Sinon le travail continue, et le visiteur peut patienter.
+  function show(code, message, fatal) {
+    if (shown && shown.fatal) return;
+    shown = { code: code, fatal: fatal };
+    status.hidden = false;
+    status.classList.add('problem');
+    status.setAttribute('role', 'alert');
+    status.textContent = message;
+    var actions = document.createElement('div');
+    actions.className = 'problem-actions';
+    status.appendChild(actions);
+    if (!fatal) button(actions, 'Patienter', function () { waited = true; idle = 0; hide(); });
+    if (code !== 'R01') button(actions, 'Réessayer', function () { location.reload(); });
+    // Les réflexions d'écran sont le pipeline le plus exigeant, et le seul déjà refusé par un compilateur de shaders.
+    var url = new URL(location.href);
+    if ((code === 'R00' || code === 'R03' || code === 'R05') && !url.searchParams.has('nossr')) {
+      url.searchParams.set('nossr', '');
+      button(actions, 'Réessayer sans reflets d’écran', function () { location.replace(url.href); });
+    }
+    var copy = button(actions, 'Copier le diagnostic', function () { copyDiagnostic(copy, code); });
+    var label = document.createElement('p');
+    label.className = 'problem-code'; label.textContent = 'Code ' + code;
+    status.appendChild(label);
+    console.warn('[démarrage] ' + code + ' : ' + message);
+  }
+
+  var NO_WEBGPU = 'WebGPU n’est pas disponible dans ce navigateur. La page Studio exige WebGPU : ouvrez-la dans Chrome ou Edge récent, ou dans Safari 26 ou plus récent sur Mac, iPhone et iPad.';
+  if (!('gpu' in navigator)) show('R01', NO_WEBGPU, true);
+
+  addEventListener('error', function (event) {
+    var target = event.target;
+    if (target && target.tagName === 'SCRIPT') {
+      remember('script : ' + (target.src || 'dans la page'));
+      if (!ready) show('R02', 'Un fichier de l’application n’a pas pu être chargé. Vérifiez votre connexion, puis réessayez.', true);
+    } else if (event.message) {
+      remember(event.message);
+      if (!ready) show('R00', 'Le Studio n’a pas pu démarrer à cause d’une erreur inattendue.', true);
+    }
+  }, true);
+  addEventListener('unhandledrejection', function (event) {
+    var reason = event.reason;
+    remember(reason && reason.message || reason);
+  });
+  addEventListener('pagehide', function () { leaving = true; });
+
+  var watch = setInterval(function () {
+    var now = performance.now(), delta = Math.min(now - last, 1000);
+    last = now;
+    if (ready) return clearInterval(watch);
+    if (document.hidden) return;
+    idle += delta;
+    if (!shown && !waited && idle >= (errors.length ? QUIET_AFTER_ERROR_MS : QUIET_MS)) {
+      show('R03', 'La préparation est longue sur cet appareil. Vous pouvez patienter ou réessayer.', false);
+    }
+  }, 250);
+
+  window.__studioBoot = {
+    noWebGPU: NO_WEBGPU,
+    fail: function (code, message) { show(code, message, true); },
+    remember: remember,
+    setGPU: function (gpu) { context.gpu = gpu; },
+    step: function (label) {
+      step = label; idle = 0; waited = false;
+      if (shown && !shown.fatal) hide();
+      if (!shown) { status.textContent = label; status.hidden = false; }
+    },
+    ready: function () {
+      ready = true;
+      // La page a fini de démarrer : une erreur annexe survenue entre-temps ne doit pas rester à l'écran.
+      if (shown && shown.code !== 'R05') hide();
+      if (!shown) status.hidden = true;
+    },
+    deviceLost: function (info) {
+      if (leaving) return;
+      remember('GPU perdu : ' + (info && (info.reason || info.message) || 'raison inconnue'));
+      show('R05', 'L’affichage 3D s’est arrêté : la carte graphique a été réinitialisée ou manque de mémoire. Rechargez la page pour reprendre.', true);
+    },
+  };
+})();
+</script>
 <!--SCRIPT-->
 </body>
 </html>
