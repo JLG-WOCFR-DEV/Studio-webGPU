@@ -19,13 +19,13 @@
 // `output` garde toujours l'image complète : l'étage ajoute seulement (flou − diffus). Coupé, ou absent du GPU, le rendu
 // reste juste. Les captures de la scène hors de la passe principale n'ont rien à savoir de cette cible.
 import {
-  Color, DepthTexture, FloatType, Matrix4, Mesh, MeshBasicNodeMaterial, OrthographicCamera, PhysicalLightingModel, RenderTarget,
+  BackSide, Color, DepthTexture, FloatType, Matrix4, Mesh, MeshBasicNodeMaterial, OrthographicCamera, PhysicalLightingModel, RenderTarget,
   Scene, Vector3, Vector4, MeshPhysicalNodeMaterial,
   type BufferGeometry, type Camera, type DirectionalLight, type Node, type NodeBuilder, type WebGPURenderer,
 } from 'three/webgpu';
 import {
-  Fn, If, Loop, abs, cos, diffuseColor, exp, float, floor, int, interleavedGradientNoise, ivec2, max, normalWorld, perspectiveDepthToViewZ,
-  positionWorld, property, reference, renderGroup, screenCoordinate, sin, sqrt, step, textureLoad, uniform, uniformArray, uv, vec2, vec3,
+  Fn, If, Loop, abs, cos, cross, diffuseColor, exp, float, floor, int, length, normalize, select, interleavedGradientNoise, ivec2, max, normalWorld, perspectiveDepthToViewZ,
+  positionWorld, property, reference, renderGroup, screenCoordinate, sin, step, textureLoad, uniform, uniformArray, uv, vec2, vec3,
   vec4,
 } from 'three/tsl';
 
@@ -157,9 +157,11 @@ export class SubsurfaceStage {
 
   /**
    * Image `color` + couleur × (éclairement flouté − éclairement). `sss` et `depth` : textures de la passe de scène ;
-   * `albedo(p)` : couleur diffuse écrite par la passe de scène au point p.
+   * `albedo(p)` : couleur diffuse écrite par la passe de scène au point p ; `normal` : normale de vue (texture).
+   * Les échantillons sont pris dans le plan tangent de la surface puis projetés : sur une face rasante, le disque se
+   * rétrécit à l'écran comme la surface, au lieu de déborder sur l'arrière-plan (flou d'écran plat surestimé).
    */
-  node(color: T, sss: T, depth: T, camera: Camera, albedo: (p: T) => T): T {
+  node(color: T, sss: T, depth: T, camera: Camera, albedo: (p: T) => T, normal: T): T {
     const near = reference('near', 'float', camera), far = reference('far', 'float', camera);
     const px = uniform(1).setGroup(renderGroup).onRenderUpdate(() => camera.projectionMatrix.elements[0]!);
     const py = uniform(1).setGroup(renderGroup).onRenderUpdate(() => camera.projectionMatrix.elements[5]!);
@@ -175,8 +177,12 @@ export class SubsurfaceStage {
         const d = prof.xyz.mul(this.radius).max(vec3(1e-6)).toVar();
         const D = prof.w.mul(this.radius).max(1e-6).toVar();
         const z0 = zAt(p0).toVar();
-        // UV par unité de scène à cette distance (l'axe Y de l'UV descend).
-        const toUV = vec2(px, py.negate()).mul(0.5).div(z0).toVar();
+        // Position de vue du pixel et repère tangent (l'axe Y de l'UV descend).
+        const view = (p: T, z: T): T => vec3(p.x.sub(0.5).mul(2).mul(z).div(px), p.y.sub(0.5).mul(-2).mul(z).div(py), z.negate());
+        const P0 = view(p0, z0).toVar();
+        const n0: T = (normalize(normal.sample(p0).level(0).xyz) as T).toVar();
+        const t1 = normalize(cross(select(abs(n0.y).lessThan(0.99), vec3(0, 1, 0), vec3(1, 0, 0)) as T, n0)).toVar();
+        const t2 = cross(n0, t1).toVar();
         const noise = interleavedGradientNoise(screenCoordinate.xy.add(this.frameU.mul(5.588238))).mul(6.2831853).toVar();
         const cr = cos(noise).toVar(), sr = sin(noise).toVar();
         const sum = vec3(0).toVar(), weight = vec3(0).toVar();
@@ -189,11 +195,12 @@ export class SubsurfaceStage {
         Loop(N, ({ i }: T) => {
           const s = table.element(i).toVar();
           const r = s.x.mul(D).toVar();
-          const off = vec2(s.y.mul(cr).sub(s.z.mul(sr)), s.y.mul(sr).add(s.z.mul(cr))).mul(r).mul(toUV);
-          const p = p0.add(off).toVar();
+          const P = P0.add(t1.mul(s.y.mul(cr).sub(s.z.mul(sr)).mul(r))).add(t2.mul(s.y.mul(sr).add(s.z.mul(cr)).mul(r))).toVar();
+          const pz = P.z.negate().max(1e-4);
+          const p = vec2(P.x.mul(px).div(pz).mul(0.5).add(0.5), P.y.mul(py).div(pz).mul(-0.5).add(0.5)).toVar();
           const c = sss.sample(p).level(0).toVar();
-          const dz = zAt(p).sub(z0).toVar();
-          const rr = sqrt(r.mul(r).add(dz.mul(dz))).max(1e-6).toVar();
+          // Distance réelle entre les deux points de la surface (relief compris), pour le profil.
+          const rr = length(view(p, zAt(p)).sub(P0)).max(1e-6).toVar();
           const pdf = exp(r.negate().div(D)).add(exp(r.negate().div(D.mul(3)))).div(D.mul(r.max(1e-6)));
           const R = exp(rr.negate().div(d)).add(exp(rr.negate().div(d.mul(3)))).div(d.mul(rr));
           // Même grain seulement : la lumière ne saute pas d'un fruit à l'autre à travers l'air.
@@ -215,13 +222,17 @@ export class ThicknessLight {
   readonly matrix = uniform(new Matrix4()).setGroup(renderGroup);
   readonly range = uniform(1).setGroup(renderGroup);
   readonly camera = new OrthographicCamera();
+  /** Première surface vue de la lumière (faces avant) et première sortie (faces arrière). */
   readonly target: RenderTarget;
+  readonly back: RenderTarget;
   readonly last = new Vector3(Infinity, 0, 0);
   light: DirectionalLight | null = null;
 
   constructor(readonly size: number) {
     this.target = new RenderTarget(size, size, { depthBuffer: true, samples: 0 });
     this.target.depthTexture = new DepthTexture(size, size, FloatType);
+    this.back = new RenderTarget(size, size, { depthBuffer: true, samples: 0 });
+    this.back.depthTexture = new DepthTexture(size, size, FloatType);
   }
 }
 
@@ -234,6 +245,7 @@ export class ThicknessField {
   readonly lights: ThicknessLight[];
   private readonly scene = new Scene();
   private readonly material = new MeshBasicNodeMaterial({ colorWrite: false });
+  private readonly backMaterial = new MeshBasicNodeMaterial({ colorWrite: false, side: BackSide });
 
   constructor(private readonly center: Vector3, private readonly radius: number, count: number, size = 2048) {
     this.lights = Array.from({ length: count }, () => new ThicknessLight(size));
@@ -267,18 +279,28 @@ export class ThicknessField {
       renderer.setRenderTarget(t.target);
       renderer.clear();
       renderer.render(this.scene, c);
+      // Seconde couche : la face arrière la plus proche, où la lumière ressort du premier objet traversé.
+      this.scene.overrideMaterial = this.backMaterial;
+      renderer.setRenderTarget(t.back);
+      renderer.clear();
+      renderer.render(this.scene, c);
+      this.scene.overrideMaterial = null;
     }
     renderer.setRenderTarget(rt);
   }
 
   dispose(): void {
-    for (const t of this.lights) t.target.dispose();
+    for (const t of this.lights) { t.target.dispose(); t.back.dispose(); }
     this.material.dispose();
+    this.backMaterial.dispose();
   }
 }
 
-/** Part de la distance comptée comme de la matière au-delà de l'épaisseur du fruit (voir `transmittedLight`). */
-const AIR_SHARE = 0.22;
+/**
+ * Part de la distance comptée comme de la matière au-delà du premier objet traversé et de l'épaisseur du fruit (voir
+ * `transmittedLight`) : les objets suivants, que deux couches ne voient pas.
+ */
+const AIR_SHARE = 0.1;
 
 /** Disque de quatre lectures autour du texel, tourné par fragment : pénombre d'épaisseur, lissée par la TRAA. */
 const TAPS = [[0.35, 0.1], [-0.15, 0.62], [-0.72, -0.28], [0.3, -0.85]] as const;
@@ -287,9 +309,9 @@ const TAPS = [[0.35, 0.1], [-0.15, 0.62], [-0.72, -0.28], [0.3, -0.85]] as const
  * Lumière transmise par l'épaisseur, en irradiance × T(t), à ajouter au diffus. `d` et `albedo` : profil du fruit (vec3) ;
  * `seeds(dir)` : part de lumière arrêtée par les pépins sur le rayon vers la lumière (facultatif) ; `wrap` : éclairement
  * au-delà du terminateur (0,3 pour un volume, 1 pour une feuille qui transmet sur toute sa face d'ombre).
- * `own` : épaisseur du fruit lui-même. La carte ne connaît que la première surface vue de la lumière : entre elle et le
- * fragment, il y a aussi l'air entre les grains. Au-delà de `own`, la distance ne compte donc qu'à `AIR_SHARE`, sinon
- * tout grain derrière un autre devient noir, alors que la lumière contourne les fruits en se diffusant de l'un à l'autre.
+ * `own` : épaisseur du fruit lui-même. Deux couches vues de la lumière : l'entrée et la sortie du premier objet traversé.
+ * Un fragment avant la sortie est dans cet objet (distance depuis l'entrée) ; au-delà, la lumière a traversé l'épaisseur
+ * réelle du premier objet, puis de l'air, puis au plus `own` du fruit ; le reste (objets suivants) compte à `AIR_SHARE`.
  */
 export function transmittedLight(lights: readonly ThicknessLight[], d: T, albedo: T, amount: T, wrap: T, bias: T, own: T, seeds?: (dir: T) => T): T {
   const N = normalWorld, P = positionWorld.sub(N.mul(bias));
@@ -303,9 +325,13 @@ export function transmittedLight(lights: readonly ThicknessLight[], d: T, albedo
     let sum: T = vec3(0);
     for (const [a, b] of TAPS) {
       const off = vec2(cr.mul(a).sub(sr.mul(b)), sr.mul(a).add(cr.mul(b))).mul(1.5);
-      const stored = textureLoad(t.target.depthTexture!, ivec2(texel.add(off).clamp(vec2(0), vec2(t.size - 1)))).r;
-      const raw = clip.z.sub(stored).max(0).mul(t.range);
-      const dist = raw.min(own).add(raw.sub(own).max(0).mul(AIR_SHARE));
+      const at = ivec2(texel.add(off).clamp(vec2(0), vec2(t.size - 1)));
+      const front = textureLoad(t.target.depthTexture!, at).r, exit = textureLoad(t.back.depthTexture!, at).r;
+      const raw = clip.z.sub(front).max(0).mul(t.range);
+      const first = exit.sub(front).max(0).mul(t.range);
+      const rest = raw.sub(first).max(0);
+      const inside = clip.z.lessThanEqual(exit.add(bias.div(t.range)));
+      const dist = select(inside, raw, first.add(rest.min(own)).add(rest.sub(own).max(0).mul(AIR_SHARE)));
       sum = sum.add(exp(dist.negate().div(d)).add(exp(dist.negate().div(d.mul(3))).mul(3)));
     }
     const facing = max(float(0), N.dot(t.dir).negate().add(wrap)).div(wrap.add(1));

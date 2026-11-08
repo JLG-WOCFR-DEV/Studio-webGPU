@@ -7,12 +7,12 @@
 //
 // Échelle du studio : 1 unité = 250 mm. Les fruits sont dans le repère de `group`, dessus de la planche à y = 0.
 import { BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DirectionalLight, DoubleSide, FrontSide, Group, Matrix4, Mesh, MeshPhysicalNodeMaterial, Quaternion, RepeatWrapping, SRGBColorSpace, Vector3, type Node, type Side, type Texture, type WebGPURenderer } from 'three/webgpu';
-import { abs, attribute, cameraPosition, dot, float, fwidth, length, max, min, mix, texture, positionWorld, refract, mx_noise_float, normalWorld, pmremTexture, positionGeometry, smoothstep, step, uniform, uv, vec3 } from 'three/tsl';
+import { normalView, abs, attribute, cameraPosition, dot, float, fwidth, length, max, min, mix, texture, positionWorld, refract, mx_noise_float, normalWorld, pmremTexture, positionGeometry, smoothstep, step, uniform, uv, vec3 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   SubsurfaceMaterial, SubsurfaceStage, ThicknessField, subsurfaceAlbedo, subsurfaceOutput, transmittedLight, type RGB, type SubsurfaceProfile,
 } from '../render/subsurface.js';
-import { filteredNoise, reliefNormal } from './material-detail.js';
+import { filteredNoise, reliefNormal, specularAA } from './material-detail.js';
 import { SOCLE_TOP } from './stage.js';
 import type { OpenPBR } from './pathtracer.js';
 
@@ -1230,6 +1230,11 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
   const textures: Texture[] = [];
   const add = (part: Part, material: SubsurfaceMaterial | MeshPhysicalNodeMaterial, name: string, shadow = true): void => {
     if (!part.count) return;
+    // Reflets stables sous les reliefs fins (vésicules, duvet, pores, nervures) : rugosité élargie par la normale.
+    if (material instanceof SubsurfaceMaterial) {
+      material.roughnessNode = specularAA((material.roughnessNode ?? float(material.roughness)) as Node<'float'>, (material.normalNode ?? normalView) as Node<'vec3'>);
+      if (material.clearcoat > 0) material.clearcoatRoughnessNode = specularAA((material.clearcoatRoughnessNode ?? float(material.clearcoatRoughness)) as Node<'float'>, (material.clearcoatNormalNode ?? normalView) as Node<'vec3'>);
+    }
     const g = part.geometry();
     geometries.push(g);
     materials.push(material);
@@ -1267,7 +1272,8 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
       // Raisin blanc : peau jaune-vert pâle ; la pulpe (profil) donne la lueur vert-citron du contre-jour.
       add(parts.white, grape(P.white, new Color(0.7, 0.7, 0.56), 0.4, 0.26, [0.5, 0.58, 0.25], { veins: 0.28, seen: 0.5 }), 'raisin-blanc');
       // Raisin rosé : marbrures rouges, pruine blanche épaisse (photos : grappe rose pastel en contre-jour).
-      add(parts.rose, grape(P.rose, new Color(0.86, 0.82, 0.86), 0.75, 0.26, [1, 1, 1], { seen: 0.35, veins: 0.25, before: roseSkin }), 'raisin-rose');
+      // Peau : la marbrure (roseSkin) remplace la couleur en temps réel ; Mutracer reçoit sa teinte moyenne (banc).
+      add(parts.rose, grape(P.rose, new Color(0.86, 0.82, 0.86), 0.75, 0.26, [0.58, 0.3, 0.17], { seen: 0.35, veins: 0.25, before: roseSkin }), 'raisin-rose');
       const drupe = subsurfaceMaterial(C, P.raspberry, {
         roughness: 0.3, coat: 0.5, coatRoughness: 0.18, sheen: new Color(0.86, 0.72, 0.74), sheenRoughness: 0.55, seeds: true, relief: 0.00002,
         pt: (o) => { o.coatWeight = 0.5; o.coatRoughness = 0.18; o.fuzzWeight = 0.6; o.fuzzColor = [0.86, 0.72, 0.74]; o.fuzzRoughness = 0.6; },

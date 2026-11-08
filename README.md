@@ -1165,6 +1165,51 @@ lumière ; flou en plan d'écran (sur une face rasante, le rayon est surestimé)
 rayons (couleur par sommet seulement) ; occlusion fixe, fruits non manipulables ; les textures du citron et des poires
 sont photographiées ternes et corrigées par une teinte (`tint` des scans), pas mesurées.
 
+### Lumière indirecte, ombres de contact, reflets des vernis (pipeline d'image)
+
+Étages ajoutés au pipeline (`src/render/pipeline.ts`), coupés par défaut, actifs d'office sur les fruits ; réglables
+dans le volet Graphismes (section « Image ») et par l'adresse (`?gi=0|1`, `?contact=0|1`, `?tm=aces|agx|neutral`).
+
+- **Lumière indirecte en espace écran** (`gi`, SSGINode de three r187, d'après SSRT3) : un rebond diffus entre les
+  objets visibles et leur occlusion. Le rebond revient multiplié par la couleur diffuse du pixel, que la passe de scène
+  range dans les canaux libres de la normale (a) et de la vitesse (zw) : aucun octet de plus par échantillon. Le nœud
+  SSGI s'évalue en sa texture d'occlusion (rouge) : rebond et occlusion se lisent chacun sur sa texture
+  (`getGINode()`, `getAONode()`). Rayon en fraction de l'écran (`giRadius`), occlusion appliquée à 35 % (les fruits ont
+  la leur, calculée au chargement).
+- **Ombres de contact** (`contactShadows`, SSSNode de three, ombres en espace écran) : passe de profondeur à matière
+  unique, court lancer de rayons vers le soleil (`contactLight`), multiplié dans l'ombre de cette seule lumière par le
+  contexte d'ombre de three (`builtinShadowContext`) ; la carte d'ombre reste en place.
+- **Reflets d'écran des vernis** (`coatSSR`, déjà présent) activés sur les fruits : jus des tranches, drupes, grains.
+- **Compression des couleurs** : Khronos PBR Neutral sur les fruits ; ACES écrasait les rouges très saturés (canal vert
+  à 0 sur les groseilles). Mutracer n'a pas Neutral : le banc compare en ACES des deux côtés.
+- **Anticrénelage spéculaire** (`specularAA`, `src/studio/material-detail.ts`, Kaplanyan et Hoffman 2016) : la variance
+  de la normale élargit le lobe ; appliqué à toutes les matières des fruits (rugosité et vernis).
+- **Diffusion** : échantillons pris dans le plan tangent de la surface puis projetés (sur une face rasante, le disque ne
+  déborde plus) ; carte d'épaisseur à deux couches (entrée et sortie du premier objet vu de la lumière), à la place de
+  l'ancienne part fixe d'air (22 %) : la lumière traverse l'épaisseur réelle du premier grain, puis au plus celle du
+  fruit, le reste ne compte qu'à 10 %.
+- **Banc chiffré** : `node tools/fruits-bench.mjs [scène…]` rend chaque scène en temps réel et dans Mutracer (même
+  caméra, ACES, profondeur de champ coupée), mesure sur les seuls pixels des fruits (masque : un troisième rendu, fruits
+  seuls sur fond noir) et écrit `shots/fruits/bench/report.md` (PSNR, luminance moyenne, rapports par canal). `EVAL=…`
+  dans `tools/fruits-shot.mjs` exécute un réglage dans la page avant la capture (essais).
+
+| Mesure (RTX 4080, Chrome, 2026-11-08) | Résultat |
+|---|---|
+| Coût, nature morte en 1920×1080 | 5,6 à 5,7 ms par image avec ou sans `gi` et `contactShadows` : sous le bruit de mesure (< 0,5 ms) |
+| Autres objets (Lady Million, dragon, bouteille) | chargés sans erreur ; `?gi=1&contact=1` y donne ombre de contact et léger rebond |
+| Banc, 9 scènes, 256 spp | luminance des fruits à ±35 % de Mutracer ; PSNR 14 à 19 dB (bruit à 256 spp, détails de surface absents de Mutracer : pruine, stries, duvet) |
+| Défaut trouvé par le banc | raisin rosé : Mutracer recevait une peau blanche (la marbrure n'existe qu'en temps réel) ; corrigé, 12,6 → 17,4 dB |
+
+Écarts restants : le temps réel est 20 à 35 % plus clair sur les fruits très translucides (groseilles, agrumes,
+physalis, groseilles à maquereau, raisin blanc) ; les scans sont plus sombres et plus jaunes qu'en lancer de rayons
+(leur correction de teinte `tint` et le filtre de peau n'existent qu'en temps réel).
+
+Nouveautés de three r188 (jalon en cours, sortie prévue le 25 novembre 2026) utiles ici, à reprendre à la migration :
+ombres colorées à travers les matières transmissives (#35343, #35351, pour le verre), `compileAsync()` réécrit
+(#35359, les premières images noires après une reconfiguration), débruiteur SVGF (#35318, pour la SSGI), correction
+des silhouettes sombres de la SSGI à résolution réduite (#35361 : la SSGI tourne donc ici en pleine résolution),
+radiosité par lancer de rayons pour les lightmaps (#35302, remplaçant de VXGI), TRAA sans copie d'historique (#35299).
+
 ### Objectifs photo (C21, `src/render/lens.ts`)
 
 Bouton **« Caméra »** (en-tête du panneau) : active le mode caméra et ouvre son tiroir, avec sept objectifs plein format

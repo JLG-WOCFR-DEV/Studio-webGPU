@@ -3,7 +3,7 @@
 // Temps simulé : la page avance sur `simT` (secondes simulées). En direct, simT suit le temps réel (dt borné) ; les
 // tests et la capture vidéo appellent `advance` (pas fixes, sans horloge murale), ce qui rend les résultats reproductibles.
 import {
-  WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, Raycaster, ACESFilmicToneMapping, MeshBasicNodeMaterial, type Object3D,
+  WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, Raycaster, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type ToneMapping, MeshBasicNodeMaterial, type Object3D,
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
@@ -120,7 +120,10 @@ if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('
   owner.onDeviceLost = (info) => { logDeviceLoss.call(renderer, info); boot.deviceLost(info); };
 }
 boot.step('Préparation de la scène…');
-renderer.toneMapping = ACESFilmicToneMapping;
+// Fruits : Khronos PBR Neutral garde la teinte des couleurs très saturées (groseille, orange) là où ACES les écrase
+// (canal vert à 0) ; ?tm=aces|agx|neutral pour toute page.
+const TONE_PARAM: Record<string, ToneMapping> = { aces: ACESFilmicToneMapping, agx: AgXToneMapping, neutral: NeutralToneMapping };
+renderer.toneMapping = TONE_PARAM[qs.get('tm') ?? ''] ?? (qs.get('objet')?.startsWith('fruit-') ? NeutralToneMapping : ACESFilmicToneMapping);
 renderer.toneMappingExposure = 1.0;
 host.append(renderer.domElement);
 
@@ -167,6 +170,8 @@ if (qObject && STUDIO_OBJECTS.some((o) => o.id === qObject)) {
 const reference = qs.has('reference') && !object ? await loadReference(qs.get('reference')!) : null;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
   ssr: !qs.has('nossr'), pedestalMirror: qs.get('miroir') !== '0', settings: reference ? referenceSettings(settings, reference) : settings, object, decor,
+  // ?gi=1 / 0 : lumière indirecte en espace écran ; ?contact=1 / 0 : ombres de contact du soleil (actives pour les fruits).
+  ...(qs.has('gi') ? { gi: qs.get('gi') !== '0' } : {}), ...(qs.has('contact') ? { contactShadows: qs.get('contact') !== '0' } : {}),
   highQuality: SHADOWS_HQ,
   bottle: reference ? referenceBottle(reference) ?? undefined : undefined,
 });
@@ -1496,7 +1501,7 @@ const QUALITIES: readonly Quality[] = ['rapide', 'equilibre', 'eleve', 'cinema']
  * Étages de chaque préréglage ; l'objectif (mode caméra) n'en dépend pas. « Élevé » : les réglages d'origine de la page.
  * Sans réflexions d'écran possibles, les préréglages s'en passent.
  */
-function qualityFlags(q: Quality): Omit<Required<typeof ORIGIN_FLAGS>, 'lens' | 'lensDirt'> {
+function qualityFlags(q: Quality): Omit<Required<typeof ORIGIN_FLAGS>, 'lens' | 'lensDirt' | 'gi' | 'contactShadows'> {
   const ssr = ssrState.ok;
   switch (q) {
     case 'rapide': return { traa: true, ssr: false, coatSSR: false, dof: false, bloom: false, motionBlur: false, chroma: false };

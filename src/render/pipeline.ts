@@ -10,15 +10,17 @@
 // projection décalée de offset/taille du drawing buffer → UV (y vers le bas) : Δ = ((0,5 − jx)/W, (0,5 − jy)/H).
 // Le décalage vient de la projection (P02, P12) : constant sur l'écran, donc une seule valeur par frame.
 // `i` = `_jitterIndex` de la TRAA (API interne, lue à l'instant du rendu ; incrémentée après le rendu).
-import { RenderPipeline, Vector2, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type NodeBuilder, type Object3D } from 'three/webgpu';
+import { MeshBasicNodeMaterial, DoubleSide, RenderPipeline, Vector2, type DirectionalLight, type PerspectiveCamera, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type NodeBuilder, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
-  uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture, Fn,
+  uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture, Fn, mix, screenUV, builtinShadowContext,
 } from 'three/tsl';
 import { traa } from '../../vendor/r188/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
+import { sss as screenShadows } from 'three/addons/tsl/display/SSSNode.js';
 import { glassJitterUV } from '../glass/uniforms.js';
 import { CameraLens, lensBokeh, lensOptics } from './lens.js';
 import { lensDirt } from 'three/addons/tsl/display/lensDirt.js';
@@ -58,11 +60,28 @@ export interface ImageFlags {
   lens?: boolean;
   /** Poussières d'objectif révélées par le bloom (r187), désactivées par défaut. */
   lensDirt?: boolean;
+  /**
+   * Lumière indirecte en espace écran (SSGINode de three, d'après SSRT3) : un rebond diffus entre les objets visibles,
+   * et leur occlusion. N'agit que si la passe de scène range la couleur diffuse (constructeur, `albedo`). Faux par défaut.
+   */
+  gi?: boolean;
+  /**
+   * Ombres de contact (SSSNode de three, ombres en espace écran) pour la lumière `contactLight` : un court lancer de
+   * rayons dans une passe de profondeur colle les petits objets à leur support, là où la carte d'ombre est trop
+   * grossière. Multiplie l'ombre de cette lumière seulement. Faux par défaut.
+   */
+  contactShadows?: boolean;
 }
 
 export const IMAGE_FLAGS_OFF: Readonly<ImageFlags> = {
   ssr: false, traa: false, dof: false, bloom: false, motionBlur: false, chroma: false, coatSSR: false, lens: false, lensDirt: false,
+  gi: false, contactShadows: false,
 };
+
+/** Champs de SSGINode (r187, sans types) réglés ici. */
+interface SSGIInternals extends Disposable { getAONode(): Node<'vec4'>; getGINode(): Node<'vec4'>; sliceCount: { value: number }; stepCount: { value: number }; radius: { value: number }; giIntensity: { value: number }; aoIntensity: { value: number }; thickness: { value: number } }
+/** Champs de SSSNode (r187, sans types). */
+interface ContactInternals extends Disposable { maxDistance: { value: number }; thickness: { value: number }; quality: { value: number }; getTextureNode(): { sample(p: unknown): Node<'vec4'> } }
 
 /** Nombre d'échantillons du flou de mouvement (le budget de C19 est mesuré à 16). */
 const MOTION_SAMPLES = 16;
@@ -105,6 +124,20 @@ export class ImagePipeline {
   readonly coatRoughness = uniform(0.03).setGroup(renderGroup);
   /** Objectif (étage `lens`) : profil, ouverture, gains ; la page appelle `lens.frame()` à chaque pas. */
   readonly lens = new CameraLens();
+  /** Lumière indirecte (étage `gi`) : intensité du rebond et part de l'occlusion appliquée à l'image. */
+  readonly giIntensity = uniform(1).setGroup(renderGroup);
+  readonly giOcclusion = uniform(0.35).setGroup(renderGroup);
+  /** Rayon de recherche de la lumière indirecte (unités du monde) ; lu à la construction de l'étage. */
+  giRadius = 0.6;
+  /** Lumière des ombres de contact (étage `contactShadows`) : à fournir avant le `configure` qui l'active. */
+  contactLight: DirectionalLight | null = null;
+  /** Longueur des ombres de contact et épaisseur supposée des objets (unités du monde), lues à la construction. */
+  contactDistance = 0.08;
+  contactThickness = 0.012;
+  /** Passe de profondeur des ombres de contact (créée à la première activation). */
+  private depthPass: ReturnType<typeof pass> | null = null;
+  /** Couleur diffuse rangée dans les canaux libres de la passe de scène (normale.a, vitesse.zw). */
+  readonly albedoPacked: boolean;
   /** Compensation du décalage TRAA dans le verre. false = décalage forcé à 0 (mesure de référence, T58). */
   jitter = true;
   private flags: Required<ImageFlags> | null = null;
@@ -117,14 +150,17 @@ export class ImagePipeline {
    * échantillon : le device doit avoir demandé `maxColorAttachmentBytesPerSample` (32 par défaut en WebGPU).
    */
   constructor(private readonly renderer: WebGPURenderer, private readonly scene: Scene, private readonly camera: Camera,
-    readonly subsurface: SubsurfaceStage | null = null) {
+    readonly subsurface: SubsurfaceStage | null = null, gbuffer: { albedo?: boolean } = {}) {
+    // Couleur diffuse de chaque matériau (étages `gi` et diffusion) dans les canaux libres de deux cibles : aucun octet de
+    // plus par échantillon. Lue par SSRNode et la TRAA : normale.rgb et vitesse.xy seulement.
+    const packed = this.albedoPacked = !!subsurface || !!gbuffer.albedo;
     this.scenePass = pass(scene, camera);
     // Normale et métal/rugosité en HalfFloat (format par défaut de PassNode) : pas d'encodage RG16.
     const targets = mrt({
       output,
       // Matériaux diffusants : leur couleur diffuse dans les canaux libres (normale.a, vitesse.zw), relue par l'étage `sss`.
-      normal: subsurface ? Fn(([], builder: NodeBuilder) => vec4(normalView, builder.material.userData.sssOutput ? subsurfaceAlbedo().r : float(1)))() : vec4(normalView, 1.0),
-      velocity: subsurface ? Fn(([], builder: NodeBuilder) => builder.material.userData.sssOutput ? vec4((velocity as unknown as Node<'vec4'>).xy, subsurfaceAlbedo().gb) : velocity)() : velocity,
+      normal: packed ? vec4(normalView, subsurfaceAlbedo().r) : vec4(normalView, 1.0),
+      velocity: packed ? vec4((velocity as unknown as Node<'vec4'>).xy, subsurfaceAlbedo().gb) : velocity,
       // b : vernis (clearcoat) pour coatSSR ; canal sans autre lecteur.
       // `ssrExclude` (0 à 1) : part de la surface laissée aux SSR ; le dessus d'un piédestal miroir (pedestalMirror.ts) en sort.
       metalrough: Fn(([], builder: NodeBuilder) => {
@@ -149,10 +185,12 @@ export class ImagePipeline {
       ssr: flags.ssr, traa: flags.traa, dof: flags.dof, bloom: flags.bloom,
       motionBlur: flags.motionBlur ?? false, chroma: flags.chroma ?? false, coatSSR: flags.coatSSR ?? false,
       lens: flags.lens ?? false, lensDirt: flags.lensDirt ?? false,
+      gi: flags.gi ?? false, contactShadows: flags.contactShadows ?? false,
     };
     const f = this.flags;
     if (f && f.ssr === n.ssr && f.traa === n.traa && f.dof === n.dof && f.bloom === n.bloom
-      && f.motionBlur === n.motionBlur && f.chroma === n.chroma && f.coatSSR === n.coatSSR && f.lens === n.lens && f.lensDirt === n.lensDirt) return;
+      && f.motionBlur === n.motionBlur && f.chroma === n.chroma && f.coatSSR === n.coatSSR && f.lens === n.lens && f.lensDirt === n.lensDirt
+      && f.gi === n.gi && f.contactShadows === n.contactShadows) return;
     this.flags = { ...n };
     this.build(this.flags);
   }
@@ -208,6 +246,19 @@ export class ImagePipeline {
     for (const n of this.owned) n.dispose?.();
     this.owned = [];
     const sp = this.scenePass;
+    // Ombres de contact : passe de profondeur (matière unique, deux faces), lancer de rayons vers la lumière, puis
+    // multiplication de l'ombre de cette seule lumière dans la passe de scène (contexte d'ombre de three).
+    if (f.contactShadows && this.contactLight) {
+      if (!this.depthPass) {
+        this.depthPass = pass(this.scene, this.camera);
+        this.depthPass.transparent = false;
+        this.depthPass.overrideMaterial = new MeshBasicNodeMaterial({ side: DoubleSide });
+      }
+      const s = screenShadows(this.depthPass.getTextureNode('depth'), this.camera, this.contactLight) as unknown as ContactInternals;
+      s.maxDistance.value = this.contactDistance; s.thickness.value = this.contactThickness; s.quality.value = 0.6;
+      this.owned.push(s);
+      sp.contextNode = builtinShadowContext(s.getTextureNode().sample(screenUV).r, this.contactLight);
+    } else sp.contextNode = null;
     const color = sp.getTextureNode('output');
     const depth = sp.getTextureNode('depth');
     let node: Node<'vec4'> = color;
@@ -233,7 +284,21 @@ export class ImagePipeline {
     if (this.subsurface) {
       const n = sp.getTextureNode('normal') as unknown as { sample(p: unknown): Node<'vec4'> };
       const v = sp.getTextureNode('velocity') as unknown as { sample(p: unknown): Node<'vec4'> };
-      node = this.subsurface.node(node, sp.getTextureNode('sss'), depth, this.camera, (p) => vec3(n.sample(p).a, v.sample(p).zw)) as Node<'vec4'>;
+      node = this.subsurface.node(node, sp.getTextureNode('sss'), depth, this.camera, (p) => vec3(n.sample(p).a, v.sample(p).zw), sp.getTextureNode('normal')) as Node<'vec4'>;
+    }
+
+    // Lumière indirecte : la SSGI rassemble la lumière rendue autour du pixel (un rebond) ; le rebond revient multiplié par
+    // la couleur diffuse du pixel, l'occlusion n'assombrit qu'une part de l'image (les fruits ont la leur, calculée).
+    if (f.gi && this.albedoPacked) {
+      const nTex = sp.getTextureNode('normal') as unknown as { sample(p: unknown): Node<'vec4'> };
+      const vTex = sp.getTextureNode('velocity') as unknown as { sample(p: unknown): Node<'vec4'> };
+      const g = ssgi(color, depth, sp.getTextureNode('normal'), this.camera as PerspectiveCamera) as unknown as SSGIInternals & Node<'vec4'>;
+      g.sliceCount.value = 2; g.stepCount.value = 10; g.radius.value = this.giRadius; g.giIntensity.value = 10; g.aoIntensity.value = 1;
+      this.owned.push(g);
+      const albedo = vec3(nTex.sample(uv()).a, vTex.sample(uv()).zw);
+      // Le nœud lui-même vaut sa texture d'occlusion (rouge) : rebond et occlusion se lisent chacun sur sa texture.
+      const ao = g.getAONode().r, bounce = g.getGINode().rgb;
+      node = vec4(node.rgb.mul(mix(float(1), ao, this.giOcclusion)).add(albedo.mul(bounce).mul(this.giIntensity)), node.a) as unknown as Node<'vec4'>;
     }
 
     // Bokeh de l'objectif avant la TRAA : la rotation des échantillons change à chaque frame, la TRAA en lisse le bruit.
@@ -344,6 +409,8 @@ export class ImagePipeline {
     this.scenePass.dispose();
     this.dirtTexture?.dispose();
     this.dirtTexture = null;
+    this.depthPass?.dispose();
+    this.depthPass = null;
     this.pipeline.dispose();
   }
 }

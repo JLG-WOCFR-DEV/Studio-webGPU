@@ -158,6 +158,8 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   };
   stageToggle('Anticrénelage temporel (TRAA)', 'traa');
   stageToggle('Réflexions d’écran', 'ssr', true);
+  stageToggle('Lumière indirecte (SSGI)', 'gi');
+  stageToggle('Ombres de contact', 'contactShadows');
   stageToggle('Reflet de la bouteille sur le socle', 'coatSSR', true);
   stageToggle('Profondeur de champ', 'dof');
   stageToggle('Flou de mouvement', 'motionBlur');

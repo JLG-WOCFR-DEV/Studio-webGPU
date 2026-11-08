@@ -20,13 +20,15 @@ try {
   const t0 = Date.now();
   const { browser, page, logs } = await open({ w: W, h: H, qs: `?nots&noloop&objet=${object}${extra}`, file: 'studio-fruits.html' });
   console.log(`prêt en ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  // EVAL : code exécuté dans la page avant les rendus (réglages d'essai : `S` est window.__studio), peut être asynchrone.
+  if (process.env.EVAL) await page.evaluate(async (code) => { const S = window.__studio; await new Function('S', `return (async () => { ${code} })()`)(S); await S.bs.image.prepare(); }, process.env.EVAL);
   const info = await page.evaluate(async ({ cam, seek }) => {
     const S = window.__studio;
     S.seek(seek);
     if (cam) { S.camera.position.set(cam[0], cam[1], cam[2]); S.controls.target.set(cam[3], cam[4], cam[5]); S.controls.update(); S.camera.updateMatrixWorld(); }
     // La TRAA converge sur une trentaine d'images.
     for (let i = 0; i < 40; i++) { S.render(); await S.renderer.backend.device.queue.onSubmittedWorkDone(); }
-    return { stats: S.bs.object?.fruit?.stats, stage: !!S.bs.image?.subsurface };
+    return { stats: S.bs.object?.fruit?.stats, stage: !!S.bs.image?.subsurface, ...(window.__dbg ? { dbg: window.__dbg } : {}) };
   }, { cam, seek });
   console.log(JSON.stringify(info));
   if (process.env.PERF) {

@@ -296,6 +296,9 @@ export interface BottleSceneOptions {
   object?: StudioObject | null;
   /** Décor (src/studio/decor.ts) ; défaut 'studio'. Le soleil du décor est dans `settings.sun` (main.ts). */
   decor?: DecorId;
+  /** Lumière indirecte en espace écran (étage `gi`) et ombres de contact du soleil ; par défaut actives pour les fruits. */
+  gi?: boolean;
+  contactShadows?: boolean;
   /**
    * Ombres et caustiques en haute définition (option « Haute » du volet Graphismes) : carte d'ombre de 4096² au lieu
    * de 2048², cartes des caustiques de 2048² au lieu de 1024² et grille de rayons doublée (même rapport rayons / texels :
@@ -827,8 +830,14 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Pipeline d'image (C16) : scène en MRT, réflexions d'écran, TRAA, profondeur de champ, bloom, AgX/ACES.
   // Cible `sss` : 40 octets par échantillon. Sous cette limite (mobiles), le rendu garde tout sauf le flou d'écran.
   const attachmentBytes = (renderer.backend as unknown as { device?: { limits?: { maxColorAttachmentBytesPerSample?: number } } }).device?.limits?.maxColorAttachmentBytesPerSample ?? 32;
-  const image = new ImagePipeline(renderer, scene, camera, FRUIT && attachmentBytes >= 40 ? FRUIT.stage : null);
-  image.configure({ ...SET.image, ssr: opts.ssr ?? SET.image.ssr });
+  // Couleur diffuse rangée dans les canaux libres de la passe de scène : l'étage `gi` la remultiplie au rebond.
+  const image = new ImagePipeline(renderer, scene, camera, FRUIT && attachmentBytes >= 40 ? FRUIT.stage : null, { albedo: true });
+  image.contactLight = key;
+  // Fruits : reflets d'écran sur les vernis (jus, drupes, grains), rebond entre les fruits, ombres de contact.
+  image.configure({
+    ...SET.image, ssr: opts.ssr ?? (FRUIT ? true : SET.image.ssr),
+    ...(FRUIT ? { coatSSR: opts.ssr ?? true } : {}), gi: opts.gi ?? !!FRUIT, contactShadows: opts.contactShadows ?? !!FRUIT,
+  });
   image.bloomStrength.value = SET.bloom.strength;
   image.bloomThreshold.value = SET.bloom.threshold;
   // Profondeur de champ : ouverture et transition modérées. À l'ouverture du lab (4) et à 1 à 2 m de la cible, le disque
