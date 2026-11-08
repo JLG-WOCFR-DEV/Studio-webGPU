@@ -126,7 +126,11 @@ export class ImagePipeline {
       normal: subsurface ? Fn(([], builder: NodeBuilder) => vec4(normalView, builder.material.userData.sssOutput ? subsurfaceAlbedo().r : float(1)))() : vec4(normalView, 1.0),
       velocity: subsurface ? Fn(([], builder: NodeBuilder) => builder.material.userData.sssOutput ? vec4((velocity as unknown as Node<'vec4'>).xy, subsurfaceAlbedo().gb) : velocity)() : velocity,
       // b : vernis (clearcoat) pour coatSSR ; canal sans autre lecteur.
-      metalrough: vec4(materialMetalness, materialRoughness, materialClearcoat, 1.0),
+      // `ssrExclude` (0 à 1) : part de la surface laissée aux SSR ; le dessus d'un piédestal miroir (pedestalMirror.ts) en sort.
+      metalrough: Fn(([], builder: NodeBuilder) => {
+        const keep = builder.material.userData.ssrExclude as Node<'float'> | undefined;
+        return keep ? vec4(materialMetalness.mul(keep), materialRoughness, materialClearcoat.mul(keep), 1.0) : vec4(materialMetalness, materialRoughness, materialClearcoat, 1.0);
+      })(),
       // Diffus et identifiant des matériaux diffusants ; rien ailleurs (alpha 0 : pixel ignoré par l'étage).
       ...(subsurface ? { sss: Fn(([], builder: NodeBuilder) => (builder.material.userData.sssOutput as Node<'vec4'> | undefined) ?? vec4(0))() } : {}),
     });

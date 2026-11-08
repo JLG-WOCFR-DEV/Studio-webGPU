@@ -166,7 +166,7 @@ if (qObject && STUDIO_OBJECTS.some((o) => o.id === qObject)) {
 // bouteille relevée sur la photo, étiquette, boisson, fond et prise de vue, photo à côté du rendu.
 const reference = qs.has('reference') && !object ? await loadReference(qs.get('reference')!) : null;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
-  ssr: !qs.has('nossr'), settings: reference ? referenceSettings(settings, reference) : settings, object, decor,
+  ssr: !qs.has('nossr'), pedestalMirror: qs.get('miroir') !== '0', settings: reference ? referenceSettings(settings, reference) : settings, object, decor,
   highQuality: SHADOWS_HQ,
   bottle: reference ? referenceBottle(reference) ?? undefined : undefined,
 });

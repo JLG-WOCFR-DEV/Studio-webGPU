@@ -22,7 +22,8 @@ import { createStage, SOCLE_RADIUS, type EnvBox, type PlateLook, type PuddleLook
 import { Bubbles } from './bubbles.js';
 import { createFoamHead, type FoamHead } from './foamHead.js';
 import type { StudioObject } from './objects.js';
-import { createDecorSet, decorDef, type DecorId, type DecorSet } from './decor.js';
+import { PedestalMirror, MIRROR_MAX_ROUGHNESS } from './pedestalMirror.js';
+import { createDecorSet, decorDef, PEDESTAL, type DecorId, type DecorSet } from './decor.js';
 import { FoamGusher, type Drink } from './foam.js';
 import type { DecalLayout } from '../glass/surface.js';
 import { LayerLabel, type Layer } from './layers.js';
@@ -284,6 +285,8 @@ export interface BottleSceneOptions {
   seed?: number;
   /** Réflexions d'écran (SSR) : false pour les compilateurs qui n'acceptent pas le shader SSR (FXC, voir README). */
   ssr?: boolean;
+  /** Miroir plan du dessus d'un piédestal poli (pedestalMirror.ts) ; false : SSR seules, comme avant. Défaut true. */
+  pedestalMirror?: boolean;
   /** Réglages (défaut : STUDIO_DEFAULTS ; STUDIO_DEFAULTS_C18 pour la variante « avant » des tests et de la planche). */
   settings?: StudioSettings;
   /**
@@ -843,6 +846,23 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   });
   scheduler.invalidate();
 
+  // Dessus du support poli : miroir plan sous l'objet, à la place des SSR (src/studio/pedestalMirror.ts). Piédestal des
+  // décors s'il est assez lisse ; socle du décor « studio » quand le reflet du socle (coatSSR) est demandé et que la
+  // plaque est assez lisse (elle change sur place, d'où la condition vérifiée à chaque image).
+  const pedestal = decorSet?.pedestal ?? null;
+  let mirror: PedestalMirror | null = null;
+  if (opts.pedestalMirror !== false) {
+    if (pedestal) {
+      const m = pedestal.material;
+      if (m instanceof MeshPhysicalNodeMaterial && (m.clearcoat >= 0.5 ? m.clearcoatRoughness : m.roughness) <= MIRROR_MAX_ROUGHNESS) {
+        mirror = new PedestalMirror(pedestal, pedestal.position.y + PEDESTAL.height / 2);
+      }
+    } else if (!decorSet) {
+      mirror = new PedestalMirror(stage.socle, stage.socleTop, () => image.currentFlags?.coatSSR === true);
+    }
+  }
+  mirror?.include(root);
+
   return {
     stage, bottle, object: obj, caustics, glass, glassMesh, wet, bubbles, foam, key, image, scheduler, root, manager, group, pcss,
     get label() { return label; },
@@ -920,6 +940,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     },
     render(sceneNow, cam) {
       scheduler.run();
+      // Miroir du support : capture du verre pour sa caméra, son rendu, puis la capture de la vue principale.
+      if (image.ready && mirror?.active) { manager.capture(sceneNow, mirror.camera(cam)); mirror.update(renderer, sceneNow, cam); }
+      else mirror?.update(renderer, sceneNow, cam);
       manager.capture(sceneNow, cam);
       // Pipeline en recompilation (reconfiguration) : pas de rendu direct, dont les pipelines (cible du canevas, sans MRT)
       // ne sont plus compilés au chargement et se créeraient en synchrone ; la frame d'avant reste à l'écran.
@@ -936,12 +959,19 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       // avec sa cible et son MRT (PassNode.compileAsync), donc d'autres pipelines (mesuré) ; les siens se créent au
       // préchauffage.
       await manager.compileAsync(scene, camera);
-      for (let k = 0; k < 3; k++) { scheduler.run(); manager.capture(scene, camera); image.render(); }
+      for (let k = 0; k < 3; k++) {
+        scheduler.run();
+        if (mirror?.active) manager.capture(scene, mirror.camera(camera));
+        mirror?.update(renderer, scene, camera);
+        manager.capture(scene, camera);
+        image.render();
+      }
       // « Prêt » quand le GPU a fini ces frames : les pipelines créés au préchauffage (ombres, caustiques, étages de
       // l'image) y sont compilés ; sans cette attente, la page restait figée ≈ 5 s après « prêt » (mesuré, Chrome).
       await (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device.queue.onSubmittedWorkDone();
     },
     dispose() {
+      mirror?.dispose();
       image.dispose();
       FRUIT?.dispose();
       decorSet?.dispose();
