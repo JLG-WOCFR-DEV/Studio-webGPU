@@ -12,7 +12,8 @@ import {
 import { BOTTLE_MODELS, createBottle, type BottleModel } from './bottle.js';
 import { PLATES, plateLook, type PlateId } from './plates.js';
 import { mountEnginePanel, mountLensPanel } from './engine.js';
-import { createPathTracer, PT_STATUS_LABEL } from './pathtracer.js';
+import { createPathTracer, PT_STATUS_LABEL, type PathTracer } from './pathtracer.js';
+import { createThreeGpuTracer } from './threeGpuTracer.js';
 import { Panel } from '../lab/ui.js';
 import { applyReference, listReferences, loadReference, mountReferencePanel, referenceBottle, referenceCamera, referenceSettings } from './reference.js';
 import { DRINKS, DRINK_IDS, type Drink } from './foam.js';
@@ -49,7 +50,7 @@ const POP_HOLD_S = 9;
 
 /** Poses de caméra des 8 plans : position et cible (m). L'axe des plans de face est celui de l'étiquette (atan2(x, z) ≈ 0,61 rad). */
 const SHOTS: readonly { p: readonly [number, number, number]; t: readonly [number, number, number] }[] = [
-  { p: [2.7, 1.55, 3.8], t: [0, 0.5, 0] },      // 1 plan large
+  { p: [1.95, 1.2, 2.75], t: [0, 0.5, 0] },     // 1 plan d'ouverture : l'objet remplit le cadre
   { p: [1.15, 1.05, 1.55], t: [0, 0.62, 0] },   // 2 descente le long du corps
   { p: [0.95, 0.62, 1.35], t: [0, 0.52, 0] },   // 3 étiquette
   { p: [0.6, 1.25, 0.95], t: [0, 0.92, 0] },    // 4 goulot et mousse
@@ -1547,7 +1548,8 @@ quick.button(exrSec, 'Exporter la scène (EXR)', () => {
   void captureEXR(compression).then(bytes => downloadEXR(bytes, `studio-lineaire-${compression}.exr`)).catch(console.error);
 }, () => exrBusy || pt.active);
 quick.readout(exrSec, 'Export', () => exrStatus);
-// Moteur de rendu : temps réel (WebGPU), ou lancer de rayons mutracer (src/studio/pathtracer.ts), chargé au premier choix.
+// Moteur de rendu : temps réel (WebGPU), ou lancer de rayons (Mutracer, src/studio/pathtracer.ts ; three-gpu-pathtracer,
+// src/studio/threeGpuTracer.ts), chargé au premier choix.
 // Pendant le calcul, la boucle temps réel ne simule ni ne dessine : la scène est figée, l'orbite reste possible.
 /** Commandes vues par le lancer de rayons : l'orbite, ou la caméra libre (pas au clavier, visée sur la cible). */
 const ptControls = {
@@ -1565,7 +1567,7 @@ const ptControls = {
   addEventListener: (type: 'start' | 'end', l: () => void): void => { controls.addEventListener(type, l); },
   removeEventListener: (type: 'start' | 'end', l: () => void): void => { controls.removeEventListener(type, l); },
 };
-const pt = createPathTracer({
+const ptContext = {
   bs, renderer, scene, camera, controls: ptControls, host, envBoxes: settings.envBoxes,
   fog: () => (S.fog && !(ROOM_TEMP && S.frost <= 0) ? Math.max(settings.fog, S.frost) * rampK() : 0),
   plate: () => S.plate,
@@ -1574,18 +1576,35 @@ const pt = createPathTracer({
     return depth > camera.near ? depth : camera.position.distanceTo(controls.target);
   },
   onUpdate: paintPathTracer,
-});
+};
+const mutracer = createPathTracer(ptContext);
+const threeGpu = createThreeGpuTracer(ptContext, mutracer.convertScene);
+/** Lancer de rayons choisi : le panneau, le badge et l'écran de chargement suivent ce moteur. */
+let pt: PathTracer = mutracer;
 const lightmap = new StudioLightmap(renderer, bs, () => { quick.refreshAll(); });
-const ptSec = quick.section('Moteur de rendu', 'Lightmap ajoute les rebonds du décor au temps réel. Le verre, les reflets et les caustiques restent actifs. Mutracer calcule une image finale.');
-quick.segmented(ptSec, 'Moteur', [{ value: 'temps-reel', label: 'Temps réel' }, { value: 'lightmap', label: 'Lightmap' }, { value: 'mutracer', label: 'Mutracer' }] as const,
-  () => (pt.active ? 'mutracer' : lightmap.active ? 'lightmap' : 'temps-reel'), (v) => {
+const ptSec = quick.section('Moteur de rendu', 'Lightmap ajoute les rebonds du décor au temps réel. Le verre, les reflets et les caustiques restent actifs. Mutracer et Three GPU calculent une image finale.');
+quick.segmented(ptSec, 'Moteur', [{ value: 'temps-reel', label: 'Temps réel' }, { value: 'lightmap', label: 'Lightmap' }, { value: 'mutracer', label: 'Mutracer' }, { value: 'three-gpu', label: 'Three GPU' }] as const,
+  () => (pt.active ? (pt === threeGpu ? 'three-gpu' : 'mutracer') : lightmap.active ? 'lightmap' : 'temps-reel'), (v) => {
     if (exrBusy) return;
     void selectRenderer(v);
   });
-async function selectRenderer(mode: 'temps-reel' | 'lightmap' | 'mutracer'): Promise<void> {
+let rendererChoice = 0;
+async function selectRenderer(mode: 'temps-reel' | 'lightmap' | 'mutracer' | 'three-gpu'): Promise<void> {
+  const choice = ++rendererChoice;
   suspend();
-  if (mode === 'mutracer') { setHandling(false); await lightmap.setActive(false); await pt.setActive(true); }
-  else { if (pt.active) await pt.setActive(false); await lightmap.setActive(mode === 'lightmap'); }
+  if (mode === 'mutracer' || mode === 'three-gpu') {
+    const next = mode === 'mutracer' ? mutracer : threeGpu;
+    setHandling(false); await lightmap.setActive(false);
+    if (pt !== next) await pt.setActive(false);
+    if (choice !== rendererChoice) return;
+    pt = next;
+    await pt.setActive(true);
+  } else {
+    if (pt.active) await pt.setActive(false);
+    if (choice !== rendererChoice) return;
+    await lightmap.setActive(mode === 'lightmap');
+  }
+  if (choice !== rendererChoice) return;
   paintEngineChoice(); quick.refreshAll();
 }
 const lmSec = quick.section('Rebonds du décor', 'Le calcul se met à jour après un changement de lumière ou de couleur. Les animations restent en temps réel.');
@@ -1683,6 +1702,8 @@ quick.segmented(qSec, 'Ombres et caustiques', [{ value: 'standard', label: 'Stan
     if (v === 'haute') q.set('ombres', 'haute'); else q.delete('ombres');
     location.search = q.toString();
   });
+// Ordre du volet : choisir le moteur, puis la qualité ; l'export vient en dernier, une fois l'image réglée.
+quick.root.append(exrSec);
 quick.readout(qSec, 'Mémoire des ombres et caustiques', () => `≈ ${Math.round(shadowCausticsMemory(SHADOWS_HQ) / 2 ** 20)} Mo`);
 quick.refreshAll();
 
@@ -1828,8 +1849,8 @@ const ctx = {
   renderer, scene, camera, controls, bs, shots: SHOTS, manipulation, lightmap, selectRenderer,
   /** Profil de Burley (tests de la diffusion sous la surface). */
   burley: { cdf: burleyCdf, inverseCdf: burleyInverseCdf, profile: burleyProfile, transmittance: burleyTransmittance },
-  /** Lancer de rayons mutracer (moteur de rendu du volet Graphismes). */
-  pt,
+  /** Lancer de rayons choisi (moteur de rendu du volet Graphismes). */
+  get pt(): PathTracer { return pt; },
   captureEXR,
   /** Temps simulé (s). */
   get simT(): number { return simT; },

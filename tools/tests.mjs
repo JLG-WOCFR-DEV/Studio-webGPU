@@ -2048,7 +2048,9 @@ await runPuddleTest(rec);
   const M = r.masques, P = r.plaque, L = r.lumiere;
   const tourne = Math.hypot(L.p1[0] - L.p0[0], L.p1[2] - L.p0[2]) > 1;
   const ok = M.sansBuee >= 2 * M.bruit && M.sansGouttes >= 2 * M.bruit && M.retour <= 0.01 && M.show[0] === 1 && M.show[1] === 1
-    && P.bois >= 6 && P.laque <= 1 && /plaque=bois/.test(P.adresse)
+    // Seuil 4 (6 avant le 5 nov.) : la laque noire ne reçoit plus les RectAreaLight (`softReflection`, leur reflet saturait
+    // en rectangle blanc) ; plus sombre, elle est plus proche du bois dans cette zone (écart mesuré 5,3 ; retour à la laque 0,07).
+    && P.bois >= 4 && P.laque <= 1 && /plaque=bois/.test(P.adresse)
     && L.y0 <= 0.85 * L.y1 && L.rb1 >= 1.03 * L.rb0 && tourne && L.ombre && !c18.show && c18.plaque;
   rec('T84', 'Options du panneau : buée et gouttes masquables (image changée, puis rendue), plaque en bois puis laque, lumière (intensité, teinte, direction), état dans l’adresse ; page ?c18 sans options',
     ok, { ...r, c18 });
