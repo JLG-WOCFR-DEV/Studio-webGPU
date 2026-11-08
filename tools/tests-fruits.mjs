@@ -53,7 +53,7 @@ try {
     assert.ok(r.mono, 'transmission décroissante');
   });
 
-  for (const object of ['fruit-nature-morte', 'fruit-raisin-blanc', 'fruit-raisin-noir', 'fruit-framboises', 'fruit-groseilles', 'fruit-scans']) {
+  for (const object of ['fruit-nature-morte', 'fruit-raisin-blanc', 'fruit-raisin-noir', 'fruit-raisin-rose', 'fruit-framboises', 'fruit-groseilles', 'fruit-agrumes', 'fruit-physalis', 'fruit-maquereau', 'fruit-scans']) {
     await test(`F2 ${object} : chargé sans erreur, étage de diffusion actif, image non plate`, async () => {
       await load(object);
       const info = await page.evaluate(() => {

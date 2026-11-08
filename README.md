@@ -1080,7 +1080,7 @@ couvercle en cuvette), languette extrudée et rivet.
 
 ### Fruits : diffusion sous la surface (`src/render/subsurface.ts`, `src/studio/fruits.ts`)
 
-Catégorie « Fruits » (`?objet=fruit-nature-morte|fruit-raisin-blanc|fruit-raisin-noir|fruit-framboises|fruit-groseilles|fruit-scans`).
+Catégorie « Fruits » (`?objet=fruit-nature-morte|fruit-raisin-blanc|fruit-raisin-noir|fruit-raisin-rose|fruit-framboises|fruit-groseilles|fruit-agrumes|fruit-physalis|fruit-maquereau|fruit-scans`).
 Le point de départ est la note PRMan « Subsurface scattering » : diffusion de Jensen 2001, bake en nuage de points,
 `ptfilter`, puis brick map. Ici, tout se calcule à chaque image avec les méthodes de production actuelles :
 
@@ -1115,19 +1115,41 @@ pistillaire ; framboises en drupes sur réceptacle creux, avec style et duvet ; 
 de vigne à cinq lobes (carte de nervures dessinée au chargement, paroi mince). Scans Poly Haven CC0 (pomme, poires,
 citron, citron vert, litchi, planche) : `assets/fruits/CREDITS.md`.
 
+Scènes faites pour la transmission (contre-jour derrière les fruits) :
+
+- **Tranches d'agrumes** (orange, pamplemousse rose, citron, citron vert), debout face à la lumière ou à plat : carte
+  des quartiers dessinée au chargement (membranes ondulées, vésicules de jus, albédo, pépins du citron), quartiers en
+  léger relief pour que les reflets du jus se brisent ; un seul profil de pulpe presque claire, la carte colore la
+  lumière transmise (`filter`).
+- **Physalis** : baie orange et calice de papier en cinq pétales rabattus derrière elle, paroi mince veinée qui s'allume
+  en lanterne ; nervures sombres en contre-jour.
+- **Groseilles à maquereau** : grains ovales vert clair, veines d'un pôle à l'autre, pépins visibles à travers la pulpe,
+  poils raides, calice sec et queue.
+- **Raisins, d'après des photos en contre-jour** : le raisin blanc s'allume vert-citron (profil réglé pour que le vert
+  passe mieux que le rouge sur deux centimètres de pulpe), ses faisceaux vasculaires descendent du pédicelle le long des
+  méridiens en lignes sombres, ses pépins se voient à travers la pulpe. Nouveau **raisin rosé** (type Red Globe) : peau
+  marbrée de rouge sur fond jaune-vert, ponctuations claires, pruine blanche épaisse.
+- **Framboises, d'après des photos en macro** : duvet de microfibres blanches dans la matière (lignes de niveau zéro de
+  deux bruits, fondues en voile satiné quand elles deviennent plus fines qu'un pixel), styles dorés de 2,4 à 5 mm
+  couchés et bouclés sur le fruit, drupes vernies.
+
+L'étage accepte 12 profils (identifiant en demi-flottant : sous 16, son pas reste plus fin que le seuil des hachages).
+Mutracer ne texture pas la couleur de diffusion : les tranches lui donnent la couleur de leur pulpe, la carte passe
+par la part diffuse.
+
 Panneau « Diffusion sous la surface » : interrupteur (comparaison), rayon de diffusion, translucidité, contre-jour et
 sa direction ; uniforms seulement, état dans l'adresse (`sss`, `sssr`, `ssst`, `cj`, `cja`). La cible `sss` demande
 `maxColorAttachmentBytesPerSample` ≥ 40 : en dessous, la page garde tout sauf le flou d'écran.
 
 - **Construire et tester** (page isolée, serveur `studio-fruits`, port 5380) : `node tools/build-fruits.mjs`, puis
-  `node tools/tests-fruits.mjs` (F1–F7 : profil, six scènes, interrupteur, curseurs, occlusion, Mutracer, détail des
+  `node tools/tests-fruits.mjs` (F1–F7 : profil, dix scènes, interrupteur, curseurs, occlusion, Mutracer, détail des
   scans gardé sous le flou).
 - **Capturer** : `node tools/fruits-shot.mjs <objet> <png> [cam=x,y,z,tx,ty,tz] [paramètres]` ; `PERF=1` mesure le coût ;
   `node tools/fruits-compare.mjs a.png b.png sortie.png` assemble la planche de comparaison et l'écart.
 
 | Mesure (RTX 4080, Chrome, `PW_GPU=1`) | Résultat |
 |---|---|
-| F1–F7 | 12/12 PASS |
+| F1–F7 | 16/16 PASS (dix scènes) |
 | Coût de la diffusion et de la transmission, nature morte en 1920×1080 | 7,82 ms par image contre 7,25 ms coupée (+0,57 ms) ; après la texture post-diffusion : 7,78 contre 7,83 ms, écart dans le bruit |
 | Détail des scans, avec/sans diffusion (écart entre pixels voisins sur les fruits) | 0,69 quand le flou portait la couleur, 0,83 après (F7 exige 0,77) |
 | Groseilles en gros plan, temps réel et Mutracer 256 spp | rouge des grains 93 à 134 contre 68 à 147 ; transmission des groseilles réglée à 0,5 sur cette référence (`shots/fruits/v6-close.png`, `v4-gros-close-pt.png`) |

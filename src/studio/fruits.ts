@@ -7,7 +7,7 @@
 //
 // Échelle du studio : 1 unité = 250 mm. Les fruits sont dans le repère de `group`, dessus de la planche à y = 0.
 import { BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DirectionalLight, DoubleSide, FrontSide, Group, Matrix4, Mesh, MeshPhysicalNodeMaterial, Quaternion, RepeatWrapping, SRGBColorSpace, Vector3, type Node, type Side, type Texture, type WebGPURenderer } from 'three/webgpu';
-import { abs, attribute, cameraPosition, dot, float, length, max, mix, positionWorld, refract, mx_noise_float, normalWorld, pmremTexture, positionGeometry, smoothstep, step, uniform, uv, vec3 } from 'three/tsl';
+import { abs, attribute, cameraPosition, dot, float, fwidth, length, max, mix, positionWorld, refract, mx_noise_float, normalWorld, pmremTexture, positionGeometry, smoothstep, step, uniform, uv, vec3 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   SubsurfaceMaterial, SubsurfaceStage, ThicknessField, subsurfaceAlbedo, subsurfaceOutput, transmittedLight, type RGB, type SubsurfaceProfile,
@@ -23,13 +23,18 @@ type T = any;
 const MM = 1 / 250;
 const TAU = Math.PI * 2;
 
-export type StudioFruitId = 'fruit-nature-morte' | 'fruit-raisin-noir' | 'fruit-raisin-blanc' | 'fruit-framboises' | 'fruit-groseilles' | 'fruit-scans';
+export type StudioFruitId = 'fruit-nature-morte' | 'fruit-raisin-noir' | 'fruit-raisin-blanc' | 'fruit-framboises' | 'fruit-groseilles' | 'fruit-scans'
+  | 'fruit-agrumes' | 'fruit-physalis' | 'fruit-maquereau' | 'fruit-raisin-rose';
 export const FRUIT_OBJECTS: readonly { id: StudioFruitId; label: string }[] = [
   { id: 'fruit-nature-morte', label: 'Nature morte' },
   { id: 'fruit-raisin-blanc', label: 'Raisin blanc' },
   { id: 'fruit-raisin-noir', label: 'Raisin noir' },
+  { id: 'fruit-raisin-rose', label: 'Raisin rosé' },
   { id: 'fruit-framboises', label: 'Framboises' },
   { id: 'fruit-groseilles', label: 'Groseilles' },
+  { id: 'fruit-agrumes', label: 'Tranches d’agrumes' },
+  { id: 'fruit-physalis', label: 'Physalis' },
+  { id: 'fruit-maquereau', label: 'Groseilles à maquereau' },
   { id: 'fruit-scans', label: 'Scans (pomme, poires, agrumes, litchi)' },
 ];
 
@@ -40,14 +45,23 @@ export const FRUIT_OBJECTS: readonly { id: StudioFruitId; label: string }[] = [
  */
 export const FRUIT_PROFILES: readonly SubsurfaceProfile[] = [
   { name: 'raisin noir', albedo: [0.46, 0.05, 0.16], mfp: [2.6, 0.7, 1.0] },
-  { name: 'raisin blanc', albedo: [0.62, 0.68, 0.22], mfp: [6.0, 5.2, 1.7] },
+  // Lueur vert-citron en contre-jour (photo) : le vert passe mieux que le rouge sur deux centimètres de pulpe.
+  { name: 'raisin blanc', albedo: [0.64, 0.78, 0.3], mfp: [6.5, 7.5, 2.2] },
   { name: 'framboise', albedo: [0.66, 0.06, 0.12], mfp: [2.8, 0.5, 0.7] },
   { name: 'groseille', albedo: [0.86, 0.08, 0.12], mfp: [4.2, 0.6, 0.5] },
   { name: 'pomme', albedo: [0.82, 0.76, 0.4], mfp: [6.96, 6.6, 1.89] },
   { name: 'agrume, poire', albedo: [0.82, 0.72, 0.32], mfp: [3.2, 2.6, 1.2] },
   { name: 'végétal', albedo: [0.4, 0.68, 0.12], mfp: [0.9, 1.4, 0.45] },
+  // Pulpe d'agrume : vésicules de jus presque claires, la couleur vient du pigment (filtre de la peau, `filter`).
+  { name: 'pulpe d’agrume', albedo: [0.92, 0.84, 0.58], mfp: [7, 5.6, 2.6] },
+  { name: 'groseille à maquereau', albedo: [0.62, 0.8, 0.34], mfp: [5.5, 6.2, 2] },
+  { name: 'physalis', albedo: [0.9, 0.52, 0.1], mfp: [5, 2.4, 0.8] },
+  // Calice du physalis : papier sec, paroi mince, nervures.
+  { name: 'calice', albedo: [0.8, 0.5, 0.2], mfp: [1.2, 0.8, 0.4] },
+  // Raisin rosé (type Red Globe) : pulpe claire rosée, peau marbrée de rouge sur fond jaune-vert.
+  { name: 'raisin rosé', albedo: [0.78, 0.42, 0.38], mfp: [5.5, 3.4, 2.4] },
 ];
-const P = { black: 0, white: 1, raspberry: 2, currant: 3, apple: 4, peel: 5, plant: 6 } as const;
+const P = { black: 0, white: 1, raspberry: 2, currant: 3, apple: 4, peel: 5, plant: 6, citrus: 7, gooseberry: 8, physalis: 9, husk: 10, rose: 11 } as const;
 
 // ============================================================================ tirage
 function mulberry(seed: number): () => number {
@@ -345,16 +359,16 @@ function raspberry(part: Part, hairs: Part, blockers: Blocker[], rng: () => numb
       local.set(rr * sn * Math.cos(ph), rr * Math.cos(th) * 1.16, rr * sn * Math.sin(ph));
       o.copy(local).applyQuaternion(qd).add(w);
     }, w, { hash: rng(), color: skin, thickness: 1.8 * R, seedA: seed, owner });
-    // Style desséché au sommet de la drupe, puis duvet fin.
-    const tip = w.clone().addScaledVector(n, R * 1.14), bend = new Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).multiplyScalar(0.7);
-    const len = (0.9 + rng() * 1.1) * MM;
-    hairs.tube([tip, tip.clone().addScaledVector(n, len * 0.5).addScaledVector(bend, len * 0.3), tip.clone().addScaledVector(n, len).addScaledVector(bend, len)],
-      (t) => 0.00042 * (1 - t) + 0.00012, new Color(0.62, 0.42, 0.3), 0.97, 3, 4);
-    if (i % 3 === 0) {
-      const t2 = new Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize().multiplyScalar(0.7).add(n).normalize();
-      const root = w.clone().addScaledVector(t2, R * 1.05);
-      hairs.tube([root, root.clone().addScaledVector(t2, len * 0.3), root.clone().addScaledVector(t2, len * 0.55).addScaledVector(bend, len * 0.3)],
-        () => 0.00013, new Color(0.8, 0.66, 0.62), 0.97, 3, 3);
+    // Style desséché : long poil doré très fin, parti du sommet de la drupe puis couché et bouclé sur le fruit
+    // (photos : 3 à 5 mm, un par drupe ou presque). Le duvet blanc, lui, est dans la matière (raspberryFuzz).
+    if (rng() < 0.88) {
+      const tip = w.clone().addScaledVector(n, R * 1.12);
+      const t = new Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).projectOnPlane(n).normalize(), b = new Vector3().crossVectors(n, t);
+      const len = (2.4 + rng() * 2.6) * MM, curl = (rng() - 0.5) * 1.6;
+      const at = (k: number, up: number, along: number, side: number): Vector3 =>
+        tip.clone().addScaledVector(n, up * MM).addScaledVector(t, along * len).addScaledVector(b, side * curl * len * k);
+      hairs.tube([tip, at(0.1, 0.5, 0.12, 0), at(0.4, 0.8, 0.42, 0.15), at(0.7, 0.75, 0.7, 0.35), at(1, 0.45, 0.92, 0.5)],
+        (u) => 0.00032 * (1 - 0.5 * u), new Color(0.46, 0.32, 0.13), 0.97, 3, 10);
     }
   }
 }
@@ -434,6 +448,228 @@ function vineLeaf(part: Part, stems: Part, rng: () => number, center: Vector3, R
   }
   const base = center.clone(), dir = new Vector3(0, 0.05, 1).applyQuaternion(q);
   stems.tube([base, base.clone().addScaledVector(dir, R * 0.4), base.clone().addScaledVector(dir, R * 0.82).add(new Vector3(0.02, 0.03, 0))], (t) => 0.0052 - 0.002 * t, new Color(0.09, 0.09, 0.03), 0.96, 6, 12);
+}
+
+/**
+ * Tranche d'agrume : deux faces coupées (carte des quartiers en projection plane) et l'écorce sur la tranche.
+ * `facing` : normale de la face avant. Une tranche debout face au contre-jour est traversée sur toute son épaisseur.
+ */
+function citrusSlice(face: Part, rind: Part, rng: () => number, center: Vector3, facing: Vector3, R: number, thick: number, zest: Color, segments: number): void {
+  const n = facing.clone().normalize();
+  const a0 = Math.abs(n.y) < 0.9 ? new Vector3(0, 1, 0).cross(n).normalize() : new Vector3(1, 0, 0).cross(n).normalize();
+  const b0 = new Vector3().crossVectors(n, a0);
+  // Quartiers tournés au hasard dans le plan de la tranche.
+  const spin = rng() * TAU, a = a0.clone().multiplyScalar(Math.cos(spin)).addScaledVector(b0, Math.sin(spin));
+  const b = new Vector3().crossVectors(n, a);
+  const [p1, p2] = [rng() * TAU, rng() * TAU];
+  const outline = (ang: number): number => 1 + 0.012 * Math.sin(3 * ang + p1) + 0.008 * Math.sin(5 * ang + p2);
+  const hash = rng();
+  // Coupe : chaque quartier bombe un peu entre ses membranes (0,35 mm), l'albédo reste à plat. Les reflets du jus se
+  // brisent quartier par quartier au lieu de glisser sur un disque parfait. Mêmes angles que la carte (citrusTexture).
+  const relief = (ang: number, v: number): number => {
+    const seg = (((ang / TAU) * segments) % 1 + 1) % 1, across = Math.sin(Math.PI * seg) ** 0.35;
+    const radial = v > 0.07 && v < 0.875 ? Math.sin(Math.PI * (v - 0.07) / 0.805) ** 0.5 : 0;
+    return 0.35 * MM * across * radial;
+  };
+  for (const side of [1, -1]) {
+    const start = face.count;
+    // Angle parcouru à l'envers pour la face avant : l'enroulement des triangles suit la normale (matière simple face).
+    face.grid(120, 24, (u, v, out) => {
+      const ang = (side > 0 ? -u : u) * TAU, r = v * R * outline(ang);
+      out.copy(center).addScaledVector(a, r * Math.cos(ang)).addScaledVector(b, r * Math.sin(ang)).addScaledVector(n, side * (thick / 2 + relief(ang, v)));
+    }, null, { hash, color: new Color(1, 1, 1), thickness: thick });
+    for (let j = 0; j <= 24; j++) for (let i = 0; i <= 120; i++) {
+      const k = start + j * 121 + i, ang = (side > 0 ? -i : i) / 120 * TAU, r = (j / 24) * outline(ang);
+      face.tex[k * 2] = 0.5 + 0.5 * r * Math.cos(ang);
+      face.tex[k * 2 + 1] = 0.5 + 0.5 * r * Math.sin(ang);
+      // Normales de la grille (relief des quartiers) ; au centre, dégénérées : celle de la face.
+      const dot = face.nor[k * 3]! * n.x + face.nor[k * 3 + 1]! * n.y + face.nor[k * 3 + 2]! * n.z;
+      if (j === 0) { face.nor[k * 3] = n.x * side; face.nor[k * 3 + 1] = n.y * side; face.nor[k * 3 + 2] = n.z * side; }
+      else if (dot * side < 0) for (let q = 0; q < 3; q++) face.nor[k * 3 + q] = -face.nor[k * 3 + q]!;
+    }
+  }
+  // Écorce : bande sur le pourtour, légèrement bombée.
+  rind.grid(120, 6, (u, v, out) => {
+    const ang = u * TAU, r = R * outline(ang) * (1 + 0.025 * Math.sin(Math.PI * v));
+    out.copy(center).addScaledVector(a, r * Math.cos(ang)).addScaledVector(b, r * Math.sin(ang)).addScaledVector(n, (v - 0.5) * thick);
+  }, center, { hash, color: zest, thickness: 2.5 * MM });
+}
+
+/** Carte de la face coupée : écorce, albédo (ziste blanc), quartiers séparés par leurs membranes, vésicules de jus. */
+interface CitrusLook { zest: string; pith: string; flesh: [number, number, number]; membrane: string; segments: number; seeds: number }
+const CITRUS: Record<'orange' | 'lemon' | 'lime' | 'pink', CitrusLook> = {
+  orange: { zest: '#e2700c', pith: '#f3e2c2', flesh: [243, 146, 28], membrane: '#f7dcaa', segments: 10, seeds: 0 },
+  lemon: { zest: '#edcd16', pith: '#f6f1d6', flesh: [242, 222, 96], membrane: '#fbf4cc', segments: 9, seeds: 3 },
+  lime: { zest: '#3b741a', pith: '#e3ebc6', flesh: [170, 200, 66], membrane: '#e6efc4', segments: 10, seeds: 0 },
+  pink: { zest: '#ee9c36', pith: '#f6e4cc', flesh: [236, 84, 70], membrane: '#f7d2c2', segments: 12, seeds: 1 },
+};
+
+function citrusTexture(look: CitrusLook, seed: number): Texture {
+  const S = 1024, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = S;
+  const c = canvas.getContext('2d')!, rng = mulberry(seed), cx = S / 2, R = S / 2;
+  c.fillStyle = look.zest; c.fillRect(0, 0, S, S);
+  c.fillStyle = look.pith; c.beginPath(); c.arc(cx, cx, R * 0.965, 0, TAU); c.fill();
+  const [fr, fg, fb] = look.flesh, N = look.segments, inner = 0.07, outer = 0.875;
+  for (let k = 0; k < N; k++) {
+    const a0 = (k / N) * TAU + 0.012 * N / 10, a1 = ((k + 1) / N) * TAU - 0.012 * N / 10;
+    // Fond du quartier, un peu plus sombre au centre.
+    const g = c.createRadialGradient(cx, cx, R * inner, cx, cx, R * outer);
+    g.addColorStop(0, `rgb(${fr * 0.8 | 0},${fg * 0.8 | 0},${fb * 0.8 | 0})`); g.addColorStop(1, `rgb(${fr},${fg},${fb})`);
+    c.fillStyle = g;
+    c.beginPath(); c.moveTo(cx + Math.cos(a0) * R * inner, cx + Math.sin(a0) * R * inner);
+    c.arc(cx, cx, R * outer, a0, a1); c.arc(cx, cx, R * inner, a1, a0, true); c.closePath(); c.fill();
+    c.save(); c.clip();
+    // Vésicules : gouttes allongées vers le centre, clarté variable (jus clair, reflets de cellules).
+    // Vésicules : gouttes allongées vers le centre, serrées, de clarté variable ; leur contour plus clair est la paroi.
+    for (let i = 0; i < 900; i++) {
+      const t = Math.sqrt(rng()), r = R * (inner + (outer - inner) * t), ang = a0 + rng() * (a1 - a0);
+      const k2 = 0.7 + rng() * 0.55, len = R * (0.018 + 0.03 * t) * (0.7 + rng() * 0.6), wid = len * (0.28 + rng() * 0.14);
+      c.save(); c.translate(cx + Math.cos(ang) * r, cx + Math.sin(ang) * r); c.rotate(ang + (rng() - 0.5) * 0.3);
+      c.fillStyle = `rgba(${Math.min(255, fr * k2) | 0},${Math.min(255, fg * k2) | 0},${Math.min(255, fb * k2) | 0},0.5)`;
+      c.beginPath(); c.ellipse(0, 0, len, wid, 0, 0, TAU); c.fill();
+      c.strokeStyle = `rgba(255,250,230,${0.06 + rng() * 0.1})`; c.lineWidth = 0.8; c.stroke();
+      c.restore();
+    }
+    c.restore();
+    // Membrane entre deux quartiers : fine, ondulée, à demi transparente.
+    c.strokeStyle = look.membrane; c.globalAlpha = 0.8; c.lineCap = 'round';
+    c.beginPath();
+    for (let j = 0; j <= 16; j++) {
+      const r = R * (inner + (outer - inner) * j / 16), wob = a0 - 0.012 + 0.012 * Math.sin(j * 1.3 + k * 2.1) * (j / 16);
+      if (j === 0) c.moveTo(cx + Math.cos(wob) * r, cx + Math.sin(wob) * r); else c.lineTo(cx + Math.cos(wob) * r, cx + Math.sin(wob) * r);
+    }
+    c.lineWidth = 2.6 + rng() * 1.6; c.stroke(); c.globalAlpha = 1;
+  }
+  // Albédo autour des quartiers et cœur blanc.
+  c.strokeStyle = look.membrane; c.lineWidth = 6;
+  c.beginPath(); c.arc(cx, cx, R * outer, 0, TAU); c.stroke();
+  c.fillStyle = look.pith; c.beginPath(); c.arc(cx, cx, R * inner * 1.05, 0, TAU); c.fill();
+  for (let i = 0; i < look.seeds; i++) {
+    const ang = rng() * TAU, r = R * (0.22 + rng() * 0.12);
+    c.save(); c.translate(cx + Math.cos(ang) * r, cx + Math.sin(ang) * r); c.rotate(ang);
+    c.fillStyle = '#efe6c4'; c.beginPath(); c.ellipse(0, 0, R * 0.05, R * 0.024, 0, 0, TAU); c.fill();
+    c.restore();
+  }
+  const t = new CanvasTexture(canvas);
+  t.colorSpace = SRGBColorSpace; t.anisotropy = 8; t.flipY = false;
+  return t;
+}
+
+/** Groseille à maquereau : grain vert ovale, veines claires d'un pôle à l'autre, poils épars, calice sec et queue. */
+function gooseberry(part: Part, stems: Part, hairs: Part, blockers: Blocker[], rng: () => number, c: Vector3, axis: Vector3, R: number): void {
+  const ax = axis.clone().normalize(), q = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), ax);
+  const owner = blockers.length;
+  blockers.push({ c: c.clone(), r: R, owner });
+  // Pépins groupés au cœur, le long de l'axe : deux masses floues qui se voient à contre-jour.
+  const s1 = c.clone().addScaledVector(ax, 0.3 * R), s2 = c.clone().addScaledVector(ax, -0.25 * R);
+  const [p1, w1] = [rng() * TAU, 0.02 + rng() * 0.02];
+  const local = new Vector3();
+  part.grid(44, 32, (u, v, out) => {
+    const th = v * Math.PI, ph = u * TAU, s = Math.sin(th);
+    const rr = R * (1 + w1 * Math.sin(2 * ph + p1) * s);
+    local.set(rr * s * Math.cos(ph), R * 1.16 * Math.cos(th), rr * s * Math.sin(ph));
+    out.copy(local).applyQuaternion(q).add(c);
+  }, c, { hash: rng(), color: tinted(new Color(1, 1, 1), rng, 0.22), thickness: 1.8 * R, owner, seedA: [s1.x, s1.y, s1.z, 0.36 * R], seedB: [s2.x, s2.y, s2.z, 0.32 * R] });
+  const brown = new Color(0.07, 0.04, 0.015);
+  // Queue au pôle haut, calice desséché (petite houppe) au pôle opposé.
+  const top = c.clone().addScaledVector(ax, R * 1.14), bend = new Vector3(rng() - 0.5, 0.6, rng() - 0.5).normalize();
+  stems.tube([top, top.clone().addScaledVector(ax, 3 * MM), top.clone().addScaledVector(ax, 6 * MM).addScaledVector(bend, 4 * MM), top.clone().addScaledVector(ax, 8 * MM).addScaledVector(bend, 9 * MM)],
+    (t) => 0.0034 - 0.0012 * t, new Color(0.12, 0.13, 0.04), 0.93, 6, 10);
+  const tip = c.clone().addScaledVector(ax, -R * 1.12), side = new Vector3().crossVectors(ax, new Vector3(0, 1, 0)).normalize();
+  for (let i = 0; i < 6; i++) {
+    const d = side.clone().applyAxisAngle(ax, (i / 6) * TAU + rng()).multiplyScalar(0.8).addScaledVector(ax, -0.6).normalize();
+    stems.tube([tip, tip.clone().addScaledVector(d, 1.4 * MM), tip.clone().addScaledVector(d, 2.6 * MM).addScaledVector(ax, -0.6 * MM)], (t) => 0.0014 * (1 - 0.6 * t), brown, 0.95, 4, 4);
+  }
+  // Poils raides, rares.
+  for (let i = 0; i < 26; i++) {
+    const th = Math.acos(1 - 2 * rng()), ph = rng() * TAU;
+    const nrm = new Vector3(Math.sin(th) * Math.cos(ph), 1.16 * Math.cos(th), Math.sin(th) * Math.sin(ph)).applyQuaternion(q).normalize();
+    const root = c.clone().addScaledVector(nrm, R * (1 + 0.1 * Math.abs(Math.cos(th))));
+    const len = (1 + rng() * 1.2) * MM, lean = new Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).multiplyScalar(0.5);
+    hairs.tube([root, root.clone().addScaledVector(nrm, len * 0.5).addScaledVector(lean, len * 0.2), root.clone().addScaledVector(nrm, len).addScaledVector(lean, len * 0.5)],
+      (t) => 0.00038 * (1 - t) + 0.0001, new Color(0.7, 0.72, 0.52), 0.97, 3, 4);
+  }
+}
+
+/**
+ * Physalis : baie orange posée, calice de papier (cinq pétales veinés) ouvert et relevé derrière elle. Le calice est
+ * une paroi mince : en contre-jour il s'allume et ses nervures se dessinent en sombre.
+ */
+function physalis(berry: Part, husk: Part, stems: Part, blockers: Blocker[], rng: () => number, base: Vector3, R: number, yaw: number, open: number): void {
+  const c = base.clone().add(new Vector3(0, R * 0.94, 0));
+  const owner = blockers.length;
+  blockers.push({ c: c.clone(), r: R, owner });
+  const s1 = c.clone().add(new Vector3(0.2 * R, 0.05 * R, 0)), s2 = c.clone().add(new Vector3(-0.18 * R, -0.08 * R, 0.1 * R));
+  berry.grid(40, 30, (u, v, out) => {
+    const th = v * Math.PI, ph = u * TAU, s = Math.sin(th);
+    out.set(R * s * Math.cos(ph), R * Math.cos(th) * 0.94, R * s * Math.sin(ph)).add(c);
+  }, c, { hash: rng(), color: tinted(new Color(1, 1, 1), rng, 0.16), thickness: 1.8 * R, owner, seedA: [s1.x, s1.y, s1.z, 0.34 * R], seedB: [s2.x, s2.y, s2.z, 0.3 * R] });
+  // Calice rabattu : les cinq pétales, attachés au pôle, partent en arrière puis se relèvent en éventail derrière la
+  // baie (direction `yaw` autour de −z, côté contre-jour) ; la lumière les traverse vers l'objectif.
+  // `open` : 0 pétales serrés et dressés, 1 éventail large et couché.
+  const pole = c.clone().add(new Vector3(0, R * 0.88, 0)), up = new Vector3(0, 1, 0);
+  const back = new Vector3(Math.sin(yaw), 0, -Math.cos(yaw));
+  const L = R * 4.4, W = R * 1.6, Lb = L * (0.42 + 0.2 * open), Lu = L * (0.82 - 0.22 * open), spread = 0.42 + 0.3 * open;
+  const centre = (d: Vector3, s: number, out: Vector3): Vector3 =>
+    out.copy(pole).addScaledVector(d, Lb * Math.sin(s * Math.PI / 2) + R * 0.1).addScaledVector(up, Lu * (1 - Math.cos(s * Math.PI / 2)));
+  const p = new Vector3(), p2 = new Vector3(), T = new Vector3();
+  for (let k = 0; k < 5; k++) {
+    const d = back.clone().applyAxisAngle(up, (k - 2) * spread + (rng() - 0.5) * 0.18), tw = new Vector3(-d.z, 0, d.x);
+    const [w1, w2, twist] = [rng() * TAU, rng() * TAU, (rng() - 0.5) * 0.5];
+    husk.grid(14, 30, (u, v, out) => {
+      const x = u * 2 - 1, s = Math.max(0.002, v);
+      centre(d, s, p); centre(d, Math.min(1, s + 0.01), p2);
+      T.copy(p2).sub(p).normalize();
+      const side = tw.clone().applyAxisAngle(T, twist * s);
+      const nrm = new Vector3().crossVectors(T, side).normalize();
+      // Pétale lancéolé : étroit au pôle, large au tiers, pointe effilée ; creusé et froissé comme du papier.
+      const width = W * Math.sin(Math.PI * Math.min(1, s ** 0.7)) ** 0.85 * (0.35 + 0.65 * Math.min(1, s * 4));
+      const crinkle = 0.0007 * Math.sin(9 * x + w1 + 13 * s) * Math.sin(8 * s + w2) * (0.3 + s);
+      out.copy(p).addScaledVector(side, x * width).addScaledVector(nrm, 0.3 * width * x * x + crinkle);
+    }, null, { hash: rng(), color: new Color(1, 1, 1), thickness: 0.2 * MM });
+  }
+  stems.tube([pole, pole.clone().addScaledVector(back, 2 * MM).add(new Vector3(0, 3 * MM, 0)), pole.clone().addScaledVector(back, 3 * MM).add(new Vector3(0.8 * MM, 7 * MM, 0))],
+    (t) => 0.003 - 0.0012 * t, new Color(0.1, 0.07, 0.03), 0.94, 6, 8);
+}
+
+/** Carte du calice : papier beige doré, nervure médiane et réseau de nervures plus sombres, bords brunis. */
+function huskTexture(): Texture {
+  const W = 512, H = 1024, canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const c = canvas.getContext('2d')!, rng = mulberry(31);
+  const g = c.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#9c6a2e'); g.addColorStop(0.35, '#c48c46'); g.addColorStop(0.8, '#cf9a55'); g.addColorStop(1, '#a8743a');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  for (let i = 0; i < 900; i++) {
+    const v = 150 + rng() * 70;
+    c.fillStyle = `rgba(${v | 0},${v * 0.78 | 0},${v * 0.48 | 0},0.08)`;
+    c.beginPath(); c.arc(rng() * W, rng() * H, 4 + rng() * 24, 0, TAU); c.fill();
+  }
+  const vein = (pts: [number, number][], w: number, a: number): void => {
+    c.strokeStyle = `rgba(84,46,16,${a})`; c.lineWidth = w; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath(); c.moveTo(pts[0]![0], pts[0]![1]); for (const [x, y] of pts.slice(1)) c.lineTo(x, y); c.stroke();
+  };
+  // Nervure médiane et nervures secondaires parallèles, rejointes par un réseau de mailles.
+  for (const x0 of [0.5, 0.3, 0.7, 0.14, 0.86]) {
+    const pts: [number, number][] = [];
+    for (let j = 0; j <= 24; j++) { const v = j / 24, spread = Math.sin(Math.PI * Math.min(1, v ** 0.62)) ** 0.9; pts.push([W * (0.5 + (x0 - 0.5) * spread) + (rng() - 0.5) * 3, H * v]); }
+    vein(pts, x0 === 0.5 ? 5 : 3, x0 === 0.5 ? 0.75 : 0.55);
+  }
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * W, y = rng() * H, a = rng() * TAU, l = 14 + rng() * 34;
+    vein([[x, y], [x + Math.cos(a) * l * 0.5 + (rng() - 0.5) * 6, y + Math.sin(a) * l * 0.5], [x + Math.cos(a) * l, y + Math.sin(a) * l]], 1.3, 0.32);
+  }
+  const t = new CanvasTexture(canvas);
+  t.colorSpace = SRGBColorSpace; t.anisotropy = 8; t.flipY = false;
+  return t;
+}
+
+/** Veines claires d'une groseille à maquereau, d'un pôle à l'autre. */
+function gooseberrySkin(m: SubsurfaceMaterial): void {
+  const info = attribute('aFruit', 'vec4') as T, u = uv().x.mul(14).add(info.x.mul(5));
+  const line = smoothstep(0.36, 0.48, abs(u.fract().sub(0.5)));
+  m.colorNode = mix(m.colorNode as T, vec3(0.56, 0.7, 0.3), line.mul(0.3)) as Node<'vec3'>;
 }
 
 /** Carte de feuille : limbe vert, nervures claires. Le limbe, plus clair que le fond à contre-jour, est porté par la transmission. */
@@ -609,6 +845,31 @@ function subsurfaceMaterial(C: MaterialContext, id: number, options: {
   return m;
 }
 
+/**
+ * Faisceaux vasculaires d'un grain clair (photo en contre-jour) : partis du pédicelle (pôle v = 0), ils descendent sous la
+ * peau le long des méridiens en se ramifiant, et se lisent en lignes sombres sur la pulpe allumée. Portés par la couleur
+ * de la surface : la texture post-diffusion les garde nets ; à la lumière directe, ils restent à peine visibles.
+ */
+function grapeVeins(m: SubsurfaceMaterial, strength: number): void {
+  const info = attribute('aFruit', 'vec4') as T, u = uv().x as T, v = uv().y as T;
+  const warp = mx_noise_float(vec3(u.mul(5), v.mul(2.5), info.x.mul(40))).mul(0.45);
+  const lineAt = (n: number, w: number, shift: T): T => smoothstep(0.5 - w, 0.5, abs(u.mul(n).add(warp).add(shift).fract().sub(0.5))).pow(1.5);
+  const main = lineAt(9, 0.06, info.x.mul(3)).mul(smoothstep(0.02, 0.1, v)).mul(smoothstep(0.98, 0.6, v));
+  // Ramifications dans la moitié basse, plus fines.
+  const branch = lineAt(18, 0.04, v.mul(1.3).add(info.x.mul(7))).mul(smoothstep(0.35, 0.6, v)).mul(smoothstep(0.98, 0.75, v)).mul(0.7);
+  const vein = max(main, branch) as T;
+  m.colorNode = (m.colorNode as T).mul(float(1).sub(vein.mul(strength))) as Node<'vec3'>;
+}
+
+/** Peau de raisin rosé : fond jaune-vert, marbrures rouges en plaques, ponctuations claires. */
+function roseSkin(m: SubsurfaceMaterial): void {
+  const info = attribute('aFruit', 'vec4') as T, p = positionGeometry.add(info.x.mul(31)) as T;
+  const blush = smoothstep(-0.45, 0.35, mx_noise_float(p.mul(70)).add(mx_noise_float(p.mul(210)).mul(0.35)).add(info.x.sub(0.5).mul(0.8)));
+  const base = mix(vec3(0.62, 0.55, 0.24), vec3(0.56, 0.09, 0.1), blush);
+  const dots = smoothstep(0.62, 0.7, mx_noise_float(p.mul(900)));
+  m.colorNode = (attribute('color', 'vec3') as T).mul(mix(base, vec3(0.75, 0.6, 0.45), dots.mul(0.4))) as Node<'vec3'>;
+}
+
 /** Peau de raisin : cire presque lisse, pruine en plaques (voile bleuté, fuzz), frottée par endroits. */
 function grapeSkin(m: SubsurfaceMaterial, bloom: Color, amount: number): void {
   const info = attribute('aFruit', 'vec4') as T;
@@ -621,6 +882,23 @@ function grapeSkin(m: SubsurfaceMaterial, bloom: Color, amount: number): void {
   const end = smoothstep(0.985, 0.996, uv().y);
   const skin = mix(m.colorNode as T, vec3(bloom.r, bloom.g, bloom.b).mul(0.52), dust.mul(0.8));
   m.colorNode = mix(skin, vec3(0.06, 0.04, 0.02), end) as Node<'vec3'>;
+}
+
+/**
+ * Duvet de framboise : microfibres blanches couchées sur chaque drupe (photos en macro). Les fibres sont les lignes de
+ * niveau zéro de deux bruits (traits courbes et fins, ~0,2 mm) ; plus fines qu'un pixel, elles se fondent en leur
+ * couverture moyenne : le voile blanchâtre et satiné que la framboise montre à distance, plus fort en lumière rasante
+ * (sheen). Les fibres éclaircissent la couleur et la rugosité, pas l'éclairement : la texture post-diffusion les garde nettes.
+ */
+function raspberryFuzz(m: SubsurfaceMaterial): void {
+  const q = positionGeometry.mul(1100) as T;
+  const fw = length(fwidth(q));
+  const fibre = (o: T, w: number): T => smoothstep(w, 0, abs(mx_noise_float(q.add(o))));
+  const lines = max(fibre(vec3(0), 0.14), fibre(vec3(17.3, 5.1, 9.7), 0.1).mul(0.8)) as T;
+  const cover = mix(lines, float(0.3), smoothstep(0.9, 2.2, fw)) as T;
+  m.sheenNode = vec3(0.9, 0.78, 0.8).mul(cover.mul(1.1).add(0.12)) as Node<'vec3'>;
+  m.colorNode = mix(m.colorNode as T, vec3(0.95, 0.78, 0.8), cover.mul(0.5)) as Node<'vec3'>;
+  m.roughnessNode = mix(float(m.roughness), float(0.6), cover) as Node<'float'>;
 }
 
 /** Stries claires des méridiens d'une groseille. */
@@ -643,11 +921,17 @@ const SCANS: Record<string, ScanSpec> = {
 
 interface Layout {
   board: number;
-  bunches: { crown: readonly [number, number, number]; axis: readonly [number, number, number]; length: number; radius: number; count: number; white: boolean }[];
+  bunches: { crown: readonly [number, number, number]; axis: readonly [number, number, number]; length: number; radius: number; count: number; white: boolean; rose?: boolean }[];
   raspberries: { at: readonly [number, number, number]; dir: readonly [number, number, number]; scale: number }[];
   sprigs: { from: readonly [number, number, number]; to: readonly [number, number, number]; count: number }[];
   leaves: { at: readonly [number, number, number]; R: number; yaw: number; tilt: number }[];
   scans: { key: keyof typeof SCANS; at: readonly [number, number, number]; yaw?: number; pitch?: number; roll?: number; scale?: number }[];
+  /** Tranches d'agrume : debout (face au contre-jour, `yaw` autour de la verticale) ou à plat. */
+  slices?: { kind: keyof typeof CITRUS; at: readonly [number, number, number]; standing: boolean; yaw: number; lean?: number }[];
+  /** Tas de groseilles à maquereau posées, tassées dans un disque. */
+  gooseberries?: { at: readonly [number, number, number]; count: number; spread: number }[];
+  /** Physalis : `open` ouvre le calice (0 fermé, 1 ouvert). */
+  physalis?: { at: readonly [number, number, number]; yaw: number; open: number }[];
   orbit: number; height: number; focus: number;
 }
 
@@ -676,6 +960,10 @@ const LAYOUTS: Record<StudioFruitId, Layout> = {
     board: 1, orbit: 1.7, height: 0.34, focus: 1.7, raspberries: [], sprigs: [], scans: [], leaves: [{ at: [-0.05, 0.012, 0.05], R: 0.46, yaw: 0.4, tilt: 0.05 }],
     bunches: [{ crown: [-0.42, 0, -0.08], axis: [1, 0, 0.15], length: 0.84, radius: 0.2, count: 84, white: true }],
   },
+  'fruit-raisin-rose': {
+    board: 1, orbit: 1.7, height: 0.34, focus: 1.7, raspberries: [], sprigs: [], scans: [], leaves: [{ at: [-0.08, 0.012, 0.05], R: 0.46, yaw: 1.4, tilt: 0.05 }],
+    bunches: [{ crown: [-0.42, 0, -0.08], axis: [1, 0, 0.15], length: 0.84, radius: 0.2, count: 84, white: false, rose: true }],
+  },
   'fruit-raisin-noir': {
     board: 1, orbit: 1.7, height: 0.34, focus: 1.7, raspberries: [], sprigs: [], scans: [], leaves: [{ at: [-0.1, 0.012, 0.06], R: 0.46, yaw: 2.6, tilt: 0.05 }],
     bunches: [{ crown: [-0.42, 0, -0.08], axis: [1, 0, 0.15], length: 0.84, radius: 0.2, count: 84, white: false }],
@@ -685,8 +973,28 @@ const LAYOUTS: Record<StudioFruitId, Layout> = {
     raspberries: BERRIES.map((b) => ({ at: [b.at[0], b.at[1], b.at[2]], dir: b.dir, scale: b.scale })),
   },
   'fruit-groseilles': {
-    board: 0.62, orbit: 1.05, height: 0.1, focus: 1.05, bunches: [], raspberries: [], scans: [], leaves: [],
+    board: 0.62, orbit: 1.0, height: 0.32, focus: 1.0, bunches: [], raspberries: [], scans: [], leaves: [],
     sprigs: [{ from: [-0.3, 0.02, -0.08], to: [0.28, 0.02, 0.06], count: 15 }, { from: [-0.24, 0.02, 0.16], to: [0.3, 0.02, -0.14], count: 13 }],
+  },
+  'fruit-agrumes': {
+    board: 0.9, orbit: 1.6, height: 0.5, focus: 1.6, bunches: [], raspberries: [], sprigs: [], leaves: [], scans: [],
+    slices: [
+      { kind: 'pink', at: [-0.36, 0, -0.14], standing: true, yaw: 0.25, lean: 0.06 }, { kind: 'orange', at: [0.02, 0, -0.1], standing: true, yaw: -0.12, lean: 0.05 },
+      { kind: 'lemon', at: [0.3, 0, -0.02], standing: true, yaw: 0.3, lean: 0.07 }, { kind: 'lime', at: [0.5, 0, 0.06], standing: true, yaw: -0.2, lean: 0.05 },
+      { kind: 'orange', at: [-0.2, 0, 0.22], standing: false, yaw: 0 }, { kind: 'lemon', at: [0.12, 0, 0.24], standing: false, yaw: 0 },
+      { kind: 'lime', at: [0.36, 0, 0.28], standing: false, yaw: 0 },
+    ],
+  },
+  'fruit-physalis': {
+    board: 0.62, orbit: 0.9, height: 0.42, focus: 0.9, bunches: [], raspberries: [], sprigs: [], leaves: [], scans: [],
+    physalis: [
+      { at: [-0.16, 0, -0.03], yaw: 0.35, open: 1 }, { at: [0, 0, -0.09], yaw: -0.3, open: 0.7 }, { at: [0.16, 0, -0.02], yaw: 0.5, open: 1 },
+      { at: [-0.07, 0, 0.12], yaw: -0.2, open: 0.5 }, { at: [0.1, 0, 0.12], yaw: 0.15, open: 0.2 },
+    ],
+  },
+  'fruit-maquereau': {
+    board: 0.62, orbit: 0.85, height: 0.36, focus: 0.85, bunches: [], raspberries: [], sprigs: [], leaves: [], scans: [],
+    gooseberries: [{ at: [0, 0, 0], count: 11, spread: 0.11 }],
   },
   'fruit-scans': {
     board: 0.9, orbit: 1.9, height: 0.26, focus: 1.9, bunches: [], raspberries: [], sprigs: [], leaves: [],
@@ -720,16 +1028,42 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
   const L = LAYOUTS[id], rng = mulberry(id.length * 7919 + 13);
   const parts = {
     black: new Part(), white: new Part(), drupe: new Part(), currant: new Part(), stem: new Part(), hair: new Part(), leaf: new Part(),
+    rose: new Part(), orange: new Part(), lemon: new Part(), lime: new Part(), pink: new Part(), rind: new Part(), goose: new Part(), physalis: new Part(), husk: new Part(),
   };
   const blockers: Blocker[] = [];
   const V = (a: readonly [number, number, number]): Vector3 => new Vector3(a[0], a[1], a[2]);
   for (const b of L.bunches) grapeBunch({
-    crown: V(b.crown), axis: V(b.axis), length: b.length, radius: b.radius, count: b.count, berry: 9.6 * MM, part: b.white ? parts.white : parts.black, stems: parts.stem,
+    crown: V(b.crown), axis: V(b.axis), length: b.length, radius: b.radius, count: b.count, berry: 9.6 * MM, part: b.rose ? parts.rose : b.white ? parts.white : parts.black, stems: parts.stem,
     color: b.white ? new Color(0.56, 0.58, 0.26) : new Color(0.05, 0.022, 0.07), blockers, rng, seeds: true,
   });
   for (const r of L.raspberries) raspberry(parts.drupe, parts.hair, blockers, rng, V(r.at), V(r.dir), r.scale);
   for (const s of L.sprigs) currants(parts.currant, parts.stem, blockers, rng, V(s.from), V(s.to), s.count);
   for (const l of L.leaves) vineLeaf(parts.leaf, parts.stem, rng, V(l.at), l.R, l.yaw, l.tilt);
+  // Tranches : rayon et épaisseur (mm), écorce.
+  const CUT: Record<keyof typeof CITRUS, { R: number; t: number; zest: Color }> = {
+    orange: { R: 38, t: 7, zest: new Color(0.78, 0.17, 0.008) }, lemon: { R: 29, t: 6.5, zest: new Color(0.84, 0.6, 0.012) },
+    lime: { R: 25, t: 6, zest: new Color(0.045, 0.17, 0.012) }, pink: { R: 52, t: 8, zest: new Color(0.84, 0.33, 0.04) },
+  };
+  for (const s of L.slices ?? []) {
+    const k = CUT[s.kind], R = k.R * MM, t = k.t * MM, lean = s.lean ?? 0;
+    // Debout : la tranche repose sur son écorce, un peu penchée en arrière ; à plat : sur une face.
+    const facing = s.standing ? new Vector3(Math.sin(s.yaw) * Math.cos(lean), Math.sin(lean), Math.cos(s.yaw) * Math.cos(lean)) : new Vector3(0.02, 1, -0.01);
+    const up = s.standing ? 1.025 * R * Math.cos(lean) + 0.5 * t * Math.sin(lean) : 0.5 * t;
+    citrusSlice(parts[s.kind], parts.rind, rng, V(s.at).add(new Vector3(0, up, 0)), facing, R, t, k.zest, CITRUS[s.kind].segments);
+  }
+  for (const g of L.gooseberries ?? []) {
+    const pile = Array.from({ length: g.count }, () => {
+      const r = Math.sqrt(rng()) * g.spread, a = rng() * TAU, R = (8.4 + rng() * 2.2) * MM;
+      return { p: V(g.at).add(new Vector3(r * Math.cos(a), R, r * Math.sin(a))), R, yaw: rng() * TAU };
+    });
+    // Tassement à plat : les grains se touchent sans se traverser (grand axe couché, marge pour la longueur).
+    for (let it = 0; it < 200; it++) for (let i = 0; i < pile.length; i++) for (let j = i + 1; j < pile.length; j++) {
+      const a = pile[i]!, b = pile[j]!, d = new Vector3(b.p.x - a.p.x, 0, b.p.z - a.p.z), m = (a.R + b.R) * 1.12, l = d.length();
+      if (l < m && l > 1e-6) { d.multiplyScalar((m - l) / l / 2); a.p.sub(d); b.p.add(d); }
+    }
+    for (const b of pile) gooseberry(parts.goose, parts.stem, parts.hair, blockers, rng, b.p, new Vector3(Math.cos(b.yaw), 0.12, Math.sin(b.yaw)), b.R);
+  }
+  for (const f of L.physalis ?? []) physalis(parts.physalis, parts.husk, parts.stem, blockers, rng, V(f.at), (7.5 + rng() * 1.5) * MM, f.yaw, f.open);
 
   const boardScan = await loadScan(base, { file: 'wooden_cutting_board', at: [0, 0, 0], profile: P.plant, tint: [1, 1, 1], scale: L.board });
   boardScan.geometry.computeBoundingBox();
@@ -803,24 +1137,32 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
     attach(env, key, keyEnvIntensity) {
       field.lights[0]!.light = key;
       const C: MaterialContext = { env, envIntensity, amount, stage, field, radius: radiusU };
-      const grape = (profile: number, bloom: Color, dust: number, rough: number, skin?: RGB): SubsurfaceMaterial => {
+      const grape = (profile: number, bloom: Color, dust: number, rough: number, skin?: RGB,
+        o: { seen?: number; veins?: number; before?: (m: SubsurfaceMaterial) => void } = {}): SubsurfaceMaterial => {
         const m = subsurfaceMaterial(C, profile, {
           roughness: rough, coat: 0.1, coatRoughness: 0.4, sheen: bloom, sheenRoughness: 0.55, seeds: true, relief: 0.000012,
-          // Peau noire opaque : pépins invisibles ; raisin blanc : visibles à travers la pulpe.
-          seen: skin ? 0 : 0.4,
+          // Peau noire opaque : pépins invisibles ; raisins clairs : visibles à travers la pulpe.
+          seen: o.seen ?? (skin ? 0 : 0.5),
           ...(skin ? { skin, ptSubsurface: 0.55 } : {}),
-          pt: (o) => { o.coatWeight = 0.1; o.coatRoughness = 0.4; o.fuzzWeight = dust; o.fuzzColor = [bloom.r, bloom.g, bloom.b]; o.fuzzRoughness = 0.55; },
+          pt: (p) => { p.coatWeight = 0.1; p.coatRoughness = 0.4; p.fuzzWeight = dust; p.fuzzColor = [bloom.r, bloom.g, bloom.b]; p.fuzzRoughness = 0.55; },
         });
+        o.before?.(m);
+        if (o.veins) grapeVeins(m, o.veins);
         grapeSkin(m, bloom, dust);
         return m;
       };
       // Raisin noir : peau d'anthocyanes presque noire sur une pulpe claire ; la lumière qui la traverse ressort rubis.
       add(parts.black, grape(P.black, new Color(0.3, 0.34, 0.5), 0.95, 0.3, [0.05, 0.022, 0.07]), 'raisin-noir');
-      add(parts.white, grape(P.white, new Color(0.7, 0.7, 0.56), 0.4, 0.26), 'raisin-blanc');
-      add(parts.drupe, subsurfaceMaterial(C, P.raspberry, {
-        roughness: 0.42, coat: 0.15, coatRoughness: 0.35, sheen: new Color(0.6, 0.32, 0.34), sheenRoughness: 0.7, seeds: true, relief: 0.00002,
-        pt: (o) => { o.coatWeight = 0.15; o.coatRoughness = 0.35; o.fuzzWeight = 0.5; o.fuzzColor = [0.6, 0.32, 0.34]; o.fuzzRoughness = 0.7; },
-      }), 'framboises');
+      // Raisin blanc : peau jaune-vert pâle ; la pulpe (profil) donne la lueur vert-citron du contre-jour.
+      add(parts.white, grape(P.white, new Color(0.7, 0.7, 0.56), 0.4, 0.26, [0.5, 0.58, 0.25], { veins: 0.22, seen: 0.5 }), 'raisin-blanc');
+      // Raisin rosé : marbrures rouges, pruine blanche épaisse (photos : grappe rose pastel en contre-jour).
+      add(parts.rose, grape(P.rose, new Color(0.86, 0.82, 0.86), 0.75, 0.26, [1, 1, 1], { seen: 0.35, veins: 0.25, before: roseSkin }), 'raisin-rose');
+      const drupe = subsurfaceMaterial(C, P.raspberry, {
+        roughness: 0.3, coat: 0.5, coatRoughness: 0.18, sheen: new Color(0.86, 0.72, 0.74), sheenRoughness: 0.55, seeds: true, relief: 0.00002,
+        pt: (o) => { o.coatWeight = 0.5; o.coatRoughness = 0.18; o.fuzzWeight = 0.6; o.fuzzColor = [0.86, 0.72, 0.74]; o.fuzzRoughness = 0.6; },
+      });
+      raspberryFuzz(drupe);
+      add(parts.drupe, drupe, 'framboises');
       const cur = subsurfaceMaterial(C, P.currant, {
         // Peau fine et presque transparente : peu de diffus en surface, la couleur vient de la pulpe éclairée.
         // through 0,5 : réglé sur Mutracer (gros plan, 256 spp) ; la forme fermée surestime la sortie d'un grain de 1 cm.
@@ -839,6 +1181,38 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
           pt: (o, tex) => { o.map = tex(map, true) as never; o.doubleSided = true; o.geometryThinWalled = true; },
         });
         add(parts.leaf, m, 'feuilles');
+      }
+      for (const kind of Object.keys(CITRUS) as (keyof typeof CITRUS)[]) {
+        if (!parts[kind].count) continue;
+        const map = citrusTexture(CITRUS[kind], kind.length * 31 + 7);
+        textures.push(map);
+        // Face coupée : jus brillant, vésicules en relief ; la carte colore la lumière transmise (`filter`).
+        add(parts[kind], subsurfaceMaterial(C, P.citrus, {
+          roughness: 0.16, map, plain: true, filter: true, relief: 0.000018, ptSubsurface: 0.6,
+          // Mutracer ne texture pas la couleur de diffusion : celle de la pulpe (linéaire), la carte passe par la part diffuse.
+          pt: (o, tex) => { o.map = tex(map, true) as never; const [r, g, b2] = CITRUS[kind].flesh; const lin = new Color().setRGB(r / 255, g / 255, b2 / 255, SRGBColorSpace); o.subsurfaceColor = [lin.r, lin.g, lin.b]; },
+        }), `tranche-${kind}`);
+      }
+      add(parts.rind, subsurfaceMaterial(C, P.peel, { roughness: 0.42, plain: true, filter: true, relief: 0.00003, ptSubsurface: 0.4, pt: () => {} }), 'ecorces');
+      if (parts.goose.count) {
+        const m = subsurfaceMaterial(C, P.gooseberry, {
+          roughness: 0.3, coat: 0.35, coatRoughness: 0.2, seeds: true, seen: 0.5, skin: [0.36, 0.5, 0.12], sheen: new Color(0.45, 0.5, 0.35), sheenRoughness: 0.7,
+          ptSubsurface: 0.65, pt: (o) => { o.coatWeight = 0.35; o.coatRoughness = 0.2; },
+        });
+        gooseberrySkin(m);
+        add(parts.goose, m, 'groseilles-maquereau');
+      }
+      add(parts.physalis, subsurfaceMaterial(C, P.physalis, {
+        roughness: 0.26, coat: 0.45, coatRoughness: 0.12, seeds: true, seen: 0.35, skin: [0.78, 0.3, 0.02], ptSubsurface: 0.6,
+        pt: (o) => { o.coatWeight = 0.45; o.coatRoughness = 0.12; o.subsurfaceColor = [0.86, 0.4, 0.05]; },
+      }), 'physalis');
+      if (parts.husk.count) {
+        const map = huskTexture();
+        textures.push(map);
+        add(parts.husk, subsurfaceMaterial(C, P.husk, {
+          roughness: 0.78, wrap: 1, side: DoubleSide, map, specular: 0.3, plain: true, filter: true, ptSubsurface: 0.5,
+          pt: (o, tex) => { o.map = tex(map, true) as never; o.doubleSided = true; o.geometryThinWalled = true; },
+        }), 'calices');
       }
       for (const [i, s] of scans.entries()) {
         const { color, normal, rough } = s.maps;

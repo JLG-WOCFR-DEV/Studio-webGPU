@@ -33,8 +33,11 @@ import {
 type T = any;
 export type RGB = readonly [number, number, number];
 
-/** Profils distincts dans une image (tableau d'uniforms de l'étage). */
-export const MAX_SUBSURFACE_PROFILES = 8;
+/**
+ * Profils distincts dans une image (tableau d'uniforms de l'étage). L'identifiant (profil + 2 + hachage) est écrit en
+ * demi-flottant : sous 16, son pas (1/128) reste plus fin que le seuil de comparaison des hachages (1/64).
+ */
+export const MAX_SUBSURFACE_PROFILES = 12;
 /** Échantillons par pixel diffusant. Fixe : la qualité ne dépend pas du maillage, seulement de la TRAA. */
 export const SUBSURFACE_SAMPLES = 21;
 /** Bits d'identifiant de surface : deux grains voisins ne se mélangent pas (seuil de comparaison ci-dessous). */
