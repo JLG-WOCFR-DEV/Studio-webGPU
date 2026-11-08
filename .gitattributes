@@ -1,0 +1,4 @@
+# Sources expérimentales épinglées par empreinte SHA-256 (tools/build-preview.mjs) :
+# jamais de conversion CRLF, sinon un clone Windows (core.autocrlf=true) refuse de construire.
+vendor/three-preview/** -text
+vendor/preview-lock.json -text
