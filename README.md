@@ -1119,10 +1119,13 @@ Scènes faites pour la transmission (contre-jour derrière les fruits) :
 
 - **Tranches d'agrumes** (orange, pamplemousse rose, citron, citron vert), debout face à la lumière ou à plat : carte
   des quartiers dessinée au chargement (membranes ondulées, vésicules de jus, albédo, pépins du citron), quartiers en
-  léger relief pour que les reflets du jus se brisent ; un seul profil de pulpe presque claire, la carte colore la
+  léger relief, face coupée jamais lisse (vésicules ouvertes lues sur la carte, coupe inégale, grain fin) sous un film
+  de jus avec gouttelettes ; un seul profil de pulpe presque claire, la carte colore la
   lumière transmise (`filter`).
-- **Physalis** : baie orange et calice de papier en cinq pétales rabattus derrière elle, paroi mince veinée qui s'allume
-  en lanterne ; nervures sombres en contre-jour.
+- **Physalis** (Physalis peruviana) : le calice est une lanterne de cinq lobes de papier attachée au pédoncule ;
+  ouvert, il s'évase depuis la queue et la baie repose dans la coupe. Pose, ouverture, longueur, courbure et
+  froissement changent d'un fruit et d'un lobe à l'autre ; carte en mailles veinées, lue à un endroit différent par
+  chaque lobe ; une baie sortie de son calice. Paroi mince : le papier s'allume en contre-jour.
 - **Groseilles à maquereau** : grains ovales vert clair, veines d'un pôle à l'autre, pépins visibles à travers la pulpe,
   poils raides, calice sec et queue.
 - **Raisins, d'après des photos en contre-jour** : le raisin blanc s'allume vert-citron (profil réglé pour que le vert

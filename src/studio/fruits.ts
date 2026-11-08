@@ -7,7 +7,7 @@
 //
 // Échelle du studio : 1 unité = 250 mm. Les fruits sont dans le repère de `group`, dessus de la planche à y = 0.
 import { BufferAttribute, BufferGeometry, CanvasTexture, CatmullRomCurve3, Color, DirectionalLight, DoubleSide, FrontSide, Group, Matrix4, Mesh, MeshPhysicalNodeMaterial, Quaternion, RepeatWrapping, SRGBColorSpace, Vector3, type Node, type Side, type Texture, type WebGPURenderer } from 'three/webgpu';
-import { abs, attribute, cameraPosition, dot, float, fwidth, length, max, mix, positionWorld, refract, mx_noise_float, normalWorld, pmremTexture, positionGeometry, smoothstep, step, uniform, uv, vec3 } from 'three/tsl';
+import { abs, attribute, cameraPosition, dot, float, fwidth, length, max, min, mix, texture, positionWorld, refract, mx_noise_float, normalWorld, pmremTexture, positionGeometry, smoothstep, step, uniform, uv, vec3 } from 'three/tsl';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {
   SubsurfaceMaterial, SubsurfaceStage, ThicknessField, subsurfaceAlbedo, subsurfaceOutput, transmittedLight, type RGB, type SubsurfaceProfile,
@@ -420,34 +420,46 @@ function currants(part: Part, stems: Part, blockers: Blocker[], rng: () => numbe
   }
 }
 
-/** Feuille de vigne : cinq lobes dentés, surface ondulée. `tilt` : relève le bord pour que la lumière la traverse. */
+/**
+ * Lobes de la feuille de vigne (angle, demi-largeur, longueur relative). Le contour (`leafEdge`) sert à la géométrie et à
+ * la carte des nervures : les nervures principales finissent à la pointe de leur lobe, les secondaires dans les dents.
+ */
+const LOBES: readonly [number, number, number][] = [[0, 0.42, 1], [1.05, 0.38, 0.9], [-1.05, 0.38, 0.9], [2.05, 0.36, 0.7], [-2.05, 0.36, 0.7]];
+const LEAF_TEETH = 58;
+function leafEdge(a: number): number {
+  let r = 0.42;
+  for (const [c, w, h] of LOBES) r = Math.max(r, 0.42 + (h - 0.42) * Math.exp(-(((a - c) / w) ** 2)));
+  // Dents en scie arrondie, pointe vers l'extérieur ; échancrure du pétiole à l'arrière (a = ±π).
+  const f = (((a / TAU) * LEAF_TEETH) % 1 + 1) % 1;
+  const sinus = 1 - 0.78 * Math.exp(-(((Math.abs(a) - Math.PI) / 0.24) ** 2));
+  return r * (1 + 0.065 * (1 - f) ** 2.2 - 0.022) * sinus;
+}
+/** Échelle des UV de la feuille : le contour dépasse un peu 1 aux pointes. */
+const LEAF_UV = 0.47;
+
+/** Feuille de vigne : cinq lobes dentés, limbe gaufré entre les nervures, bords un peu retombés. */
 function vineLeaf(part: Part, stems: Part, rng: () => number, center: Vector3, R: number, yaw: number, tilt: number): void {
-  const lobes: readonly [number, number, number][] = [[0, 0.46, 1], [1.02, 0.42, 0.95], [-1.02, 0.42, 0.95], [2.02, 0.4, 0.78], [-2.02, 0.4, 0.78]];
-  const edge = (a: number): number => {
-    let r = 0.54;
-    for (const [c, w, h] of lobes) r = Math.max(r, 0.54 + (h - 0.54) * Math.exp(-(((a - c) / w) ** 2)));
-    return (r + 0.03 * Math.abs(((a * 8.5) % 1 + 1) % 1 - 0.5)) * (1 - 0.72 * Math.exp(-(((Math.abs(a) - Math.PI) / 0.2) ** 2)));
-  };
   const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw).multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), tilt));
   const phase = rng() * TAU, local = new Vector3();
-  part.grid(144, 20, (u, v, out) => {
-    const a = (u - 0.5) * TAU, r = v * edge(a) * R;
-    const wave = 0.018 * R * Math.sin(3 * a + phase + 5 * v) * v + 0.05 * R * v * v + 0.012 * R * Math.sin(9 * v);
+  const NU = 360, NV = 24;
+  part.grid(NU, NV, (u, v, out) => {
+    const a = (u - 0.5) * TAU, r = v * leafEdge(a) * R;
+    const wave = 0.018 * R * Math.sin(3 * a + phase + 5 * v) * v + 0.05 * R * v * v
+      + 0.006 * R * Math.sin(16 * a + phase) * Math.sin(20 * v) * v - 0.035 * R * smooth(0.8, 1, v);
     local.set(r * Math.sin(a), wave, -r * Math.cos(a));
     out.copy(local).applyQuaternion(q).add(center);
   }, null, { hash: rng(), color: new Color(1, 1, 1), thickness: 0.4 * MM });
-  // Les UV de la grille décrivent (angle, rayon) ; la carte est dessinée en projection plane.
-  const start = part.count - 145 * 21;
-  for (let j = 0; j <= 20; j++) for (let i = 0; i <= 144; i++) {
-    const a = (i / 144 - 0.5) * TAU, r = (j / 20) * edge(a);
-    part.tex[(start + j * 145 + i) * 2] = 0.5 + 0.5 * r * Math.sin(a);
-    part.tex[(start + j * 145 + i) * 2 + 1] = 0.5 + 0.5 * r * Math.cos(a);
-    // La feuille regarde vers le haut quelle que soit la paramétrisation.
-    const k = (start + j * 145 + i) * 3;
-    if (part.nor[k + 1]! < 0) { part.nor[k] = -part.nor[k]!; part.nor[k + 1] = -part.nor[k + 1]!; part.nor[k + 2] = -part.nor[k + 2]!; }
+  // UV en projection plane (même repère que leafTexture) ; la feuille regarde vers le haut.
+  const start = part.count - (NU + 1) * (NV + 1);
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
+    const k = start + j * (NU + 1) + i, a = (i / NU - 0.5) * TAU, r = (j / NV) * leafEdge(a);
+    part.tex[k * 2] = 0.5 + LEAF_UV * r * Math.sin(a);
+    part.tex[k * 2 + 1] = 0.5 + LEAF_UV * r * Math.cos(a);
+    if (part.nor[k * 3 + 1]! < 0) { part.nor[k * 3] = -part.nor[k * 3]!; part.nor[k * 3 + 1] = -part.nor[k * 3 + 1]!; part.nor[k * 3 + 2] = -part.nor[k * 3 + 2]!; }
   }
+  // Pétiole : part de l'échancrure, vers l'arrière de la feuille.
   const base = center.clone(), dir = new Vector3(0, 0.05, 1).applyQuaternion(q);
-  stems.tube([base, base.clone().addScaledVector(dir, R * 0.4), base.clone().addScaledVector(dir, R * 0.82).add(new Vector3(0.02, 0.03, 0))], (t) => 0.0052 - 0.002 * t, new Color(0.09, 0.09, 0.03), 0.96, 6, 12);
+  stems.tube([base, base.clone().addScaledVector(dir, R * 0.4), base.clone().addScaledVector(dir, R * 0.82).add(new Vector3(0.02, 0.03, 0))], (t) => 0.0046 - 0.0018 * t, new Color(0.11, 0.1, 0.035), 0.96, 6, 12);
 }
 
 /**
@@ -524,7 +536,7 @@ function citrusTexture(look: CitrusLook, seed: number): Texture {
     // Vésicules : gouttes allongées vers le centre, serrées, de clarté variable ; leur contour plus clair est la paroi.
     for (let i = 0; i < 900; i++) {
       const t = Math.sqrt(rng()), r = R * (inner + (outer - inner) * t), ang = a0 + rng() * (a1 - a0);
-      const k2 = 0.7 + rng() * 0.55, len = R * (0.018 + 0.03 * t) * (0.7 + rng() * 0.6), wid = len * (0.28 + rng() * 0.14);
+      const k2 = 0.88 + rng() * 0.26, len = R * (0.025 + 0.04 * t) * (0.7 + rng() * 0.6), wid = len * (0.3 + rng() * 0.14);
       c.save(); c.translate(cx + Math.cos(ang) * r, cx + Math.sin(ang) * r); c.rotate(ang + (rng() - 0.5) * 0.3);
       c.fillStyle = `rgba(${Math.min(255, fr * k2) | 0},${Math.min(255, fg * k2) | 0},${Math.min(255, fb * k2) | 0},0.5)`;
       c.beginPath(); c.ellipse(0, 0, len, wid, 0, 0, TAU); c.fill();
@@ -593,72 +605,105 @@ function gooseberry(part: Part, stems: Part, hairs: Part, blockers: Blocker[], r
 }
 
 /**
- * Physalis : baie orange posée, calice de papier (cinq pétales veinés) ouvert et relevé derrière elle. Le calice est
- * une paroi mince : en contre-jour il s'allume et ses nervures se dessinent en sombre.
+ * Physalis (Physalis peruviana) : baie orange dans son calice, une lanterne de cinq lobes de papier attachée au pédoncule.
+ * Le calice part de la queue et enveloppe la baie jusqu'au-delà de son autre pôle ; ouvert (`open`), chaque lobe s'évase
+ * depuis la queue : la baie repose dans une coupe de papier veiné. Pose, ouverture, longueur, courbure et froissement
+ * changent d'un fruit et d'un lobe à l'autre. Paroi mince : en contre-jour le papier s'allume et ses mailles se dessinent.
+ * `husk` faux : baie seule, sortie de son calice.
  */
-function physalis(berry: Part, husk: Part, stems: Part, blockers: Blocker[], rng: () => number, base: Vector3, R: number, yaw: number, open: number): void {
-  const c = base.clone().add(new Vector3(0, R * 0.94, 0));
+function physalis(berry: Part, husk: Part, stems: Part, blockers: Blocker[], rng: () => number, base: Vector3, R: number, yaw: number, open: number, withHusk: boolean): void {
+  // Axe de la queue (du centre vers le pédoncule) : vers le bas et de côté, incliné au hasard ; le calice s'ouvre vers le haut.
+  const tilt = 0.45 + rng() * 0.75;
+  const ax = new Vector3(Math.sin(tilt) * Math.sin(yaw), -Math.cos(tilt), -Math.sin(tilt) * Math.cos(yaw)).normalize();
+  const z = ax.clone().negate();
+  const ref = Math.abs(z.y) < 0.9 ? new Vector3(0, 1, 0) : new Vector3(1, 0, 0);
+  const e1 = new Vector3().crossVectors(z, ref).normalize(), e2 = new Vector3().crossVectors(z, e1);
+  const Rl = R * 1.35, L = R * 4.1, phi0 = rng() * TAU;
+  const petals = Array.from({ length: withHusk ? 5 : 0 }, (_, k) => ({
+    phi: phi0 + (k / 5) * TAU + (rng() - 0.5) * 0.2,
+    // Les lobes montent le long de la baie (photos) : ouverture modérée, pointes un peu recourbées.
+    open: open * 0.55 * (1 + (rng() - 0.5) * 0.7), curl: open * (0.1 + rng() * 0.5),
+    len: 0.82 + rng() * 0.3, wid: 0.88 + rng() * 0.26, w1: rng() * TAU, w2: rng() * TAU, crumple: 0.5 + rng(),
+  }));
+  type Petal = typeof petals[number];
+  const d = new Vector3(), t = new Vector3(), rel = new Vector3();
+  // Point d'un lobe, relatif au centre de la baie : x ∈ [−1, 1] en travers, s ∈ [0, 1] de la queue à la pointe.
+  const petal = (p: Petal, x: number, s: number, out: Vector3): Vector3 => {
+    d.copy(e1).multiplyScalar(Math.cos(p.phi)).addScaledVector(e2, Math.sin(p.phi));
+    t.copy(e1).multiplyScalar(-Math.sin(p.phi)).addScaledVector(e2, Math.cos(p.phi));
+    // Lanterne fermée : renflement autour de la baie, pointe effilée ; la section du lobe suit le cercle de la lanterne.
+    const rho = Rl * p.wid * Math.sin(Math.PI * Math.min(1, s * 0.96 + 0.02)) ** 0.7;
+    // Lobes larges qui se chevauchent : la coupe de papier reste fermée sur les côtés.
+    const beta = x * (Math.PI / 5) * 1.3 * (1 - 0.35 * s ** 3);
+    rel.copy(z).multiplyScalar(s * L * p.len).addScaledVector(d, rho * Math.cos(beta)).addScaledVector(t, rho * Math.sin(beta));
+    // Ouverture : le lobe pivote autour de sa base (axe t), davantage vers la pointe (courbure).
+    rel.applyAxisAngle(t, p.open + p.curl * s * s);
+    // Papier froissé : plis irréguliers, plus forts vers la pointe et sur les bords.
+    const fold = 0.07 * R * p.crumple * (0.25 + s) * (Math.sin(9 * x + p.w1 + 7 * s) * Math.sin(6 * s + p.w2) + 0.5 * Math.sin(17 * x + 13 * s + p.w2) * x * x);
+    rel.addScaledVector(d.clone().applyAxisAngle(t, p.open + p.curl * s * s), fold);
+    return out.copy(ax).multiplyScalar(R * 1.02).add(rel);
+  };
+  // Poser l'ensemble : le point le plus bas (baie ou papier) touche la planche.
+  let low = -R * 0.94;
+  const probe = new Vector3();
+  for (const p of petals) for (let j = 0; j <= 10; j++) for (let i = 0; i <= 6; i++) low = Math.min(low, petal(p, i / 3 - 1, j / 10, probe).y);
+  const c = base.clone().add(new Vector3(0, -low - 0.2 * MM, 0));
   const owner = blockers.length;
   blockers.push({ c: c.clone(), r: R, owner });
-  const s1 = c.clone().add(new Vector3(0.2 * R, 0.05 * R, 0)), s2 = c.clone().add(new Vector3(-0.18 * R, -0.08 * R, 0.1 * R));
+  const s1 = c.clone().addScaledVector(e1, 0.2 * R), s2 = c.clone().addScaledVector(e2, -0.18 * R).addScaledVector(z, 0.1 * R);
+  // Angle parcouru à l'envers : dans le repère (e1, e2, z), l'enroulement des triangles doit regarder dehors.
   berry.grid(40, 30, (u, v, out) => {
-    const th = v * Math.PI, ph = u * TAU, s = Math.sin(th);
-    out.set(R * s * Math.cos(ph), R * Math.cos(th) * 0.94, R * s * Math.sin(ph)).add(c);
+    const th = v * Math.PI, ph = -u * TAU, s = Math.sin(th);
+    out.copy(e1).multiplyScalar(R * s * Math.cos(ph)).addScaledVector(e2, R * s * Math.sin(ph)).addScaledVector(z, R * 0.94 * Math.cos(th)).add(c);
   }, c, { hash: rng(), color: tinted(new Color(1, 1, 1), rng, 0.16), thickness: 1.8 * R, owner, seedA: [s1.x, s1.y, s1.z, 0.34 * R], seedB: [s2.x, s2.y, s2.z, 0.3 * R] });
-  // Calice rabattu : les cinq pétales, attachés au pôle, partent en arrière puis se relèvent en éventail derrière la
-  // baie (direction `yaw` autour de −z, côté contre-jour) ; la lumière les traverse vers l'objectif.
-  // `open` : 0 pétales serrés et dressés, 1 éventail large et couché.
-  const pole = c.clone().add(new Vector3(0, R * 0.88, 0)), up = new Vector3(0, 1, 0);
-  const back = new Vector3(Math.sin(yaw), 0, -Math.cos(yaw));
-  const L = R * 4.4, W = R * 1.6, Lb = L * (0.42 + 0.2 * open), Lu = L * (0.82 - 0.22 * open), spread = 0.42 + 0.3 * open;
-  const centre = (d: Vector3, s: number, out: Vector3): Vector3 =>
-    out.copy(pole).addScaledVector(d, Lb * Math.sin(s * Math.PI / 2) + R * 0.1).addScaledVector(up, Lu * (1 - Math.cos(s * Math.PI / 2)));
-  const p = new Vector3(), p2 = new Vector3(), T = new Vector3();
-  for (let k = 0; k < 5; k++) {
-    const d = back.clone().applyAxisAngle(up, (k - 2) * spread + (rng() - 0.5) * 0.18), tw = new Vector3(-d.z, 0, d.x);
-    const [w1, w2, twist] = [rng() * TAU, rng() * TAU, (rng() - 0.5) * 0.5];
-    husk.grid(14, 30, (u, v, out) => {
-      const x = u * 2 - 1, s = Math.max(0.002, v);
-      centre(d, s, p); centre(d, Math.min(1, s + 0.01), p2);
-      T.copy(p2).sub(p).normalize();
-      const side = tw.clone().applyAxisAngle(T, twist * s);
-      const nrm = new Vector3().crossVectors(T, side).normalize();
-      // Pétale lancéolé : étroit au pôle, large au tiers, pointe effilée ; creusé et froissé comme du papier.
-      const width = W * Math.sin(Math.PI * Math.min(1, s ** 0.7)) ** 0.85 * (0.35 + 0.65 * Math.min(1, s * 4));
-      const crinkle = 0.0007 * Math.sin(9 * x + w1 + 13 * s) * Math.sin(8 * s + w2) * (0.3 + s);
-      out.copy(p).addScaledVector(side, x * width).addScaledVector(nrm, 0.3 * width * x * x + crinkle);
-    }, null, { hash: rng(), color: new Color(1, 1, 1), thickness: 0.2 * MM });
+  for (const p of petals) {
+    const flip = rng() < 0.5, vShift = rng() < 0.5 ? 0 : 0.5;
+    const start = husk.count;
+    husk.grid(12, 28, (u, v, out) => petal(p, u * 2 - 1, v, out).add(c), null, { hash: rng(), color: tinted(new Color(1, 1, 1), rng, 0.18), thickness: 0.2 * MM });
+    // Chaque lobe lit une autre partie de la carte : mailles différentes d'un lobe à l'autre.
+    for (let k = start; k < husk.count; k++) {
+      if (flip) husk.tex[k * 2] = 1 - husk.tex[k * 2]!;
+      husk.tex[k * 2 + 1] = husk.tex[k * 2 + 1]! * 0.5 + vShift;
+    }
   }
-  stems.tube([pole, pole.clone().addScaledVector(back, 2 * MM).add(new Vector3(0, 3 * MM, 0)), pole.clone().addScaledVector(back, 3 * MM).add(new Vector3(0.8 * MM, 7 * MM, 0))],
-    (t) => 0.003 - 0.0012 * t, new Color(0.1, 0.07, 0.03), 0.94, 6, 8);
+  // Pédoncule : sort du calice à la queue, puis se couche vers la planche.
+  const B = c.clone().addScaledVector(ax, R * 1.02), out = ax.clone().setY(Math.max(ax.y, -0.15)).normalize();
+  stems.tube([B, B.clone().addScaledVector(ax, 2.5 * MM), B.clone().addScaledVector(out, 7 * MM), B.clone().addScaledVector(out, 11 * MM).add(new Vector3(0, -1 * MM, 0))],
+    (u) => 0.0028 - 0.001 * u, new Color(0.13, 0.1, 0.05), 0.94, 6, 10);
 }
 
-/** Carte du calice : papier beige doré, nervure médiane et réseau de nervures plus sombres, bords brunis. */
+/**
+ * Carte du calice : papier orangé pâle, plus doré à la base, nervure médiane et deux nervures latérales, réseau de mailles
+ * polygonales (photos). Une carte deux fois plus haute que le lobe : chaque lobe en lit une moitié décalée.
+ */
 function huskTexture(): Texture {
-  const W = 512, H = 1024, canvas = document.createElement('canvas');
+  const W = 512, H = 2048, canvas = document.createElement('canvas');
   canvas.width = W; canvas.height = H;
   const c = canvas.getContext('2d')!, rng = mulberry(31);
   const g = c.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, '#9c6a2e'); g.addColorStop(0.35, '#c48c46'); g.addColorStop(0.8, '#cf9a55'); g.addColorStop(1, '#a8743a');
+  for (const [at, col] of [[0, '#c98a45'], [0.12, '#e3b779'], [0.45, '#ecc890'], [0.5, '#c98a45'], [0.62, '#e3b779'], [0.95, '#ecc890'], [1, '#d9a564']] as const) g.addColorStop(at, col);
   c.fillStyle = g; c.fillRect(0, 0, W, H);
-  for (let i = 0; i < 900; i++) {
-    const v = 150 + rng() * 70;
-    c.fillStyle = `rgba(${v | 0},${v * 0.78 | 0},${v * 0.48 | 0},0.08)`;
-    c.beginPath(); c.arc(rng() * W, rng() * H, 4 + rng() * 24, 0, TAU); c.fill();
+  for (let i = 0; i < 1400; i++) {
+    const v = 190 + rng() * 50;
+    c.fillStyle = `rgba(${v | 0},${v * 0.72 | 0},${v * 0.42 | 0},0.07)`;
+    c.beginPath(); c.arc(rng() * W, rng() * H, 6 + rng() * 30, 0, TAU); c.fill();
   }
-  const vein = (pts: [number, number][], w: number, a: number): void => {
-    c.strokeStyle = `rgba(84,46,16,${a})`; c.lineWidth = w; c.lineCap = 'round'; c.lineJoin = 'round';
-    c.beginPath(); c.moveTo(pts[0]![0], pts[0]![1]); for (const [x, y] of pts.slice(1)) c.lineTo(x, y); c.stroke();
-  };
-  // Nervure médiane et nervures secondaires parallèles, rejointes par un réseau de mailles.
-  for (const x0 of [0.5, 0.3, 0.7, 0.14, 0.86]) {
-    const pts: [number, number][] = [];
-    for (let j = 0; j <= 24; j++) { const v = j / 24, spread = Math.sin(Math.PI * Math.min(1, v ** 0.62)) ** 0.9; pts.push([W * (0.5 + (x0 - 0.5) * spread) + (rng() - 0.5) * 3, H * v]); }
-    vein(pts, x0 === 0.5 ? 5 : 3, x0 === 0.5 ? 0.75 : 0.55);
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  // Mailles : chaque nœud relié à ses trois voisins les plus proches.
+  const nodes = Array.from({ length: 1100 }, () => [rng() * W, rng() * H] as [number, number]);
+  c.strokeStyle = 'rgba(176,98,40,0.42)'; c.lineWidth = 1.6;
+  for (const [x, y] of nodes) {
+    const near = nodes.map(([a, b]) => [Math.hypot(a - x, b - y), a, b] as const).filter((n) => n[0] > 0).sort((p, q) => p[0] - q[0]).slice(0, 3);
+    for (const [, a, b] of near) { c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo((x + a) / 2 + (rng() - 0.5) * 6, (y + b) / 2 + (rng() - 0.5) * 6, a, b); c.stroke(); }
   }
-  for (let i = 0; i < 420; i++) {
-    const x = rng() * W, y = rng() * H, a = rng() * TAU, l = 14 + rng() * 34;
-    vein([[x, y], [x + Math.cos(a) * l * 0.5 + (rng() - 0.5) * 6, y + Math.sin(a) * l * 0.5], [x + Math.cos(a) * l, y + Math.sin(a) * l]], 1.3, 0.32);
+  // Nervures longitudinales : médiane et deux latérales, de la base à la pointe de chaque moitié.
+  for (const half of [0, 0.5]) for (const [x0, w, a] of [[0.5, 4.5, 0.7], [0.22, 2.6, 0.5], [0.78, 2.6, 0.5]] as const) {
+    c.strokeStyle = `rgba(160,84,32,${a})`; c.lineWidth = w; c.beginPath();
+    for (let j = 0; j <= 30; j++) {
+      const v = j / 30, x = W * (0.5 + (x0 - 0.5) * Math.sin(Math.PI * Math.min(1, v * 0.96 + 0.02)) ** 0.7) + (rng() - 0.5) * 3, y = H * (half + v * 0.5);
+      if (j) c.lineTo(x, y); else c.moveTo(x, y);
+    }
+    c.stroke();
   }
   const t = new CanvasTexture(canvas);
   t.colorSpace = SRGBColorSpace; t.anisotropy = 8; t.flipY = false;
@@ -672,38 +717,77 @@ function gooseberrySkin(m: SubsurfaceMaterial): void {
   m.colorNode = mix(m.colorNode as T, vec3(0.56, 0.7, 0.3), line.mul(0.3)) as Node<'vec3'>;
 }
 
-/** Carte de feuille : limbe vert, nervures claires. Le limbe, plus clair que le fond à contre-jour, est porté par la transmission. */
+/**
+ * Carte de feuille : limbe vert sombre marbré, bords un peu plus jaunes, nervures palmées discrètes (principales,
+ * secondaires jusqu'aux dents, tertiaires et réseau). Même projection que les UV de vineLeaf : x = ½ + k r sin a,
+ * y = ½ + k r cos a (pas de retournement : flipY faux, la ligne 0 de l'image est v = 0).
+ */
 function leafTexture(): Texture {
-  const S = 1024, canvas = document.createElement('canvas');
+  const S = 2048, canvas = document.createElement('canvas');
   canvas.width = canvas.height = S;
   const c = canvas.getContext('2d')!, rng = mulberry(77);
-  c.fillStyle = '#34501b';
-  c.fillRect(0, 0, S, S);
-  for (let i = 0; i < 2600; i++) {
-    const g = 60 + rng() * 60;
-    c.fillStyle = `rgba(${g * 0.72 | 0},${g * 1.05 | 0},${g * 0.34 | 0},0.1)`;
-    c.beginPath(); c.arc(rng() * S, rng() * S, 6 + rng() * 34, 0, TAU); c.fill();
-  }
-  const vein = (x0: number, y0: number, x1: number, y1: number, w: number, side: number): void => {
-    c.strokeStyle = '#94a556'; c.lineWidth = w; c.lineCap = 'round';
-    c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo((x0 + x1) / 2 + side, (y0 + y1) / 2 + side, x1, y1); c.stroke();
+  const P = (a: number, r: number): [number, number] => [S * (0.5 + LEAF_UV * r * Math.sin(a)), S * (0.5 + LEAF_UV * r * Math.cos(a))];
+  const polar = (x: number, y: number): [number, number] => {
+    const dx = (x / S - 0.5) / LEAF_UV, dy = (y / S - 0.5) / LEAF_UV;
+    return [Math.atan2(dx, dy), Math.hypot(dx, dy)];
   };
-  const cx = S / 2, cy = S / 2;
-  for (const [a, len] of [[0, 1], [0.98, 0.92], [-0.98, 0.92], [1.95, 0.72], [-1.95, 0.72]] as const) {
-    const L = len * S * 0.5, ex = cx + Math.sin(a) * L, ey = cy - Math.cos(a) * L;
-    vein(cx, cy, ex, ey, 7, 8);
-    for (let i = 1; i <= 7; i++) {
-      const t = i / 8, sx = cx + (ex - cx) * t, sy = cy + (ey - cy) * t, l = L * 0.34 * (1.1 - t);
-      for (const sign of [-1, 1]) {
-        const b = a + sign * 0.82;
-        vein(sx, sy, sx + Math.sin(b) * l, sy - Math.cos(b) * l, 2.6, 0);
-        for (let k = 1; k <= 3; k++) {
-          const u = k / 4, px = sx + Math.sin(b) * l * u, py = sy - Math.cos(b) * l * u, g = b + sign * 0.9;
-          vein(px, py, px + Math.sin(g) * l * 0.32, py - Math.cos(g) * l * 0.32, 1.2, 0);
-        }
+  c.fillStyle = '#2c4514'; c.fillRect(0, 0, S, S);
+  // Contour : tout le dessin reste dans la feuille.
+  c.beginPath();
+  for (let i = 0; i <= 1440; i++) { const a = (i / 1440 - 0.5) * TAU, [x, y] = P(a, leafEdge(a)); if (i) c.lineTo(x, y); else c.moveTo(x, y); }
+  c.closePath(); c.save(); c.clip();
+  // Marbrures : vert plus ou moins profond, quelques zones jaunissantes.
+  for (let i = 0; i < 1800; i++) {
+    const g = 0.75 + rng() * 0.5, yellow = rng() < 0.12 ? 1.35 : 1;
+    c.fillStyle = `rgba(${44 * g * yellow | 0},${70 * g | 0},${20 * g | 0},0.09)`;
+    c.beginPath(); c.arc(rng() * S, rng() * S, 10 + rng() * 70, 0, TAU); c.fill();
+  }
+  // Bord légèrement plus clair et jaune.
+  c.strokeStyle = 'rgba(120,130,40,0.18)'; c.lineWidth = 26; c.stroke();
+  const vein = (pts: [number, number][], w0: number, w1: number, alpha: number): void => {
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    for (let i = 1; i < pts.length; i++) {
+      const t = i / (pts.length - 1);
+      c.strokeStyle = `rgba(92,114,44,${alpha})`; c.lineWidth = w0 + (w1 - w0) * t;
+      c.beginPath(); c.moveTo(...pts[i - 1]!); c.lineTo(...pts[i]!); c.stroke();
+    }
+  };
+  // Nervure qui avance pas à pas en tournant doucement, jusqu'à près du bord.
+  const walk = (x: number, y: number, dir: number, bend: number, maxLen: number): [number, number][] => {
+    const pts: [number, number][] = [[x, y]];
+    for (let s = 0; s < maxLen; s += 4) {
+      dir += bend + (rng() - 0.5) * 0.03;
+      x += Math.sin(dir) * 4; y += Math.cos(dir) * 4;
+      const [a, r] = polar(x, y);
+      if (r > leafEdge(a) * 0.95) break;
+      pts.push([x, y]);
+    }
+    return pts;
+  };
+  const tertiary: [number, number, number][] = [];
+  for (const [lobe, , len] of LOBES) {
+    const main = walk(S / 2, S / 2, lobe, 0, S);
+    vein(main, 8, 2, 0.55);
+    // Secondaires alternées vers les dents, recourbées vers la pointe du lobe.
+    const n = Math.round(9 * len);
+    for (let i = 1; i <= n; i++) {
+      const at = main[Math.min(main.length - 1, Math.floor((i / (n + 1.5)) * main.length))]!;
+      for (const side of [-1, 1]) {
+        if ((i + (side > 0 ? 1 : 0)) % 2 && i > 2) continue;
+        const sec = walk(at[0], at[1], lobe + side * (0.85 + rng() * 0.15), -side * 0.006, S * 0.4);
+        vein(sec, 3, 1, 0.4);
+        for (let k = 6; k < sec.length; k += 7) tertiary.push([sec[k]![0], sec[k]![1], lobe + side * 0.85]);
       }
     }
   }
+  for (const [x, y, d] of tertiary) for (const side of [-1, 1]) vein(walk(x, y, d + side * (1.2 + rng() * 0.3), 0, 40 + rng() * 60), 1.3, 0.6, 0.2);
+  // Réseau de mailles, très léger.
+  for (let i = 0; i < 4000; i++) {
+    const x = rng() * S, y = rng() * S, a = rng() * TAU, l = 6 + rng() * 14;
+    c.strokeStyle = 'rgba(92,114,44,0.07)'; c.lineWidth = 0.9;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); c.stroke();
+  }
+  c.restore();
   const t = new CanvasTexture(canvas);
   t.colorSpace = SRGBColorSpace; t.wrapS = t.wrapT = RepeatWrapping; t.anisotropy = 8; t.flipY = false;
   return t;
@@ -826,6 +910,11 @@ function subsurfaceMaterial(C: MaterialContext, id: number, options: {
   // Rebond coloré entre fruits serrés : là où le ciel est masqué, la lumière vient des fruits voisins.
   const bounce = (options.filter ? surface : albedo).mul(float(1).sub(ao)).mul(pmremTexture(C.env, normalWorld, float(1)).rgb).mul(C.envIntensity).mul(0.35);
   m.extraDiffuseNode = direct.add(through).add(bounce) as Node<'vec3'>;
+  // Lumière qui traverse et lumière reçue de face (ciel et soleil), pour les détails visibles seulement à contre-jour.
+  const key = C.field.lights[0]!;
+  m.userData.glow = direct.add(through);
+  m.userData.front = pmremTexture(C.env, normalWorld, float(1)).rgb.mul(C.envIntensity)
+    .add((key.color as T).mul(max(float(0), normalWorld.dot(key.dir as T))).div(Math.PI));
   m.userData.sssOutput = subsurfaceOutput(id, info.x);
   if (options.relief) {
     const grain = filteredNoise(positionGeometry.mul(620).add(info.x.mul(91)));
@@ -853,12 +942,16 @@ function subsurfaceMaterial(C: MaterialContext, id: number, options: {
 function grapeVeins(m: SubsurfaceMaterial, strength: number): void {
   const info = attribute('aFruit', 'vec4') as T, u = uv().x as T, v = uv().y as T;
   const warp = mx_noise_float(vec3(u.mul(5), v.mul(2.5), info.x.mul(40))).mul(0.45);
-  const lineAt = (n: number, w: number, shift: T): T => smoothstep(0.5 - w, 0.5, abs(u.mul(n).add(warp).add(shift).fract().sub(0.5))).pow(1.5);
-  const main = lineAt(9, 0.06, info.x.mul(3)).mul(smoothstep(0.02, 0.1, v)).mul(smoothstep(0.98, 0.6, v));
-  // Ramifications dans la moitié basse, plus fines.
-  const branch = lineAt(18, 0.04, v.mul(1.3).add(info.x.mul(7))).mul(smoothstep(0.35, 0.6, v)).mul(smoothstep(0.98, 0.75, v)).mul(0.7);
+  // Faisceaux sous la peau, dans la pulpe : larges et flous, jamais un trait net.
+  const lineAt = (n: number, w: number, shift: T): T => smoothstep(0.5 - w, 0.5, abs(u.mul(n).add(warp).add(shift).fract().sub(0.5))).pow(2);
+  const main = lineAt(9, 0.07, info.x.mul(3)).mul(smoothstep(0.02, 0.1, v)).mul(smoothstep(0.98, 0.6, v));
+  const branch = lineAt(18, 0.05, v.mul(1.3).add(info.x.mul(7))).mul(smoothstep(0.35, 0.6, v)).mul(smoothstep(0.98, 0.75, v)).mul(0.6);
   const vein = max(main, branch) as T;
-  m.colorNode = (m.colorNode as T).mul(float(1).sub(vein.mul(strength))) as Node<'vec3'>;
+  // Visibles seulement là où la lumière traverse le grain plus qu'elle ne l'éclaire de face (contre-jour).
+  const lum = (c: T): T => dot(c, vec3(0.2126, 0.7152, 0.0722));
+  const g = lum(m.userData.glow as T), f = lum(m.userData.front as T);
+  const backlit = smoothstep(0.6, 0.92, g.div(g.add(f).max(1e-5)));
+  m.colorNode = (m.colorNode as T).mul(float(1).sub(vein.mul(strength).mul(backlit))) as Node<'vec3'>;
 }
 
 /** Peau de raisin rosé : fond jaune-vert, marbrures rouges en plaques, ponctuations claires. */
@@ -879,9 +972,9 @@ function grapeSkin(m: SubsurfaceMaterial, bloom: Color, amount: number): void {
   const dust = patches.mul(fine.mul(0.35).add(0.65)).mul(amount);
   m.sheenNode = vec3(bloom.r, bloom.g, bloom.b).mul(dust);
   m.roughnessNode = mix(float(m.roughness), float(0.62), dust);
-  const end = smoothstep(0.985, 0.996, uv().y);
+  const end = smoothstep(0.988, 0.997, uv().y).mul(0.55);
   const skin = mix(m.colorNode as T, vec3(bloom.r, bloom.g, bloom.b).mul(0.52), dust.mul(0.8));
-  m.colorNode = mix(skin, vec3(0.06, 0.04, 0.02), end) as Node<'vec3'>;
+  m.colorNode = mix(skin, vec3(0.22, 0.17, 0.07), end) as Node<'vec3'>;
 }
 
 /**
@@ -891,14 +984,32 @@ function grapeSkin(m: SubsurfaceMaterial, bloom: Color, amount: number): void {
  * (sheen). Les fibres éclaircissent la couleur et la rugosité, pas l'éclairement : la texture post-diffusion les garde nettes.
  */
 function raspberryFuzz(m: SubsurfaceMaterial): void {
-  const q = positionGeometry.mul(1100) as T;
-  const fw = length(fwidth(q));
-  const fibre = (o: T, w: number): T => smoothstep(w, 0, abs(mx_noise_float(q.add(o))));
-  const lines = max(fibre(vec3(0), 0.14), fibre(vec3(17.3, 5.1, 9.7), 0.1).mul(0.8)) as T;
-  const cover = mix(lines, float(0.3), smoothstep(0.9, 2.2, fw)) as T;
-  m.sheenNode = vec3(0.9, 0.78, 0.8).mul(cover.mul(1.1).add(0.12)) as Node<'vec3'>;
-  m.colorNode = mix(m.colorNode as T, vec3(0.95, 0.78, 0.8), cover.mul(0.5)) as Node<'vec3'>;
-  m.roughnessNode = mix(float(m.roughness), float(0.6), cover) as Node<'float'>;
+  const q = positionGeometry.mul(2200) as T;
+  // Ligne anticrénelée par la dérivée du bruit : plus fine qu'un pixel, elle pâlit (couverture) au lieu de grossir
+  // en point blanc.
+  const fibre = (o: T, w: number): T => {
+    const n = mx_noise_float(q.add(o)) as T, aa = fwidth(n).max(1e-4) as T;
+    return smoothstep(aa.add(w), float(0), abs(n)).mul(min(float(1), float(w).div(aa)));
+  };
+  const cover = max(fibre(vec3(0), 0.05), fibre(vec3(17.3, 5.1, 9.7), 0.035).mul(0.8)) as T;
+  m.sheenNode = vec3(0.85, 0.7, 0.72).mul(cover.mul(0.5).add(0.08)) as Node<'vec3'>;
+  m.colorNode = mix(m.colorNode as T, vec3(0.92, 0.8, 0.82), cover.mul(0.22)) as Node<'vec3'>;
+  m.roughnessNode = mix(float(m.roughness), float(0.55), cover.mul(0.6)) as Node<'float'>;
+}
+
+/**
+ * Face coupée : on a tranché dans la chair, rien n'y est plat. Relief (normale) en trois échelles : vésicules ouvertes
+ * (les sacs de jus, plus clairs sur la carte, dépassent), coupe inégale de quelques millimètres, grain fin. Le film de
+ * jus (vernis) suit ce relief en l'adoucissant et porte des gouttelettes d'un demi-millimètre qui accrochent les reflets.
+ */
+function juiceFilm(m: SubsurfaceMaterial, map: Texture): void {
+  const p = positionGeometry as T;
+  const sacs = (texture(map, uv()) as T).g;
+  const cut = mx_noise_float(p.mul(45)).mul(0.0006).add(mx_noise_float(p.mul(130)).mul(0.0002)) as T;
+  const grain = filteredNoise(p.mul(900)).mul(0.00006);
+  m.normalNode = reliefNormal(sacs.mul(0.0012).add(cut).add(grain)) as Node<'vec3'>;
+  const bead = smoothstep(0.5, 0.85, mx_noise_float(p.mul(160).add(3.1))) as T;
+  m.clearcoatNormalNode = reliefNormal(cut.mul(0.8).add(sacs.mul(0.0005)).add(bead.sqrt().mul(0.00028))) as Node<'vec3'>;
 }
 
 /** Stries claires des méridiens d'une groseille. */
@@ -931,7 +1042,7 @@ interface Layout {
   /** Tas de groseilles à maquereau posées, tassées dans un disque. */
   gooseberries?: { at: readonly [number, number, number]; count: number; spread: number }[];
   /** Physalis : `open` ouvre le calice (0 fermé, 1 ouvert). */
-  physalis?: { at: readonly [number, number, number]; yaw: number; open: number }[];
+  physalis?: { at: readonly [number, number, number]; yaw: number; open: number; husk?: boolean }[];
   orbit: number; height: number; focus: number;
 }
 
@@ -988,8 +1099,8 @@ const LAYOUTS: Record<StudioFruitId, Layout> = {
   'fruit-physalis': {
     board: 0.62, orbit: 0.9, height: 0.42, focus: 0.9, bunches: [], raspberries: [], sprigs: [], leaves: [], scans: [],
     physalis: [
-      { at: [-0.16, 0, -0.03], yaw: 0.35, open: 1 }, { at: [0, 0, -0.09], yaw: -0.3, open: 0.7 }, { at: [0.16, 0, -0.02], yaw: 0.5, open: 1 },
-      { at: [-0.07, 0, 0.12], yaw: -0.2, open: 0.5 }, { at: [0.1, 0, 0.12], yaw: 0.15, open: 0.2 },
+      { at: [-0.19, 0, -0.06], yaw: 0.4, open: 0.95 }, { at: [0.02, 0, -0.13], yaw: -0.6, open: 0.6 }, { at: [0.21, 0, -0.04], yaw: 2.3, open: 0.3 },
+      { at: [-0.08, 0, 0.12], yaw: 1.3, open: 0.8 }, { at: [0.13, 0, 0.13], yaw: 0, open: 0, husk: false },
     ],
   },
   'fruit-maquereau': {
@@ -1063,7 +1174,7 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
     }
     for (const b of pile) gooseberry(parts.goose, parts.stem, parts.hair, blockers, rng, b.p, new Vector3(Math.cos(b.yaw), 0.12, Math.sin(b.yaw)), b.R);
   }
-  for (const f of L.physalis ?? []) physalis(parts.physalis, parts.husk, parts.stem, blockers, rng, V(f.at), (7.5 + rng() * 1.5) * MM, f.yaw, f.open);
+  for (const f of L.physalis ?? []) physalis(parts.physalis, parts.husk, parts.stem, blockers, rng, V(f.at), (7.5 + rng() * 1.5) * MM, f.yaw, f.open, f.husk ?? true);
 
   const boardScan = await loadScan(base, { file: 'wooden_cutting_board', at: [0, 0, 0], profile: P.plant, tint: [1, 1, 1], scale: L.board });
   boardScan.geometry.computeBoundingBox();
@@ -1154,7 +1265,7 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
       // Raisin noir : peau d'anthocyanes presque noire sur une pulpe claire ; la lumière qui la traverse ressort rubis.
       add(parts.black, grape(P.black, new Color(0.3, 0.34, 0.5), 0.95, 0.3, [0.05, 0.022, 0.07]), 'raisin-noir');
       // Raisin blanc : peau jaune-vert pâle ; la pulpe (profil) donne la lueur vert-citron du contre-jour.
-      add(parts.white, grape(P.white, new Color(0.7, 0.7, 0.56), 0.4, 0.26, [0.5, 0.58, 0.25], { veins: 0.22, seen: 0.5 }), 'raisin-blanc');
+      add(parts.white, grape(P.white, new Color(0.7, 0.7, 0.56), 0.4, 0.26, [0.5, 0.58, 0.25], { veins: 0.28, seen: 0.5 }), 'raisin-blanc');
       // Raisin rosé : marbrures rouges, pruine blanche épaisse (photos : grappe rose pastel en contre-jour).
       add(parts.rose, grape(P.rose, new Color(0.86, 0.82, 0.86), 0.75, 0.26, [1, 1, 1], { seen: 0.35, veins: 0.25, before: roseSkin }), 'raisin-rose');
       const drupe = subsurfaceMaterial(C, P.raspberry, {
@@ -1176,10 +1287,12 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
         const map = leafTexture();
         textures.push(map);
         const m = subsurfaceMaterial(C, P.plant, {
-          roughness: 0.58, wrap: 1, side: DoubleSide, map, specular: 0.5, plain: true, ptSubsurface: 0.45,
+          roughness: 0.48, wrap: 1, side: DoubleSide, map, specular: 0.45, plain: true, ptSubsurface: 0.45,
           // Feuille : paroi mince (OpenPBR thin-walled) : la diffusion devient une transmission diffuse des deux côtés.
           pt: (o, tex) => { o.map = tex(map, true) as never; o.doubleSided = true; o.geometryThinWalled = true; },
         });
+        // Nervures en creux (plus claires sur la carte), limbe gaufré entre elles.
+        m.normalNode = reliefNormal((texture(map, uv()) as T).g.mul(-0.00012).add(filteredNoise(positionGeometry.mul(240) as T).mul(0.00003))) as Node<'vec3'>;
         add(parts.leaf, m, 'feuilles');
       }
       for (const kind of Object.keys(CITRUS) as (keyof typeof CITRUS)[]) {
@@ -1187,11 +1300,13 @@ export async function createFruitScene(id: StudioFruitId, base = 'fruits/'): Pro
         const map = citrusTexture(CITRUS[kind], kind.length * 31 + 7);
         textures.push(map);
         // Face coupée : jus brillant, vésicules en relief ; la carte colore la lumière transmise (`filter`).
-        add(parts[kind], subsurfaceMaterial(C, P.citrus, {
-          roughness: 0.16, map, plain: true, filter: true, relief: 0.000018, ptSubsurface: 0.6,
+        const face = subsurfaceMaterial(C, P.citrus, {
+          roughness: 0.14, coat: 1, coatRoughness: 0.03, map, plain: true, filter: true, ptSubsurface: 0.6,
           // Mutracer ne texture pas la couleur de diffusion : celle de la pulpe (linéaire), la carte passe par la part diffuse.
-          pt: (o, tex) => { o.map = tex(map, true) as never; const [r, g, b2] = CITRUS[kind].flesh; const lin = new Color().setRGB(r / 255, g / 255, b2 / 255, SRGBColorSpace); o.subsurfaceColor = [lin.r, lin.g, lin.b]; },
-        }), `tranche-${kind}`);
+          pt: (o, tex) => { o.map = tex(map, true) as never; o.coatWeight = 1; o.coatRoughness = 0.03; const [r, g, b2] = CITRUS[kind].flesh; const lin = new Color().setRGB(r / 255, g / 255, b2 / 255, SRGBColorSpace); o.subsurfaceColor = [lin.r, lin.g, lin.b]; },
+        });
+        juiceFilm(face, map);
+        add(parts[kind], face, `tranche-${kind}`);
       }
       add(parts.rind, subsurfaceMaterial(C, P.peel, { roughness: 0.42, plain: true, filter: true, relief: 0.00003, ptSubsurface: 0.4, pt: () => {} }), 'ecorces');
       if (parts.goose.count) {
