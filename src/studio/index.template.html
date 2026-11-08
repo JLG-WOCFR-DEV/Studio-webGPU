@@ -369,6 +369,17 @@
   .handling .btn[hidden] { display: none; }
   .handling output { display: block; margin-top: 8px; color: var(--muted); }
   #manipulate-btn[aria-pressed="true"], #manipulate-tilt[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  /* Vue propre (touche H, ou menu du compteur) : seule l'image reste, pour une capture d'écran ou un enregistrement.
+     Le bouton de retour s'efface après 2 s sans mouvement de la souris. */
+  body.clean .viewbar, body.clean .hud, body.clean .live, body.clean .opts, body.clean .side, body.clean .engine,
+  body.clean .pages-nav, body.clean .handling, body.clean .af, body.clean .l-overlay { display: none !important; }
+  .unclean { position: absolute; z-index: 5; top: var(--hud-top); right: 16px; height: 33px; padding: 0 14px; border-radius: 999px;
+             font: 500 11px/1 var(--font-ui); color: var(--ink); background: var(--glass); border: 1px solid var(--line);
+             backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); cursor: pointer; transition: opacity .4s; }
+  .unclean[hidden] { display: none; }
+  .unclean.idle:not(:focus-visible) { opacity: 0; }
+  .unclean:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .chk kbd { margin-left: 6px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; font: 500 10px/1.2 var(--font-mono); opacity: .75; }
 </style>
 <!--IMPORTMAP-->
 <main id="viewport">
@@ -425,6 +436,7 @@
       <span class="dot" aria-hidden="true"></span><span id="fps-val">—</span><span class="u">i/s</span><span class="ms" id="fps-ms"></span></button>
     <div class="fps-menu" id="fps-menu" role="group" aria-label="Options d’affichage" hidden>
       <label class="chk"><input class="sw" type="checkbox" id="o-wire">Fil de fer</label>
+      <label class="chk"><input class="sw" type="checkbox" id="o-clean">Masquer l’interface<kbd>H</kbd></label>
     </div>
     <div class="fps" id="pt-badge" data-level="mid" title="Lancer de rayons (mutracer) : échantillons par pixel calculés et cible" role="status" hidden>
       <span class="dot" aria-hidden="true"></span><span class="u">RT</span><span id="pt-val">—</span><span class="ms" id="pt-eta" hidden></span></div>
@@ -433,6 +445,7 @@
     <button class="tool" id="engine-btn" type="button" aria-expanded="false" aria-controls="engine" title="Options graphiques">
       <svg class="ico" aria-hidden="true"><use href="#i-graphismes"/></svg><span class="tl">Graphismes</span></button>
   </div>
+  <button class="unclean" id="unclean" type="button" hidden>Afficher l’interface</button>
   <section class="live" aria-label="Réglages en direct">
     <div class="live-head"><span class="rec" aria-hidden="true"></span><span class="live-title">LIVE STUDIO</span>
       <button class="scene" id="more" type="button" aria-expanded="false" aria-controls="opts" title="Changer d’objet : catégorie, modèle, boisson">

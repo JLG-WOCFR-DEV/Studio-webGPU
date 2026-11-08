@@ -2356,7 +2356,7 @@ const canHelpers = () => {
 {
   // Capacités attendues (spécification du test, pas relue dans la page) : objets du lab et lunettes sans givre (main.ts) ;
   // eau minérale (CEDEA, capsule à vis) débouchée sans jet de mousse.
-  const SANS_GIVRE = new Set(['objets', 'lunettes']), SANS_MOUSSE = new Set(['eau']);
+  const SANS_GIVRE = new Set(['objets', 'lunettes', 'fruits']), SANS_MOUSSE = new Set(['eau']);
   const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
   const { modeles, objets } = await page.evaluate(() => ({ modeles: window.__studio.models, objets: window.__studio.objects.map((o) => [o.id, o.category]) }));
   const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ['&decor=salle', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
@@ -2400,7 +2400,7 @@ const canHelpers = () => {
           if (bin.charCodeAt(i) + bin.charCodeAt(i + 1) + bin.charCodeAt(i + 2) === 0) noirs++;
         }
         return { tiroirs, givre, givreCoupe, givreOk, miseAuPoint, mousse, boisson, couleurs: cols.size, noirsPct: +(100 * noirs / (bin.length / 4)).toFixed(2) };
-      // Interrupteur du givre partout sauf sur les objets du lab et les lunettes (parfums : présent, coupé à l'ouverture).
+      // Interrupteur du givre partout sauf sur les objets du lab, les lunettes et les fruits (parfums : présent, coupé à l'ouverture).
       }, !SANS_GIVRE.has(categorie));
     } catch (e) { r = { plantage: String(e.message ?? e).slice(0, 200) }; }
     const erreurs = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l));
@@ -2410,7 +2410,7 @@ const canHelpers = () => {
   }
   await browser.close();
   const rates = parScene.filter((s) => !s.ok);
-  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab et les lunettes (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
+  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab, les lunettes et les fruits (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
     rates.length === 0 && parScene.length >= 20, rates.length ? { echecs: rates, scenes: parScene.length } : { scenes: parScene.length, detail: parScene.map((s) => `${s.scene}:${s.couleurs}`) });
 }
 
@@ -2438,6 +2438,37 @@ const canHelpers = () => {
   const ok = nouvelles === 0 && apres.couleurs > 50 && (FXC_FALLBACK ? repli && !avant.ssr : avant.ssr && !repli);
   rec('S7', 'Repli des réflexions d’écran : sous FXC, l’étage est coupé au premier refus du shader, puis aucune erreur ; ailleurs, il reste actif sans erreur ; image non plate',
     ok, { fxc: FXC_FALLBACK, ssrApresChargement: avant.ssr, avertissementRepli: repli, erreursApres: nouvelles, couleurs: apres.couleurs });
+}
+
+// S8 — vue propre : H masque toute l'interface (barres, volets, barre Lab | Studio), le canevas garde sa place et sa taille ;
+// Échap ressort de la vue propre avant de fermer le tiroir resté ouvert ; le bouton de retour la quitte aussi ; H s'écrit dans un champ texte.
+{
+  const { browser, page, logs } = await open({ w: 480, h: 270, qs: '?nots&noloop', file: 'studio.html' });
+  const etat = () => page.evaluate(() => {
+    const vis = (s) => { const e = document.querySelector(s); return !!e && !e.hidden && getComputedStyle(e).display !== 'none'; };
+    return { propre: document.body.classList.contains('clean'), hud: vis('.hud'), live: vis('.live'), vue: vis('.viewbar'), pages: vis('.pages-nav'),
+      retour: vis('#unclean'), tiroir: !document.getElementById('opts').hidden };
+  });
+  const cadre = () => page.evaluate(() => { const r = document.querySelector('#canvas-host canvas').getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(); });
+  const n0 = logs.length;
+  await page.evaluate(() => document.getElementById('more').click());   // tiroir des options ouvert
+  const cadre0 = await cadre();
+  await page.keyboard.press('h');
+  const masque = await etat(); const cadre1 = await cadre();
+  await page.keyboard.press('Escape');
+  const echap = await etat();
+  await page.keyboard.press('h'); await page.click('#unclean');
+  const bouton = await etat();
+  // Champ « marque » du tiroir des options (toujours ouvert), montré d'office : il n'apparaît que pour les bouchons gravés.
+  await page.evaluate(() => { document.getElementById('g-brand').hidden = false; });
+  await page.focus('#o-brand'); await page.keyboard.press('h');
+  const champ = { ...(await etat()), texte: await page.$eval('#o-brand', (e) => e.value) };
+  await browser.close();
+  const erreurs = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l)).length;
+  const ok = masque.propre && !masque.hud && !masque.live && !masque.vue && !masque.pages && masque.retour && cadre0 === cadre1
+    && !echap.propre && echap.hud && echap.tiroir && !bouton.propre && bouton.hud && !champ.propre && /h$/.test(champ.texte) && erreurs === 0;
+  rec('S8', 'Vue propre : H masque l’interface sans déplacer l’image, Échap et le bouton la quittent (le tiroir ouvert reste ouvert), H s’écrit dans un champ texte',
+    ok, { masque, cadre: [cadre0, cadre1], echap, bouton, champ, erreurs });
 }
 
 // ------------------------------------------------------------------ Typographie en cartes volantes (C19)

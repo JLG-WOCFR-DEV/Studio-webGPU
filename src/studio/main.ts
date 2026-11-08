@@ -1748,6 +1748,34 @@ document.addEventListener('pointerdown', (e) => {
 wireSw.checked = S.wire;
 wireSw.addEventListener('change', () => { S.wire = wireSw.checked; saveState(); });
 
+// Vue propre : l'interface disparaît, l'image reste (capture d'écran, enregistrement). Touche H, case du menu ci-dessus ;
+// H, Échap ou le bouton « Afficher l'interface » la ramènent. Jamais gardée d'une visite à l'autre.
+const cleanSw = document.getElementById('o-clean') as HTMLInputElement;
+const uncleanBtn = document.getElementById('unclean') as HTMLButtonElement;
+let uncleanIdle = 0;
+function wakeUnclean(): void {
+  uncleanBtn.classList.remove('idle'); clearTimeout(uncleanIdle);
+  uncleanIdle = window.setTimeout(() => uncleanBtn.classList.add('idle'), 2000);
+}
+function setClean(on: boolean): void {
+  document.body.classList.toggle('clean', on);
+  cleanSw.checked = on; uncleanBtn.hidden = !on;
+  if (on) { showFpsMenu(false); wakeUnclean(); (document.activeElement as HTMLElement | null)?.blur?.(); }
+  else clearTimeout(uncleanIdle);
+}
+cleanSw.addEventListener('change', () => setClean(cleanSw.checked));
+uncleanBtn.addEventListener('click', () => { setClean(false); fpsEl.focus(); });
+document.addEventListener('pointermove', () => { if (!uncleanBtn.hidden) wakeUnclean(); }, { passive: true });
+// Phase de capture sur window : Échap ressort de la vue propre avant de fermer un volet devenu invisible.
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement).closest?.('input[type="text"], input[type="number"], textarea, select')) return;
+  const clean = document.body.classList.contains('clean');
+  if ((e.key === 'h' || e.key === 'H') && !e.repeat) setClean(!clean);
+  else if (e.key === 'Escape' && clean) setClean(false);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+}, true);
+
 // ---------------------------------------------------------------- manipulation directe
 const handlingBtn = document.getElementById('manipulate-btn') as HTMLButtonElement;
 const handlingHelp = document.getElementById('manipulate-help') as HTMLElement;
