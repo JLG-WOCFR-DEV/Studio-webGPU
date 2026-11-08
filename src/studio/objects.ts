@@ -28,16 +28,18 @@ import {
   perfumeJewelsGeometry,
 } from './perfume.js';
 import { engraveLadyTable, ladyButtonGeometry, ladyCapParts, ladyGlassGeometry, ladyInterior, type LadyInterior } from './lady.js';
+import { FRUIT_OBJECTS, createFruitScene, type FruitScene, type StudioFruitId } from './fruits.js';
 
 export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | 'biere-rousse' | 'biere-brune';
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
 export type StudioPerfumeId = 'parfum-for-her' | 'parfum-for-her-edp' | 'parfum-for-her-diamonds';
 export type StudioLadyId = 'lady-million' | 'lady-million-royal';
-export type StudioObjectId = 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId;
-export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums';
+export type StudioObjectId = 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | StudioFruitId;
+export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'fruits';
 
 /** Objets proposés, par catégorie, dans l'ordre des menus. */
 export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; category: StudioCategory }[] = [
+  ...FRUIT_OBJECTS.map(({ id, label }) => ({ id, label, category: 'fruits' as const })),
   { id: 'dragon', label: 'Dragon', category: 'objets' }, { id: 'boule', label: 'Boule', category: 'objets' },
   { id: 'cube', label: 'Cube', category: 'objets' }, { id: 'noeud', label: 'Nœud', category: 'objets' },
   { id: 'loupe', label: 'Loupe', category: 'objets' },
@@ -123,6 +125,8 @@ export interface StudioAim {
 }
 
 export interface StudioObject {
+  /** Fruits (diffusion sous la surface) : le verre de la scène est caché, `geometry` n'est qu'un repère. */
+  readonly fruit?: FruitScene;
   /** Intérieur d'un flacon (Lady Million) : cavité, jus et pompe, vus à travers le verre. */
   readonly interior?: LadyInterior;
   readonly id: StudioObjectId;
@@ -317,6 +321,13 @@ function loupeFrameGeometry(): BufferGeometry {
 
 /** Crée l'objet `id` (le dragon est chargé depuis `dragonUrl`). */
 export async function createStudioObject(id: StudioObjectId, dragonUrl: string): Promise<StudioObject> {
+  if (id.startsWith('fruit-')) {
+    const fruit = await createFruitScene(id as StudioFruitId);
+    return {
+      id, fruit, geometry: new SphereGeometry(0.01, 6, 4), y: 0, rotationY: 0, wrapU: false, credit: null, orbit: fruit.orbit, height: fruit.height,
+      background: '#2b2622', plate: 'bois',
+    };
+  }
   switch (id) {
     case 'dragon': {
       // Longueur 1,1 : à peu près la place de la bouteille vue de face, pattes sur le socle.
@@ -411,7 +422,7 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
       };
     }
     default: {
-      const b = BEERS[id];
+      const b = BEERS[id as StudioBeerId];
       return {
         id, geometry: tulipGeometry(), y: 0, rotationY: 0, wrapU: true, credit: null, orbit: 2.0,
         // Verre de 0,74 unité : cadre des caustiques de ±1 centré à mi-hauteur (au lieu du ±2,6 du studio).

@@ -411,6 +411,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   const obj = opts.object ?? null;
   /** Canette (catégorie « Canettes ») : le verre de la scène devient les glaçons du bac (caché sans bac). */
   const CAN = obj?.can ?? null;
+  /** Fruits : maillages à eux, verre caché, pas de caustiques. */
+  const FRUIT = obj?.fruit ?? null;
   /** Fond du cyclorama du décor « studio » (couleur d'origine de setDecorColor). */
   const studioBackground = obj?.background ?? SET.background;
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
@@ -491,7 +493,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   glassMesh.position.set(0, stage.socleTop + (CAN ? 0 : obj?.y ?? 0), 0);
   glassMesh.rotation.y = CAN ? 0 : obj?.rotationY ?? 0;
   glassMesh.userData.wrapU = obj ? obj.wrapU : true;
-  glassMesh.visible = !CAN || CAN.tray !== null;
+  glassMesh.visible = !FRUIT && (!CAN || CAN.tray !== null);
   root.add(glassMesh);
   if (CAN) {
     // Glace : ior 1,31, dispersion faible, légère teinte bleutée dans l'épaisseur, flou interne (glace trouble au cœur)
@@ -540,7 +542,23 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: obj?.interior ? 1 : 0.75, backsideResolutionScale: obj?.interior ? 1 : 0.5 });
   caustics.addSource(glassMesh);
   // Canette sans bac : pas de verre visible, pas de caustiques.
-  if (CAN && !CAN.tray) caustics.enabled = false;
+  if ((CAN && !CAN.tray) || FRUIT) caustics.enabled = false;
+  if (FRUIT) {
+    root.add(FRUIT.group);
+    scene.add(FRUIT.back, FRUIT.back.target);
+    FRUIT.attach(stage.environment, key, () => scene.environmentIntensity);
+    // Pas de disque de rétroéclairage sous une planche ; carte du soleil resserrée : 0,8 mm par texel au lieu de 1,6, et
+    // un décalage de normale de 5 mm laisserait la lumière passer entre les drupes.
+    stage.backlight.disk.visible = false;
+    stage.backlight.light.visible = false;
+    const k = key.shadow.camera;
+    k.left = -1.6; k.right = 1.6; k.top = 1.6; k.bottom = -1.6;
+    k.updateProjectionMatrix();
+    key.shadow.normalBias = 0.004; key.shadow.bias = -0.0003;
+    key.shadow.needsUpdate = true;
+  }
+  /** Ouverture de la profondeur de champ : celle du studio floute tout à la distance d'un plan rapproché. */
+  const dofAperture = FRUIT ? 0.14 : SET.dof.aperture;
 
   const seal = bottle.capKind === 'surbouchage';
   const capMat = seal
@@ -804,13 +822,15 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   }
 
   // Pipeline d'image (C16) : scène en MRT, réflexions d'écran, TRAA, profondeur de champ, bloom, AgX/ACES.
-  const image = new ImagePipeline(renderer, scene, camera);
+  // Cible `sss` : 40 octets par échantillon. Sous cette limite (mobiles), le rendu garde tout sauf le flou d'écran.
+  const attachmentBytes = (renderer.backend as unknown as { device?: { limits?: { maxColorAttachmentBytesPerSample?: number } } }).device?.limits?.maxColorAttachmentBytesPerSample ?? 32;
+  const image = new ImagePipeline(renderer, scene, camera, FRUIT && attachmentBytes >= 40 ? FRUIT.stage : null);
   image.configure({ ...SET.image, ssr: opts.ssr ?? SET.image.ssr });
   image.bloomStrength.value = SET.bloom.strength;
   image.bloomThreshold.value = SET.bloom.threshold;
   // Profondeur de champ : ouverture et transition modérées. À l'ouverture du lab (4) et à 1 à 2 m de la cible, le disque
   // de flou couvre toute l'image (mesuré : image plate).
-  image.dofAperture.value = SET.dof.aperture;
+  image.dofAperture.value = dofAperture;
   image.dofFocalLength.value = SET.dof.focalLength;
 
   // Ordonnanceur : ombres et caustiques ne sont recalculées que si la scène a changé (ou tant qu'elles convergent).
@@ -887,6 +907,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       bubbles.setView(camera.position, pxPerMetre);
       // Mousse détaillée : la lumière principale (direction, teinte, intensité relative à celle du décor).
       glass.setFoamLight(key.position.clone().sub(key.target.position), key.color.clone().multiplyScalar(key.intensity / SET.sun.intensity));
+      FRUIT?.update(renderer);
       if (dt <= 0) return;
       wet.setLight(key.position);
       ice?.setLightDirection(key.position);
@@ -922,6 +943,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     },
     dispose() {
       image.dispose();
+      FRUIT?.dispose();
       decorSet?.dispose();
       ice?.dispose();
       wet.dispose();

@@ -10,10 +10,10 @@
 // projection décalée de offset/taille du drawing buffer → UV (y vers le bas) : Δ = ((0,5 − jx)/W, (0,5 − jy)/H).
 // Le décalage vient de la projection (P02, P12) : constant sur l'écran, donc une seule valeur par frame.
 // `i` = `_jitterIndex` de la TRAA (API interne, lue à l'instant du rendu ; incrémentée après le rendu).
-import { RenderPipeline, Vector2, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type Object3D } from 'three/webgpu';
+import { RenderPipeline, Vector2, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type NodeBuilder, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
-  uv, vec2, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture,
+  uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture, Fn,
 } from 'three/tsl';
 import { traa } from '../../vendor/r188/TRAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
@@ -24,6 +24,7 @@ import { CameraLens, lensBokeh, lensOptics } from './lens.js';
 import { lensDirt } from 'three/addons/tsl/display/lensDirt.js';
 import { createLensDirtTexture } from './lensDirtTexture.js';
 import { motionBlur } from '../../vendor/r188/MotionBlur.js';
+import { subsurfaceAlbedo, type SubsurfaceStage } from './subsurface.js';
 
 /**
  * Flou de mouvement (C19) : moyenne de `n` échantillons répartis de −½ à +½ de la vélocité (UV), centrée sur le pixel.
@@ -111,16 +112,26 @@ export class ImagePipeline {
   private owned: Disposable[] = [];
   private readonly size = new Vector2();
 
-  constructor(private readonly renderer: WebGPURenderer, private readonly scene: Scene, private readonly camera: Camera) {
+  /**
+   * `subsurface` : diffusion d'écran (subsurface.ts). Ajoute la cible `sss` à la passe de scène, soit 40 octets par
+   * échantillon : le device doit avoir demandé `maxColorAttachmentBytesPerSample` (32 par défaut en WebGPU).
+   */
+  constructor(private readonly renderer: WebGPURenderer, private readonly scene: Scene, private readonly camera: Camera,
+    readonly subsurface: SubsurfaceStage | null = null) {
     this.scenePass = pass(scene, camera);
     // Normale et métal/rugosité en HalfFloat (format par défaut de PassNode) : pas d'encodage RG16.
-    this.scenePass.setMRT(mrt({
+    const targets = mrt({
       output,
-      normal: vec4(normalView, 1.0),
-      velocity,
+      // Matériaux diffusants : leur couleur diffuse dans les canaux libres (normale.a, vitesse.zw), relue par l'étage `sss`.
+      normal: subsurface ? Fn(([], builder: NodeBuilder) => vec4(normalView, builder.material.userData.sssOutput ? subsurfaceAlbedo().r : float(1)))() : vec4(normalView, 1.0),
+      velocity: subsurface ? Fn(([], builder: NodeBuilder) => builder.material.userData.sssOutput ? vec4((velocity as unknown as Node<'vec4'>).xy, subsurfaceAlbedo().gb) : velocity)() : velocity,
       // b : vernis (clearcoat) pour coatSSR ; canal sans autre lecteur.
       metalrough: vec4(materialMetalness, materialRoughness, materialClearcoat, 1.0),
-    }));
+      // Diffus et identifiant des matériaux diffusants ; rien ailleurs (alpha 0 : pixel ignoré par l'étage).
+      ...(subsurface ? { sss: Fn(([], builder: NodeBuilder) => (builder.material.userData.sssOutput as Node<'vec4'> | undefined) ?? vec4(0))() } : {}),
+    });
+    if (subsurface) targets.setClearColor('sss', 0, 0);
+    this.scenePass.setMRT(targets);
     this.pipeline = new RenderPipeline(renderer, vec4(0.0, 0.0, 1.0, 1.0));
   }
 
@@ -214,6 +225,13 @@ export class ImagePipeline {
       node = color.add(s.rgb);
     }
 
+    // Diffusion sous la surface : avant la TRAA, qui moyenne son motif tournant.
+    if (this.subsurface) {
+      const n = sp.getTextureNode('normal') as unknown as { sample(p: unknown): Node<'vec4'> };
+      const v = sp.getTextureNode('velocity') as unknown as { sample(p: unknown): Node<'vec4'> };
+      node = this.subsurface.node(node, sp.getTextureNode('sss'), depth, this.camera, (p) => vec3(n.sample(p).a, v.sample(p).zw)) as Node<'vec4'>;
+    }
+
     // Bokeh de l'objectif avant la TRAA : la rotation des échantillons change à chaque frame, la TRAA en lisse le bruit.
     if (f.lens) node = lensBokeh(node, sp.getViewZNode(), this.lens.u);
 
@@ -293,6 +311,7 @@ export class ImagePipeline {
    */
   render(): void {
     if (!this.flags) this.configure(IMAGE_FLAGS_OFF);
+    this.subsurface?.tick();
     // Une frame par rendu. PassNode (updateBefore de type FRAME) ne refait la passe de scène qu'une fois par frameId, et
     // frameId n'avance qu'avec la boucle interne du renderer (requestAnimationFrame). Deux rendus dans le même tick
     // (tests, captures, préchauffage) relisaient l'image précédente, selon la charge du GPU (T72 instable, première image

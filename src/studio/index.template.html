@@ -389,6 +389,7 @@
     <symbol id="i-bieres" viewBox="0 0 24 24"><path d="M5.5 4h13L17 20.2a1 1 0 0 1-1 .8H8a1 1 0 0 1-1-.8z"/><path d="M6 8.5h12"/><path d="M10 12.5v4M13.5 11.5v2"/></symbol>
     <symbol id="i-canettes" viewBox="0 0 24 24"><path d="M7 5.5C7 4.1 9.2 3 12 3s5 1.1 5 2.5v13c0 1.4-2.2 2.5-5 2.5s-5-1.1-5-2.5z"/><path d="M7 5.5C7 6.9 9.2 8 12 8s5-1.1 5-2.5M7 17c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5"/></symbol>
     <symbol id="i-parfums" viewBox="0 0 24 24"><path d="M9.5 2.5h5v4h-5z"/><path d="M6 10a2.5 2.5 0 0 1 2.5-2.5h7A2.5 2.5 0 0 1 18 10v8.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 18.5z"/><path d="M9 11.5v6"/></symbol>
+    <symbol id="i-fruits" viewBox="0 0 24 24"><circle cx="9" cy="15" r="4.5"/><circle cx="16" cy="13" r="4.5"/><path d="M12 9c0-3 1-5 4-6M12 9c-2-2-4-2-6-1"/></symbol>
     <symbol id="i-objets" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
     <symbol id="i-lumiere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
     <symbol id="i-graphismes" viewBox="0 0 24 24"><path d="M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1"/><circle cx="15" cy="6.5" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17.5" r="2"/></symbol>
@@ -482,6 +483,18 @@
   </div>
   <!-- Tiroir « Scène » (icône de la barre de vue) : environnement de l'objet, décor et plaque du socle. -->
   <div class="opts" id="scene-opts" hidden>
+    <div class="grp" id="g-fruit" hidden>
+      <div class="l-head"><h2>Diffusion sous la surface</h2><input id="c-fruit-enabled" type="checkbox" checked aria-label="Activer la diffusion sous la surface"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-diffusion">Rayon de diffusion</label><output id="v-fruit-diffusion" for="c-fruit-diffusion">1,00 ×</output></div>
+        <input class="rng" id="c-fruit-diffusion" type="range" min="0" max="3" step="0.01" value="1" aria-describedby="fruit-note"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-translucency">Translucidité</label><output id="v-fruit-translucency" for="c-fruit-translucency">1,00 ×</output></div>
+        <input class="rng" id="c-fruit-translucency" type="range" min="0" max="3" step="0.01" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-backlight">Contre-jour</label><output id="v-fruit-backlight" for="c-fruit-backlight">3,2</output></div>
+        <input class="rng" id="c-fruit-backlight" type="range" min="0" max="8" step="0.1" value="3.2"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-backAzimuth">Direction du contre-jour</label><output id="v-fruit-backAzimuth" for="c-fruit-backAzimuth">160°</output></div>
+        <input class="rng" id="c-fruit-backAzimuth" type="range" min="-180" max="180" step="1" value="160"></div>
+      <p class="note" id="fruit-note">La lumière entre dans le fruit, s’y diffuse et ressort plus loin. Décochez la case pour comparer avec une peau opaque. Réglages conservés dans l’adresse.</p>
+    </div>
     <div class="grp"><h2 id="h-decor">Décor</h2><div class="cards two" id="p-decor" role="group" aria-labelledby="h-decor"></div><select id="o-decor" hidden></select></div>
     <div class="grp" id="g-decor-color" hidden><div class="l-head"><h2><label for="o-decor-color">Couleur du décor</label></h2>
       <span class="decor-color"><input class="clr" type="color" id="o-decor-color" value="#c9ab7c"><button class="btn" type="button" id="o-decor-color-reset">D'origine</button></span></div></div>

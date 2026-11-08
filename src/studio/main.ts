@@ -22,6 +22,8 @@ import {
 import { LENSES } from '../render/lens.js';
 import { createFreeCamera, FREE_CAMERA_HELP } from '../render/freeCamera.js';
 import { STUDIO_OBJECTS, createStudioObject, type StudioObject, type StudioObjectId } from './objects.js';
+import { FRUIT_DEFAULTS } from './fruits.js';
+import { burleyCdf, burleyInverseCdf, burleyProfile, burleyTransmittance } from '../render/subsurface.js';
 import { DECORS, decorDef, type DecorId } from './decor.js';
 import { exportSceneEXR, downloadEXR, type EXRCompression } from '../render/exportEXR.js';
 import { ObjectManipulation } from './manipulation.js';
@@ -101,7 +103,10 @@ function fail(msg: string): never {
 if (!('gpu' in navigator)) fail(boot.noWebGPU);
 
 // Pas de MSAA du canevas : le pipeline d'image (TRAA, copies de profondeur) l'exige.
-const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: !qs.has('nots') });
+// Fruits : une cible de plus dans la passe de scène (diffusion sous la surface), au-delà des 32 octets par défaut.
+const fruitLimits: Record<string, number> = qs.get('objet')?.startsWith('fruit-') && ((await navigator.gpu?.requestAdapter())?.limits.maxColorAttachmentBytesPerSample ?? 0) >= 40
+  ? { maxColorAttachmentBytesPerSample: 40 } : {};
+const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: !qs.has('nots'), requiredLimits: fruitLimits.maxColorAttachmentBytesPerSample ? fruitLimits : undefined });
 try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
 if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Ce navigateur n’a pas pu activer WebGPU sur cet appareil. Vérifiez qu’il est à jour et que l’accélération matérielle est activée.');
 {
@@ -167,7 +172,7 @@ const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
 });
 // Construct before asynchronous panel setup: the existing pop-button timer can run during asset loading.
 const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
-  () => !pt.active && !exrBusy && !S.free);
+  () => !object?.fruit && !pt.active && !exrBusy && !S.free);
 /** Haut de l'objet au-dessus du socle, capot compris (tour de la chorégraphie). */
 const objectHeight = object
   ? object.height ?? Math.max(...[object.geometry, object.cap?.geometry].filter((g) => !!g).map((g) => (g!.computeBoundingBox(), g!.boundingBox!.max.y))) + object.y
@@ -176,7 +181,7 @@ const objectHeight = object
  * Parfum et objet du lab : à température ambiante, ni buée ni givre tant que l'interrupteur du givre est coupé (sans
  * buée, ni gouttes ni coulures, donc pas de flaque au pied). L'objet du lab n'a pas d'interrupteur : toujours sec.
  */
-const ROOM_TEMP = ['parfums', 'objets'].includes(STUDIO_OBJECTS.find((o) => o.id === object?.id)?.category ?? '');
+const ROOM_TEMP = ['parfums', 'objets', 'fruits'].includes(STUDIO_OBJECTS.find((o) => o.id === object?.id)?.category ?? '');
 
 // ---------------------------------------------------------------- réglages en direct
 // État du panneau, lu dans l'adresse (givre, co2, retro, lum, dir, teinte, amb, buee, gouttes, plaque) et réécrit à
@@ -196,7 +201,8 @@ const FROST_DEFAULT = qs.has('c18') ? settings.frost : 0;
 const NATIVE_DPR = Math.min(window.devicePixelRatio, 2);
 const S = {
   frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', 1, 0.25, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
-  light: num('lum', 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', 1, 0, 2),
+  // Fruits : ambiance et soleil baissés, le contre-jour et la lumière qui traverse les fruits portent l'image.
+  light: num('lum', object?.fruit ? 0.6 : 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', object?.fruit ? 0.55 : 1, 0, 2),
   fog: qs.get('buee') !== '0', drops: qs.get('gouttes') !== '0',
   /** Taille des gouttes (échelle `scale` de la surface mouillée) : curseur de la bande et du panneau Moteur. */
   dropScale: num('gouttes-taille', settings.wet.scale, 0.5, 6),
@@ -788,7 +794,7 @@ if (S.free) showNavHint(6000);
 // bouteille).
 const category = STUDIO_OBJECTS.find((o) => o.id === bs.object?.id)?.category ?? 'bouteilles';
 const catSel = document.getElementById('o-cat') as HTMLSelectElement;
-const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['objets', 'Objets du lab']] as const;
+const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['fruits', 'Fruits'], ['objets', 'Objets du lab']] as const;
 for (const [id, label] of CATEGORIES) catSel.add(new Option(label, id, false, id === category));
 const modelSel = document.getElementById('o-model') as HTMLSelectElement;
 if (bs.object) for (const o of STUDIO_OBJECTS.filter((x) => x.category === category)) modelSel.add(new Option(o.label, o.id, false, o.id === bs.object.id));
@@ -821,7 +827,7 @@ if (bs.hasIce) (document.getElementById('g-melt') as HTMLElement).style.display 
 // Givre : sur ce qui sort du frigo (bouteilles, bières, canettes). Parfum : coupé par défaut (un flacon ne sort pas du
 // frigo), mais l'interrupteur reste là pour l'allumer (?givre=… le garde). Objet du lab : ni givre ni CO₂, la bande
 // n'a plus de curseur.
-if (category === 'objets') {
+if (category === 'objets' || category === 'fruits') {
   S.frost = 0;
   frostSw.closest<HTMLElement>('.ctl')!.style.display = 'none';
   (document.querySelector('.live .ctls') as HTMLElement).style.display = 'none';
@@ -885,6 +891,42 @@ if (bs.decorDefaultColor) {
   decorColorReset.addEventListener('click', () => {
     bs.setDecorColor(null); decorColorIn.value = bs.decorDefaultColor!; setColorParam(null);
   });
+}
+// Fruits : diffusion, translucidité et contre-jour, sans recompilation (uniforms). État dans l'adresse.
+const fruitGrp = document.getElementById('g-fruit') as HTMLElement;
+const fruit = bs.object?.fruit ?? null;
+fruitGrp.hidden = !fruit;
+if (fruit) {
+  const C = fruit.controls;
+  const sliders = [
+    ['diffusion', 'sssr', 0, 3, (v: number) => `${v.toFixed(2).replace('.', ',')} ×`],
+    ['translucency', 'ssst', 0, 3, (v: number) => `${v.toFixed(2).replace('.', ',')} ×`],
+    ['backlight', 'cj', 0, 8, (v: number) => v.toFixed(1).replace('.', ',')],
+    ['backAzimuth', 'cja', -180, 180, (v: number) => `${Math.round(v)}°`],
+  ] as const;
+  const url = (): void => {
+    const u = new URL(location.href);
+    for (const [key, param] of sliders) { if (C[key] === FRUIT_DEFAULTS[key]) u.searchParams.delete(param); else u.searchParams.set(param, String(C[key])); }
+    if (C.enabled) u.searchParams.delete('sss'); else u.searchParams.set('sss', '0');
+    history.replaceState(null, '', u);
+  };
+  const paint = (key: typeof sliders[number][0], fmt: (v: number) => string): void => {
+    (document.getElementById(`c-fruit-${key}`) as HTMLInputElement).value = String(C[key]);
+    (document.getElementById(`v-fruit-${key}`) as HTMLOutputElement).textContent = fmt(C[key]);
+  };
+  for (const [key, param, lo, hi, fmt] of sliders) {
+    C[key] = num(param, FRUIT_DEFAULTS[key], lo, hi);
+    paint(key, fmt);
+    document.getElementById(`c-fruit-${key}`)!.addEventListener('input', (e) => {
+      C[key] = Number((e.target as HTMLInputElement).value);
+      paint(key, fmt); fruit.apply(); url(); suspend();
+    });
+  }
+  const sw = document.getElementById('c-fruit-enabled') as HTMLInputElement;
+  C.enabled = qs.get('sss') !== '0';
+  sw.checked = C.enabled;
+  sw.addEventListener('change', () => { C.enabled = sw.checked; fruit.apply(); url(); suspend(); });
+  fruit.apply();
 }
 // Marque gravée sur le bouchon (flacons) : ?marque=…, « rabanne » par défaut ; redessinée à la frappe.
 const brandGrp = document.getElementById('g-brand') as HTMLElement;
@@ -1779,6 +1821,8 @@ if (!qs.has('noloop')) renderer.setAnimationLoop(loop);
 // ============================================================================ API de test et capture (temps simulé)
 const ctx = {
   renderer, scene, camera, controls, bs, shots: SHOTS, manipulation, lightmap, selectRenderer,
+  /** Profil de Burley (tests de la diffusion sous la surface). */
+  burley: { cdf: burleyCdf, inverseCdf: burleyInverseCdf, profile: burleyProfile, transmittance: burleyTransmittance },
   /** Lancer de rayons mutracer (moteur de rendu du volet Graphismes). */
   pt,
   captureEXR,

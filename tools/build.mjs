@@ -93,6 +93,8 @@ console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');
 // Textures de la plaque (Poly Haven, CC0) : chargées par la page Studio à la demande (src/studio/plates.ts).
 fs.mkdirSync('dist/plaques', { recursive: true });
 for (const f of fs.readdirSync('assets/plaques')) if (f.endsWith('.jpg')) fs.copyFileSync(`assets/plaques/${f}`, `dist/plaques/${f}`);
+// Scans de fruits et planche (Poly Haven, CC0) : chargés seulement par la catégorie « Fruits » (src/studio/fruits.ts).
+fs.cpSync('assets/fruits', 'dist/fruits', { recursive: true });
 
 // Page typographie en cartes volantes (C19) → dist/type.html (three local, tests et captures) et dist/type-artifact.html (CDN).
 // Polices Google chargées à l'exécution (balise <link> du modèle) : aucun fichier de police dans le dépôt.

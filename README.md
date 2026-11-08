@@ -1078,6 +1078,68 @@ couvercle en cuvette), languette extrudée et rivet.
 | T89 condensation sur le métal (givre 0,6, 30 s) : image changée, buée et gouttes masquables puis rendues, coulures et flaque | PASS, \|ΔY\| mouillé 21,4 (bruit 3,4), sans buée 16,1, sans gouttes 10,9, retour 0,02 % ; 13 coulures, flaque 10,9 |
 | T90 dans le bac : coulures émises, flaque vide | PASS, 15 coulures, flaque 0 |
 
+### Fruits : diffusion sous la surface (`src/render/subsurface.ts`, `src/studio/fruits.ts`)
+
+Catégorie « Fruits » (`?objet=fruit-nature-morte|fruit-raisin-blanc|fruit-raisin-noir|fruit-framboises|fruit-groseilles|fruit-scans`).
+Le point de départ est la note PRMan « Subsurface scattering » : diffusion de Jensen 2001, bake en nuage de points,
+`ptfilter`, puis brick map. Ici, tout se calcule à chaque image avec les méthodes de production actuelles :
+
+- **Profil** : diffusion normalisée de Burley (Christensen et Burley 2015) au lieu du dipôle. Paramètres : albédo et
+  libre parcours moyen par canal, ceux de la note et d'OpenPBR (`FRUIT_PROFILES`). Pomme : Jensen 2001 (1/σtr =
+  6,96 / 6,6 / 1,89 mm) ; autres fruits : valeurs estimées, réglées sur le lancer de rayons.
+- **Diffusion en espace écran** (Golubev 2018, méthode de HDRP) : les matériaux `SubsurfaceMaterial` écrivent leur
+  diffus (direct, indirect, transmis) dans une 5ᵉ cible de la passe de scène (`sss`, rgba16f, alpha = profil + hachage
+  du grain). L'étage, placé avant la TRAA, rééchantillonne ce diffus en 21 points selon la CDF inverse du profil
+  (disque de Fibonacci tourné à chaque image) et le remplace : `output + flou − diffus`. Un grain ne déborde pas sur
+  son voisin (comparaison des hachages).
+- **Texture après diffusion** (« post-scatter » de HDRP) : la cible `sss` garde l'éclairement (diffus ÷ couleur de la
+  surface) ; l'étage floute l'éclairement puis le remultiplie par la couleur nette du pixel, transmise dans les canaux
+  libres des cibles normale (a) et vitesse (zw). Le pigment est dans la peau : pores du citron, points de la pomme,
+  bosses du litchi, pruine et stries restent nets ; seule la lumière s'étale. Avant, la pomme virait à l'orange et
+  les scans perdaient leur grain dès que la diffusion s'activait. Sur les scans, la peau filtre aussi la lumière
+  transmise (`filter`) : une pomme rouge reste rouge en contre-jour.
+- **Pépins vus à travers la pulpe** : le rayon de vue, réfracté par la peau (n = 1,34), croise les pépins du grain ;
+  la couleur s'assombrit en tache floue (groseilles, raisin blanc).
+- **Transmission par l'épaisseur** (Jimenez 2010, forme fermée de HDRP, T(t) = A/4 (e^(−t/d) + 3 e^(−t/3d))) : `t` est
+  lu sur des cartes de profondeur 2048² serrées autour des fruits, une par lumière (soleil et contre-jour), refaites
+  seulement quand une lumière tourne. Au-delà de l'épaisseur du fruit, la distance ne compte qu'à 22 % (air entre les
+  grains). Les pépins (deux par grain de raisin et de groseille, un par drupe) arrêtent la lumière sur ce rayon.
+  L'ambiance traverse aussi le fruit, d'après son épaisseur précalculée.
+- **Occlusion par sommet** : rayons contre les sphères des fruits et le plan de la planche, calculés au chargement
+  (0,3 s par grappe, 2,4 s pour la nature morte, framboises surtout), avec un rebond coloré dans les creux.
+- **Lancer de rayons** : Mutracer reçoit les mêmes profils (`subsurfaceWeight`, `subsurfaceRadius`, `subsurfaceRadiusScale`)
+  et fait une vraie marche aléatoire dans le volume. C'est la référence (`SHOTS_PT=512 node tools/fruits-shot.mjs …`).
+
+Fruits générés : grappes tassées autour de leur rafle, avec pédicelles, pruine en plaques (voile mat bleuté) et point
+pistillaire ; framboises en drupes sur réceptacle creux, avec style et duvet ; groseilles à stries et calice ; feuilles
+de vigne à cinq lobes (carte de nervures dessinée au chargement, paroi mince). Scans Poly Haven CC0 (pomme, poires,
+citron, citron vert, litchi, planche) : `assets/fruits/CREDITS.md`.
+
+Panneau « Diffusion sous la surface » : interrupteur (comparaison), rayon de diffusion, translucidité, contre-jour et
+sa direction ; uniforms seulement, état dans l'adresse (`sss`, `sssr`, `ssst`, `cj`, `cja`). La cible `sss` demande
+`maxColorAttachmentBytesPerSample` ≥ 40 : en dessous, la page garde tout sauf le flou d'écran.
+
+- **Construire et tester** (page isolée, serveur `studio-fruits`, port 5380) : `node tools/build-fruits.mjs`, puis
+  `node tools/tests-fruits.mjs` (F1–F7 : profil, six scènes, interrupteur, curseurs, occlusion, Mutracer, détail des
+  scans gardé sous le flou).
+- **Capturer** : `node tools/fruits-shot.mjs <objet> <png> [cam=x,y,z,tx,ty,tz] [paramètres]` ; `PERF=1` mesure le coût ;
+  `node tools/fruits-compare.mjs a.png b.png sortie.png` assemble la planche de comparaison et l'écart.
+
+| Mesure (RTX 4080, Chrome, `PW_GPU=1`) | Résultat |
+|---|---|
+| F1–F7 | 12/12 PASS |
+| Coût de la diffusion et de la transmission, nature morte en 1920×1080 | 7,82 ms par image contre 7,25 ms coupée (+0,57 ms) ; après la texture post-diffusion : 7,78 contre 7,83 ms, écart dans le bruit |
+| Détail des scans, avec/sans diffusion (écart entre pixels voisins sur les fruits) | 0,69 quand le flou portait la couleur, 0,83 après (F7 exige 0,77) |
+| Groseilles en gros plan, temps réel et Mutracer 256 spp | rouge des grains 93 à 134 contre 68 à 147 ; transmission des groseilles réglée à 0,5 sur cette référence (`shots/fruits/v6-close.png`, `v4-gros-close-pt.png`) |
+| Raisin blanc, avec/sans diffusion | 48 % des pixels changés, écart moyen 25 niveaux (`shots/fruits/ab-blanc.png`) |
+| Temps réel et Mutracer 512 spp, raisin blanc | mêmes teintes ; la référence est plus claire (lumière d'un grain à l'autre, éclairage général du lancer de rayons) (`shots/fruits/rt-pt-blanc.png`) |
+| Bouteille, Lady Million, canette, dragon sur la même page | chargés sans erreur, sans cible `sss` |
+
+Limites : un seul hachage par grain, donc deux fruits qui se touchent dans le même profil ne mélangent jamais leur
+lumière ; flou en plan d'écran (sur une face rasante, le rayon est surestimé) ; pruine et stries absentes du lancer de
+rayons (couleur par sommet seulement) ; occlusion fixe, fruits non manipulables ; les textures du citron et des poires
+sont photographiées ternes et corrigées par une teinte (`tint` des scans), pas mesurées.
+
 ### Objectifs photo (C21, `src/render/lens.ts`)
 
 Bouton **« Caméra »** (en-tête du panneau) : active le mode caméra et ouvre son tiroir, avec sept objectifs plein format

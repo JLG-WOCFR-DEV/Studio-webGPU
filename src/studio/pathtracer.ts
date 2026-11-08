@@ -26,7 +26,7 @@ import { plateLook, type PlateId } from './plates.js';
 import { LIGHT_BOXES, PLATE_NORMAL_SCALE, type EnvBox, type PlateLook } from './stage.js';
 
 type MT = typeof import('@meimu/mutracer');
-type OpenPBR = InstanceType<MT['OpenPBRMaterial']>;
+export type OpenPBR = InstanceType<MT['OpenPBRMaterial']>;
 type MTTexture = InstanceType<MT['Texture']>;
 type RGB = [number, number, number];
 
@@ -390,6 +390,10 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.layers.mask === 1 << CLEAN_CAPTURE_LAYER || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
         else if (mat === glass) { if (bottleMode) skip.add(mat); else roles.set(mat, (m) => glassLook(m, glass.roughness)); }
+        else if (mat.userData.subsurfaceLook) roles.set(mat, (m) => {   // fruits : profil de diffusion, mêmes paramètres que le temps réel
+          fromNode(mat)(m);
+          (mat.userData.subsurfaceLook as (o: OpenPBR, tex: (t: Texture, srgb: boolean) => MTTexture) => void)(m, texOf);
+        });
         else if (mat.userData.reliefNormals) roles.set(mat, (m) => {   // relief gravé (bouton du flacon Lady Million)
           fromNode(mat)(m);
           m.normalMap = texOf((mat.userData.reliefNormals as () => Texture)(), false);
