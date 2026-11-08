@@ -4,6 +4,8 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "test:eyewear": "node tools/run-tests.mjs tools/tests-eyewear.mjs",
+    "export:eyewear": "node tools/export-eyewear.mjs",
     "typecheck": "tsc -p .",
     "build": "node tools/build.mjs",
     "serve": "node tools/serve.mjs .",

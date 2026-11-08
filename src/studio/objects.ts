@@ -28,17 +28,19 @@ import {
   perfumeJewelsGeometry,
 } from './perfume.js';
 import { engraveLadyTable, ladyButtonGeometry, ladyCapParts, ladyGlassGeometry, ladyInterior, type LadyInterior } from './lady.js';
+import { EYEWEAR, createEyewear, type EyewearId } from './eyewear.js';
 import { FRUIT_OBJECTS, createFruitScene, type FruitScene, type StudioFruitId } from './fruits.js';
 
 export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | 'biere-rousse' | 'biere-brune';
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
 export type StudioPerfumeId = 'parfum-for-her' | 'parfum-for-her-edp' | 'parfum-for-her-diamonds';
 export type StudioLadyId = 'lady-million' | 'lady-million-royal';
-export type StudioObjectId = 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | StudioFruitId;
-export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'fruits';
+export type StudioObjectId = 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId;
+export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'lunettes' | 'fruits';
 
 /** Objets proposés, par catégorie, dans l'ordre des menus. */
 export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; category: StudioCategory }[] = [
+  ...EYEWEAR.map(({id,label}) => ({id,label,category:'lunettes' as const})),
   ...FRUIT_OBJECTS.map(({ id, label }) => ({ id, label, category: 'fruits' as const })),
   { id: 'dragon', label: 'Dragon', category: 'objets' }, { id: 'boule', label: 'Boule', category: 'objets' },
   { id: 'cube', label: 'Cube', category: 'objets' }, { id: 'noeud', label: 'Nœud', category: 'objets' },
@@ -125,6 +127,7 @@ export interface StudioAim {
 }
 
 export interface StudioObject {
+  readonly eyewear?: { readonly bronze: boolean; readonly lens?: 'blue' | 'bronze' | 'lava' };
   /** Fruits (diffusion sous la surface) : le verre de la scène est caché, `geometry` n'est qu'un repère. */
   readonly fruit?: FruitScene;
   /** Intérieur d'un flacon (Lady Million) : cavité, jus et pompe, vus à travers le verre. */
@@ -329,6 +332,8 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
     };
   }
   switch (id) {
+    case 'maui-hookipa-ultra-g': case 'maui-puali': case 'maui-hookipa': case 'maui-mavericks':
+      return createEyewear(id);
     case 'dragon': {
       // Longueur 1,1 : à peu près la place de la bouteille vue de face, pattes sur le socle.
       const raw = await loadDragon(dragonUrl, 1.1);

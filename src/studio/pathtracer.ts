@@ -319,6 +319,12 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
     const glassLook = (m: OpenPBR, roughness: number): void => {
       m.baseColor = [1, 1, 1];
       m.transmissionWeight = 1;
+      if (bs.object?.eyewear) {
+        m.baseColor = rgb(glass.color);
+        // OpenPBR fallback for the coloured dielectric coating (the TSL angular node is not portable).
+        m.baseMetalness = bs.object.eyewear.bronze ? 0 : .78;
+        m.transmissionWeight = bs.object.eyewear.bronze ? U.transmission.value as number : .28;
+      }
       m.specularIor = glass.ior;
       m.specularRoughness = roughness;
       const absorb = (U.attenuationEnabled.value as number) > 0.5;

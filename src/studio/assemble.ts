@@ -30,6 +30,7 @@ import { LayerLabel, type Layer } from './layers.js';
 import { createCanMaterials, createTrayMaterial, trayInner, type CanMaterials } from './can.js';
 import { IceLook } from './ice.js';
 import { createJewelMaterial } from './perfume.js';
+import { applyEyewearLensLook, createEyewearEnvironment } from './eyewear-materials.js';
 
 /**
  * Réglages d'ensemble de la page Studio. Ce sont des valeurs de la scène studio uniquement : le lab garde ses défauts.
@@ -501,6 +502,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   glassMesh.userData.wrapU = obj ? obj.wrapU : true;
   glassMesh.visible = !FRUIT && (!CAN || CAN.tray !== null);
   root.add(glassMesh);
+  const eyewearEnvironment = obj?.eyewear ? createEyewearEnvironment(renderer) : null;
   if (CAN) {
     // Glace : ior 1,31, dispersion faible, légère teinte bleutée dans l'épaisseur, flou interne (glace trouble au cœur)
     // et surface fondue un peu rugueuse.
@@ -699,6 +701,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
    * garde le graphe d'avant les finitions, et une finition nouvelle recompile une fois.
    */
   function drawLabel(first = false): void {
+    // Eyewear has no bottle label. Composing an invisible decal would replace its coating nodes.
+    if (obj?.eyewear) return;
     label = labelLayers.draw(layers);
     const D = glass.decalU, used = labelLayers.used;
     const finishKinds = { metal: used.has('metal'), fluo: used.has('fluo'), irid: used.has('irise'), holo: used.has('holo') };
@@ -733,11 +737,16 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     tab.name = 'canette.languette';
     tab.castShadow = true; tab.receiveShadow = true;
     canGroup.add(tab);
-  } else glass.setSurface({ ...wetIn, show: (wetIn.show ?? vec2(1, 1)).mul(attribute('aWet', 'float')) });
+  } else if (!obj?.eyewear) glass.setSurface({ ...wetIn, show: (wetIn.show ?? vec2(1, 1)).mul(attribute('aWet', 'float')) });
   // Glaçons : leur propre couche de surface (givre fixe, perles de fonte), la surface mouillée restant sur le métal.
   if (ice) { glass.setSurface(ice.inputs); ice.setLightDirection(key.position); }
   // Voile teinté devant le liquide rouge de la bouteille seulement (devant une bière, la buée reste blanche).
   glass.setVeilTint(SET.veilTint && !obj ? new Color(SET.veilTint) : null);
+  if(obj?.eyewear){
+    applyEyewearLensLook(glass,obj.eyewear.lens??(obj.eyewear.bronze?'bronze':'blue'));
+    glass.envMap=eyewearEnvironment!.texture;
+    objCap?.traverse(o=>{if(o instanceof Mesh && o.material instanceof MeshPhysicalNodeMaterial)o.material.envMap=eyewearEnvironment!.texture;});
+  }
   if (SET.puddle > 0) stage.puddle.setVolume(SET.puddle);
 
   // Bulles de CO₂ (C14) : repère de la bouteille, à sa base ; vues à travers le verre seulement.
@@ -993,7 +1002,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       caustics.dispose();
       manager.removeGroup(group);
       glass.dispose();
+      eyewearEnvironment?.dispose();
       capMat.dispose();
+      if(obj?.eyewear && objCap) objCap.traverse(o=>{if(o instanceof Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});
       canMats?.dispose();
       trayMat?.dispose();
       // La scène est à l'appelant ; ce qui y a été ajouté ici (décor, soleil, bouteille, environnement) est retiré.

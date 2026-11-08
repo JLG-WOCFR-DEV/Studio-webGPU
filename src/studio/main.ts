@@ -73,7 +73,11 @@ function objectPoseAt(t: number, height: number, radius: number): { p: Vector3; 
 
 /** Spline de Catmull-Rom cyclique à travers les poses (une par plan) : position et cible, à l'instant `t` (s). */
 function poseAt(t: number): { p: Vector3; tg: Vector3 } {
-  if (bs.object) return objectPoseAt(t, objectHeight, bs.object.orbit ?? 2.6);
+  if (bs.object) {
+    // Wide frames need more distance once the portrait vertical FOV reaches its 55° cap.
+    const portrait = bs.object.eyewear ? Math.max(1, .75 / camera.aspect) : 1;
+    return objectPoseAt(t, objectHeight, (bs.object.orbit ?? 2.6) * portrait);
+  }
   const s = ((((t % LOOP_S) + LOOP_S) % LOOP_S) / SHOT_S);
   const i = Math.floor(s), f = s - i;
   const at = (k: number) => SHOTS[((k % 8) + 8) % 8]!;
@@ -187,7 +191,7 @@ const objectHeight = object
  * Parfum et objet du lab : à température ambiante, ni buée ni givre tant que l'interrupteur du givre est coupé (sans
  * buée, ni gouttes ni coulures, donc pas de flaque au pied). L'objet du lab n'a pas d'interrupteur : toujours sec.
  */
-const ROOM_TEMP = ['parfums', 'objets', 'fruits'].includes(STUDIO_OBJECTS.find((o) => o.id === object?.id)?.category ?? '');
+const ROOM_TEMP = ['parfums', 'objets', 'lunettes', 'fruits'].includes(STUDIO_OBJECTS.find((o) => o.id === object?.id)?.category ?? '');
 
 // ---------------------------------------------------------------- réglages en direct
 // État du panneau, lu dans l'adresse (givre, co2, retro, lum, dir, teinte, amb, buee, gouttes, plaque) et réécrit à
@@ -800,7 +804,7 @@ if (S.free) showNavHint(6000);
 // bouteille).
 const category = STUDIO_OBJECTS.find((o) => o.id === bs.object?.id)?.category ?? 'bouteilles';
 const catSel = document.getElementById('o-cat') as HTMLSelectElement;
-const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['fruits', 'Fruits'], ['objets', 'Objets du lab']] as const;
+const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['lunettes', 'Lunettes'], ['fruits', 'Fruits'], ['objets', 'Objets du lab']] as const;
 for (const [id, label] of CATEGORIES) catSel.add(new Option(label, id, false, id === category));
 const modelSel = document.getElementById('o-model') as HTMLSelectElement;
 if (bs.object) for (const o of STUDIO_OBJECTS.filter((x) => x.category === category)) modelSel.add(new Option(o.label, o.id, false, o.id === bs.object.id));
@@ -833,7 +837,7 @@ if (bs.hasIce) (document.getElementById('g-melt') as HTMLElement).style.display 
 // Givre : sur ce qui sort du frigo (bouteilles, bières, canettes). Parfum : coupé par défaut (un flacon ne sort pas du
 // frigo), mais l'interrupteur reste là pour l'allumer (?givre=… le garde). Objet du lab : ni givre ni CO₂, la bande
 // n'a plus de curseur.
-if (category === 'objets' || category === 'fruits') {
+if (category === 'objets' || category === 'lunettes' || category === 'fruits') {
   S.frost = 0;
   frostSw.closest<HTMLElement>('.ctl')!.style.display = 'none';
   (document.querySelector('.live .ctls') as HTMLElement).style.display = 'none';
