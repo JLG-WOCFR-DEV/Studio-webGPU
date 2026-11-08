@@ -7,6 +7,7 @@ import {
   specularF90, DFGLUT, pow, smoothstep,
 } from 'three/tsl';
 import { SCATTER_STEPS, type GlassUniforms } from './uniforms.js';
+import { liquidCoordinate } from './liquidSurface.js';
 
 // Propriétés internes de three (r185, r186) non ré-exportées par three/tsl (présentes dans le namespace TSL).
 const { diffuseContribution, specularColorBlended } = TSL;
@@ -165,8 +166,8 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const moving = u.medium.motion.greaterThan(0.5);
     const restP = u.medium.inverseMotion.mul(vec4(positionWorld, 1)).xyz;
     const restD = u.medium.inverseMotion.mul(vec4(offG, 0)).xyz;
-    const liquidY = select(moving, dot(restP, u.medium.surfaceNormal), positionWorld.y);
-    const liquidDY = select(moving, dot(restD, u.medium.surfaceNormal), offG.y);
+    const liquidY = select(moving, liquidCoordinate(u.medium, restP), positionWorld.y);
+    const liquidDY = select(moving, liquidCoordinate(u.medium, restP.add(restD)).sub(liquidCoordinate(u.medium, restP)), offG.y);
     const liquidStart = float(0).toVar('glassLiquidStart');
     // Poids de la mousse vue de dessus (C20), déclaré ici : utilisé par la mousse et par la diffusion (piège 1).
     // Absent (null) hors du terme : aucun nœud émis, graphe v2.6 / C17 inchangé.
@@ -218,13 +219,23 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
           };
           const midRest = restP.xz.add(restD.xz.mul(0.5));
           const bottomRest = u.medium.liquidBottom.add(u.medium.liquidBottomCurve.mul(dot(midRest, midRest)));
-          const surface = interval(liquidY, liquidDY, u.medium.fillHeight);
           const base = interval(restP.y.negate(), restD.y.negate(), bottomRest.negate());
-          const start = max(surface.lo, base.lo), end = min(surface.hi, base.hi);
-          const foam = interval(liquidY.negate(), liquidDY.negate(), foamBase.negate());
-          liquidStart.assign(start);
-          fLiq.assign(max(end.sub(start), 0));
-          fFoam.assign(max(min(end, foam.hi).sub(max(start, foam.lo)), 0));
+          // Piecewise integration of the wavy interface; the sample volume and the renderer use the same modes.
+          fLiq.assign(0); fFoam.assign(0); liquidStart.assign(1);
+          const previousHeight = liquidCoordinate(u.medium, restP).toVar('liquidPreviousHeight');
+          Loop({ start: int(0), end: int(6), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+            const t = float(i).div(6);
+            const nextHeight = liquidCoordinate(u.medium, restP.add(restD.mul(t.add(1 / 6)))).toVar('liquidNextHeight');
+            const d = nextHeight.sub(previousHeight);
+            const surface = interval(previousHeight, d, u.medium.fillHeight);
+            const start = max(t.add(surface.lo.div(6)), base.lo), end = min(t.add(surface.hi.div(6)), base.hi);
+            const foam = interval(previousHeight.negate(), d.negate(), foamBase.negate());
+            const portion = max(end.sub(start), 0);
+            liquidStart.assign(min(liquidStart, select(portion.greaterThan(0), start, float(1))));
+            fLiq.addAssign(portion);
+            fFoam.addAssign(max(min(end, t.add(foam.hi.div(6))).sub(max(start, t.add(foam.lo.div(6)))), 0));
+            previousHeight.assign(nextHeight);
+          });
         });
         fLiqV.assign(fLiq);
         fFoamV.assign(fFoam);

@@ -19,9 +19,37 @@ function wrap(el: HTMLElement, refresh: () => void): Control {
   return { el, refresh, setVisible: (v) => { el.hidden = !v; } };
 }
 
+type Value = string | number | boolean;
+/** Réglage transférable : lecture, écriture, validité d'une valeur reçue, et actif ou non. */
+interface Tracked { get(): Value; set(v: Value): void; accepts(v: unknown): boolean; disabled?(): boolean }
+
 export class Panel {
   readonly controls: Control[] = [];
+  private readonly values = new Map<string, Tracked>();
   constructor(readonly root: HTMLElement) {}
+
+  /** Clé « section/libellé » (les libellés se répètent d'une section à l'autre). */
+  private track(parent: HTMLElement, label: string, t: Tracked): void {
+    const base = `${parent.querySelector('.sec-title')?.textContent ?? ''}/${label}`;
+    let key = base;
+    for (let n = 2; this.values.has(key); n++) key = `${base}#${n}`;
+    this.values.set(key, t);
+  }
+
+  /** Valeurs des curseurs, interrupteurs, couleurs et choix, par clé : transfert vers une autre page (changement de moteur). */
+  state(): Record<string, Value> {
+    return Object.fromEntries([...this.values].map(([k, t]) => [k, t.get()]));
+  }
+
+  /** Réapplique un `state()` : seules les clés connues, actives, valides et différentes sont écrites. */
+  restore(s: Record<string, unknown>): void {
+    for (const [k, t] of this.values) {
+      const v = s[k];
+      if (v === undefined || v === t.get() || !t.accepts(v) || t.disabled?.()) continue;
+      t.set(v as Value);
+    }
+    this.refreshAll();
+  }
 
   section(title: string, note?: string): HTMLElement {
     const s = h('section', 'sec');
@@ -45,11 +73,25 @@ export class Panel {
       b.addEventListener('click', () => { set(o.value); this.refreshAll(); });
       seg.append(b); return { b, v: o.value };
     });
+    // Groupe radio : une seule étape de tabulation (le choix courant), flèches et Début/Fin pour changer de choix.
+    seg.addEventListener('keydown', (e) => {
+      const i = btns.findIndex(({ b }) => b === document.activeElement);
+      const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+      const j = e.key === 'Home' ? 0 : e.key === 'End' ? btns.length - 1 : step ? (i + step + btns.length) % btns.length : -1;
+      if (i < 0 || j < 0) return;
+      e.preventDefault(); e.stopPropagation();
+      btns[j]!.b.focus(); btns[j]!.b.click();
+    });
     if (label) row.append(lab);
     row.append(seg);
+    this.track(parent, label, { get, set: set as Setter<Value>, accepts: (v) => options.some((o) => o.value === v) });
     return this.add(parent, wrap(row, () => {
       const cur = get();
-      for (const { b, v } of btns) { const on = v === cur; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+      const any = btns.some(({ v }) => v === cur);
+      btns.forEach(({ b, v }, i) => {
+        const on = v === cur; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+        b.tabIndex = on || (!any && i === 0) ? 0 : -1;
+      });
     }));
   }
 
@@ -66,6 +108,7 @@ export class Panel {
     const top = h('div', 'row-top'); top.append(lab, val);
     row.append(top, input);
     if (aux) row.append(auxEl);
+    this.track(parent, label, { get, set: set as Setter<Value>, accepts: (v) => typeof v === 'number' && v >= min && v <= max });
     return this.add(parent, wrap(row, () => {
       const v = get(); input.value = String(v); val.textContent = fmt(v); if (aux) auxEl.textContent = aux();
       const t = (v - min) / (max - min); input.style.setProperty('--t', String(Math.min(1, Math.max(0, t))));
@@ -78,6 +121,7 @@ export class Panel {
     const input = h('input', 'tgl'); input.type = 'checkbox'; input.id = nextId('tgl');
     input.addEventListener('change', () => { set(input.checked); this.refreshAll(); });
     row.append(h('span', 'lbl', label), input);
+    this.track(parent, label, { get, set: set as Setter<Value>, accepts: (v) => typeof v === 'boolean', disabled });
     return this.add(parent, wrap(row, () => {
       input.checked = get();
       input.disabled = disabled?.() ?? false;
@@ -91,6 +135,7 @@ export class Panel {
     const val = h('span', 'val');
     input.addEventListener('input', () => { set(input.value); val.textContent = input.value; });
     row.append(h('span', 'lbl', label), val, input);
+    this.track(parent, label, { get, set: set as Setter<Value>, accepts: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) });
     return this.add(parent, wrap(row, () => { const v = get(); input.value = v; val.textContent = v; }));
   }
 

@@ -1078,6 +1078,138 @@ couvercle en cuvette), languette extrudée et rivet.
 | T89 condensation sur le métal (givre 0,6, 30 s) : image changée, buée et gouttes masquables puis rendues, coulures et flaque | PASS, \|ΔY\| mouillé 21,4 (bruit 3,4), sans buée 16,1, sans gouttes 10,9, retour 0,02 % ; 13 coulures, flaque 10,9 |
 | T90 dans le bac : coulures émises, flaque vide | PASS, 15 coulures, flaque 0 |
 
+### Fruits : diffusion sous la surface (`src/render/subsurface.ts`, `src/studio/fruits.ts`)
+
+Catégorie « Fruits » (`?objet=fruit-nature-morte|fruit-raisin-blanc|fruit-raisin-noir|fruit-raisin-rose|fruit-framboises|fruit-groseilles|fruit-agrumes|fruit-physalis|fruit-maquereau|fruit-scans`).
+Le point de départ est la note PRMan « Subsurface scattering » : diffusion de Jensen 2001, bake en nuage de points,
+`ptfilter`, puis brick map. Ici, tout se calcule à chaque image avec les méthodes de production actuelles :
+
+- **Profil** : diffusion normalisée de Burley (Christensen et Burley 2015) au lieu du dipôle. Paramètres : albédo et
+  libre parcours moyen par canal, ceux de la note et d'OpenPBR (`FRUIT_PROFILES`). Pomme : Jensen 2001 (1/σtr =
+  6,96 / 6,6 / 1,89 mm) ; autres fruits : valeurs estimées, réglées sur le lancer de rayons.
+- **Diffusion en espace écran** (Golubev 2018, méthode de HDRP) : les matériaux `SubsurfaceMaterial` écrivent leur
+  diffus (direct, indirect, transmis) dans une 5ᵉ cible de la passe de scène (`sss`, rgba16f, alpha = profil + hachage
+  du grain). L'étage, placé avant la TRAA, rééchantillonne ce diffus en 21 points selon la CDF inverse du profil
+  (disque de Fibonacci tourné à chaque image) et le remplace : `output + flou − diffus`. Un grain ne déborde pas sur
+  son voisin (comparaison des hachages).
+- **Texture après diffusion** (« post-scatter » de HDRP) : la cible `sss` garde l'éclairement (diffus ÷ couleur de la
+  surface) ; l'étage floute l'éclairement puis le remultiplie par la couleur nette du pixel, transmise dans les canaux
+  libres des cibles normale (a) et vitesse (zw). Le pigment est dans la peau : pores du citron, points de la pomme,
+  bosses du litchi, pruine et stries restent nets ; seule la lumière s'étale. Avant, la pomme virait à l'orange et
+  les scans perdaient leur grain dès que la diffusion s'activait. Sur les scans, la peau filtre aussi la lumière
+  transmise (`filter`) : une pomme rouge reste rouge en contre-jour.
+- **Pépins vus à travers la pulpe** : le rayon de vue, réfracté par la peau (n = 1,34), croise les pépins du grain ;
+  la couleur s'assombrit en tache floue (groseilles, raisin blanc).
+- **Transmission par l'épaisseur** (Jimenez 2010, forme fermée de HDRP, T(t) = A/4 (e^(−t/d) + 3 e^(−t/3d))) : `t` est
+  lu sur des cartes de profondeur 2048² serrées autour des fruits, une par lumière (soleil et contre-jour), refaites
+  seulement quand une lumière tourne. Au-delà de l'épaisseur du fruit, la distance ne compte qu'à 22 % (air entre les
+  grains). Les pépins (deux par grain de raisin et de groseille, un par drupe) arrêtent la lumière sur ce rayon.
+  L'ambiance traverse aussi le fruit, d'après son épaisseur précalculée.
+- **Occlusion par sommet** : rayons contre les sphères des fruits et le plan de la planche, calculés au chargement
+  (0,3 s par grappe, 2,4 s pour la nature morte, framboises surtout), avec un rebond coloré dans les creux.
+- **Lancer de rayons** : Mutracer reçoit les mêmes profils (`subsurfaceWeight`, `subsurfaceRadius`, `subsurfaceRadiusScale`)
+  et fait une vraie marche aléatoire dans le volume. C'est la référence (`SHOTS_PT=512 node tools/fruits-shot.mjs …`).
+
+Fruits générés : grappes tassées autour de leur rafle, avec pédicelles, pruine en plaques (voile mat bleuté) et point
+pistillaire ; framboises en drupes sur réceptacle creux, avec style et duvet ; groseilles à stries et calice ; feuilles
+de vigne à cinq lobes (carte de nervures dessinée au chargement, paroi mince). Scans Poly Haven CC0 (pomme, poires,
+citron, citron vert, litchi, planche) : `assets/fruits/CREDITS.md`.
+
+Scènes faites pour la transmission (contre-jour derrière les fruits) :
+
+- **Tranches d'agrumes** (orange, pamplemousse rose, citron, citron vert), debout face à la lumière ou à plat : carte
+  des quartiers dessinée au chargement (membranes ondulées, vésicules de jus, albédo, pépins du citron), quartiers en
+  léger relief, face coupée jamais lisse (vésicules ouvertes lues sur la carte, coupe inégale, grain fin) sous un film
+  de jus avec gouttelettes ; un seul profil de pulpe presque claire, la carte colore la
+  lumière transmise (`filter`).
+- **Physalis** (Physalis peruviana) : le calice est une lanterne de cinq lobes de papier attachée au pédoncule ;
+  ouvert, il s'évase depuis la queue et la baie repose dans la coupe. Pose, ouverture, longueur, courbure et
+  froissement changent d'un fruit et d'un lobe à l'autre ; carte en mailles veinées, lue à un endroit différent par
+  chaque lobe ; une baie sortie de son calice. Paroi mince : le papier s'allume en contre-jour.
+- **Groseilles à maquereau** : grains ovales vert clair, veines d'un pôle à l'autre, pépins visibles à travers la pulpe,
+  poils raides, calice sec et queue.
+- **Raisins, d'après des photos en contre-jour** : le raisin blanc s'allume vert-citron (profil réglé pour que le vert
+  passe mieux que le rouge sur deux centimètres de pulpe), ses faisceaux vasculaires descendent du pédicelle le long des
+  méridiens en lignes sombres, ses pépins se voient à travers la pulpe. Nouveau **raisin rosé** (type Red Globe) : peau
+  marbrée de rouge sur fond jaune-vert, ponctuations claires, pruine blanche épaisse.
+- **Framboises, d'après des photos en macro** : duvet de microfibres blanches dans la matière (lignes de niveau zéro de
+  deux bruits, fondues en voile satiné quand elles deviennent plus fines qu'un pixel), styles dorés de 2,4 à 5 mm
+  couchés et bouclés sur le fruit, drupes vernies.
+
+L'étage accepte 12 profils (identifiant en demi-flottant : sous 16, son pas reste plus fin que le seuil des hachages).
+Mutracer ne texture pas la couleur de diffusion : les tranches lui donnent la couleur de leur pulpe, la carte passe
+par la part diffuse.
+
+Panneau « Diffusion sous la surface » : interrupteur (comparaison), rayon de diffusion, translucidité, contre-jour et
+sa direction ; uniforms seulement, état dans l'adresse (`sss`, `sssr`, `ssst`, `cj`, `cja`). La cible `sss` demande
+`maxColorAttachmentBytesPerSample` ≥ 40 : en dessous, la page garde tout sauf le flou d'écran.
+
+- **Construire et tester** (page isolée, serveur `studio-fruits`, port 5380) : `node tools/build-fruits.mjs`, puis
+  `node tools/tests-fruits.mjs` (F1–F7 : profil, dix scènes, interrupteur, curseurs, occlusion, Mutracer, détail des
+  scans gardé sous le flou).
+- **Capturer** : `node tools/fruits-shot.mjs <objet> <png> [cam=x,y,z,tx,ty,tz] [paramètres]` ; `PERF=1` mesure le coût ;
+  `node tools/fruits-compare.mjs a.png b.png sortie.png` assemble la planche de comparaison et l'écart.
+
+| Mesure (RTX 4080, Chrome, `PW_GPU=1`) | Résultat |
+|---|---|
+| F1–F7 | 16/16 PASS (dix scènes) |
+| Coût de la diffusion et de la transmission, nature morte en 1920×1080 | 7,82 ms par image contre 7,25 ms coupée (+0,57 ms) ; après la texture post-diffusion : 7,78 contre 7,83 ms, écart dans le bruit |
+| Détail des scans, avec/sans diffusion (écart entre pixels voisins sur les fruits) | 0,69 quand le flou portait la couleur, 0,83 après (F7 exige 0,77) |
+| Groseilles en gros plan, temps réel et Mutracer 256 spp | rouge des grains 93 à 134 contre 68 à 147 ; transmission des groseilles réglée à 0,5 sur cette référence (`shots/fruits/v6-close.png`, `v4-gros-close-pt.png`) |
+| Raisin blanc, avec/sans diffusion | 48 % des pixels changés, écart moyen 25 niveaux (`shots/fruits/ab-blanc.png`) |
+| Temps réel et Mutracer 512 spp, raisin blanc | mêmes teintes ; la référence est plus claire (lumière d'un grain à l'autre, éclairage général du lancer de rayons) (`shots/fruits/rt-pt-blanc.png`) |
+| Bouteille, Lady Million, canette, dragon sur la même page | chargés sans erreur, sans cible `sss` |
+
+Limites : un seul hachage par grain, donc deux fruits qui se touchent dans le même profil ne mélangent jamais leur
+lumière ; flou en plan d'écran (sur une face rasante, le rayon est surestimé) ; pruine et stries absentes du lancer de
+rayons (couleur par sommet seulement) ; occlusion fixe, fruits non manipulables ; les textures du citron et des poires
+sont photographiées ternes et corrigées par une teinte (`tint` des scans), pas mesurées.
+
+### Lumière indirecte, ombres de contact, reflets des vernis (pipeline d'image)
+
+Étages ajoutés au pipeline (`src/render/pipeline.ts`), coupés par défaut, actifs d'office sur les fruits ; réglables
+dans le volet Graphismes (section « Image ») et par l'adresse (`?gi=0|1`, `?contact=0|1`, `?tm=aces|agx|neutral`).
+
+- **Lumière indirecte en espace écran** (`gi`, SSGINode de three r187, d'après SSRT3) : un rebond diffus entre les
+  objets visibles et leur occlusion. Le rebond revient multiplié par la couleur diffuse du pixel, que la passe de scène
+  range dans les canaux libres de la normale (a) et de la vitesse (zw) : aucun octet de plus par échantillon. Le nœud
+  SSGI s'évalue en sa texture d'occlusion (rouge) : rebond et occlusion se lisent chacun sur sa texture
+  (`getGINode()`, `getAONode()`). Rayon en fraction de l'écran (`giRadius`), occlusion appliquée à 35 % (les fruits ont
+  la leur, calculée au chargement).
+- **Ombres de contact** (`contactShadows`, SSSNode de three, ombres en espace écran) : passe de profondeur à matière
+  unique, court lancer de rayons vers le soleil (`contactLight`), multiplié dans l'ombre de cette seule lumière par le
+  contexte d'ombre de three (`builtinShadowContext`) ; la carte d'ombre reste en place.
+- **Reflets d'écran des vernis** (`coatSSR`, déjà présent) activés sur les fruits : jus des tranches, drupes, grains.
+- **Compression des couleurs** : Khronos PBR Neutral sur les fruits ; ACES écrasait les rouges très saturés (canal vert
+  à 0 sur les groseilles). Mutracer n'a pas Neutral : le banc compare en ACES des deux côtés.
+- **Anticrénelage spéculaire** (`specularAA`, `src/studio/material-detail.ts`, Kaplanyan et Hoffman 2016) : la variance
+  de la normale élargit le lobe ; appliqué à toutes les matières des fruits (rugosité et vernis).
+- **Diffusion** : échantillons pris dans le plan tangent de la surface puis projetés (sur une face rasante, le disque ne
+  déborde plus) ; carte d'épaisseur à deux couches (entrée et sortie du premier objet vu de la lumière), à la place de
+  l'ancienne part fixe d'air (22 %) : la lumière traverse l'épaisseur réelle du premier grain, puis au plus celle du
+  fruit, le reste ne compte qu'à 10 %.
+- **Banc chiffré** : `node tools/fruits-bench.mjs [scène…]` rend chaque scène en temps réel et dans Mutracer (même
+  caméra, ACES, profondeur de champ coupée), mesure sur les seuls pixels des fruits (masque : un troisième rendu, fruits
+  seuls sur fond noir) et écrit `shots/fruits/bench/report.md` (PSNR, luminance moyenne, rapports par canal). `EVAL=…`
+  dans `tools/fruits-shot.mjs` exécute un réglage dans la page avant la capture (essais).
+
+| Mesure (RTX 4080, Chrome, 2026-11-08) | Résultat |
+|---|---|
+| Coût, nature morte en 1920×1080 | 5,6 à 5,7 ms par image avec ou sans `gi` et `contactShadows` : sous le bruit de mesure (< 0,5 ms) |
+| Autres objets (Lady Million, dragon, bouteille) | chargés sans erreur ; `?gi=1&contact=1` y donne ombre de contact et léger rebond |
+| Banc, 9 scènes, 256 spp | luminance des fruits à ±35 % de Mutracer ; PSNR 14 à 19 dB (bruit à 256 spp, détails de surface absents de Mutracer : pruine, stries, duvet) |
+| Défaut trouvé par le banc | raisin rosé : Mutracer recevait une peau blanche (la marbrure n'existe qu'en temps réel) ; corrigé, 12,6 → 17,4 dB |
+
+Écarts restants : le temps réel est 20 à 35 % plus clair sur les fruits très translucides (groseilles, agrumes,
+physalis, groseilles à maquereau, raisin blanc) ; les scans sont plus sombres et plus jaunes qu'en lancer de rayons
+(leur correction de teinte `tint` et le filtre de peau n'existent qu'en temps réel).
+
+Nouveautés de three r188 (jalon en cours, sortie prévue le 25 novembre 2026) utiles ici, à reprendre à la migration :
+ombres colorées à travers les matières transmissives (#35343, #35351, pour le verre), `compileAsync()` réécrit
+(#35359, les premières images noires après une reconfiguration), débruiteur SVGF (#35318, pour la SSGI), correction
+des silhouettes sombres de la SSGI à résolution réduite (#35361 : la SSGI tourne donc ici en pleine résolution),
+radiosité par lancer de rayons pour les lightmaps (#35302, remplaçant de VXGI), TRAA sans copie d'historique (#35299).
+
 ### Objectifs photo (C21, `src/render/lens.ts`)
 
 Bouton **« Caméra »** (en-tête du panneau) : active le mode caméra et ouvre son tiroir, avec sept objectifs plein format

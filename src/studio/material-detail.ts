@@ -1,8 +1,21 @@
 // Détails à échelle physique : les hautes fréquences disparaissent avant de devenir subpixel.
 // Les normales sont perturbées dans le repère de la surface, sans aplatir le maillage.
 import { type Node, type MeshPhysicalNodeMaterial } from 'three/webgpu';
-import { abs, fwidth, length, materialClearcoatRoughness, materialColor, materialRoughness,
+import { abs, dot, float, fwidth, length, min, materialClearcoatRoughness, materialColor, materialRoughness,
   max, mx_noise_float, normalView, positionView, positionWorld, sign, smoothstep, vec3 } from 'three/tsl';
+
+/**
+ * Anticrénelage spéculaire (Kaplanyan et Hoffman 2016, forme de Tokuyoshi) : la variance de la normale sur le pixel
+ * élargit le lobe. Un relief plus fin qu'un pixel (vésicules, duvet, gravure) donne alors un reflet satiné stable au lieu
+ * de points qui scintillent. `normal` : la normale finale (relief compris), en repère de vue.
+ */
+export function specularAA(roughness: Node<'float'>, normal: Node<'vec3'> = normalView): Node<'float'> {
+  const dx = normal.dFdx(), dy = normal.dFdy();
+  const variance = dot(dx, dx).add(dot(dy, dy)).mul(0.25);
+  const kernel = min(variance.mul(2), float(0.18));
+  const alpha = roughness.mul(roughness);
+  return alpha.mul(alpha).add(kernel).sqrt().sqrt() as Node<'float'>;
+}
 
 export function filteredNoise(q: Node<'vec3'>): Node<'float'> {
   return mx_noise_float(q).mul(smoothstep(1.5, 0.3, length(fwidth(q))));

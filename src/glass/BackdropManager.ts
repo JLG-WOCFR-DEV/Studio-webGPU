@@ -4,7 +4,7 @@ import {
 } from 'three/webgpu';
 import { uniform, mrt, output, vec4, length, positionView } from 'three/tsl';
 import { GlassMaterial, GLASS_DEPTH_OUTPUT } from './GlassMaterial.js';
-import { BACKDROP_ONLY_LAYER } from './layers.js';
+import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER } from './layers.js';
 
 export interface GlassGroupOptions {
   backside: boolean;
@@ -295,6 +295,7 @@ export class BackdropManager {
       // 1. Captures clean : une par clé utilisée par au moins un groupe visible.
       this.activeCleans.clear();
       for (let i = 0; i < groups.length; i++) if (this.savedVisible[i]) this.activeCleans.add(groups[i]!.cleanCapture);
+      camera.layers.enable(CLEAN_CAPTURE_LAYER);
       for (const c of this.activeCleans) {
         scene.background = c.background ?? prevBackground;
         r.setRenderTarget(c.target);
@@ -302,6 +303,7 @@ export class BackdropManager {
         yield; // décor sans verre (+ distances de la surface visible)
         r.setMRT(prevMRT);
       }
+      camera.layers.disable(CLEAN_CAPTURE_LAYER);
 
       // 2. Passes arrière : une par groupe visible, chacune ne voit que ses propres faces arrière.
       for (let i = 0; i < groups.length; i++) {

@@ -14,7 +14,7 @@ interface PlateDef {
 
 /** `laque` : le socle d'origine (noir laqué, rugosité 0,15, vernis 1). */
 export const PLATES: Record<PlateId, PlateDef> = {
-  'laque': { label: 'Laque noire', look: { color: 0x0c0c0e, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0, repeat: 1, envColor: 0x0c0c0e } },
+  'laque': { label: 'Laque noire', look: { softReflection: true, color: 0x0c0c0e, roughness: 0.15, metalness: 0, clearcoat: 1, clearcoatRoughness: 0, repeat: 1, envColor: 0x0c0c0e } },
   'laque-blanche': { label: 'Laque blanche', look: { color: 0xc9c4be, roughness: 0.3, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.02, repeat: 1, envColor: 0x6a6662 } },
   'marbre': { label: 'Marbre', maps: 'marble_01', look: { color: 0xffffff, roughness: 0.6, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, repeat: 1.5, envColor: 0x5c5853 } },
   'bois': { label: 'Bois', maps: 'wood_table_001', look: { color: 0xffffff, roughness: 1, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.12, repeat: 1.5, envColor: 0x2a170c } },

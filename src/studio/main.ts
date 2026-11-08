@@ -3,7 +3,7 @@
 // Temps simulé : la page avance sur `simT` (secondes simulées). En direct, simT suit le temps réel (dt borné) ; les
 // tests et la capture vidéo appellent `advance` (pas fixes, sans horloge murale), ce qui rend les résultats reproductibles.
 import {
-  WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, Raycaster, ACESFilmicToneMapping, MeshBasicNodeMaterial, type Object3D,
+  WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, Raycaster, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type ToneMapping, MeshBasicNodeMaterial, type Object3D,
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
@@ -12,7 +12,8 @@ import {
 import { BOTTLE_MODELS, createBottle, type BottleModel } from './bottle.js';
 import { PLATES, plateLook, type PlateId } from './plates.js';
 import { mountEnginePanel, mountLensPanel } from './engine.js';
-import { createPathTracer, PT_STATUS_LABEL } from './pathtracer.js';
+import { createPathTracer, PT_STATUS_LABEL, type PathTracer } from './pathtracer.js';
+import { createThreeGpuTracer } from './threeGpuTracer.js';
 import { Panel } from '../lab/ui.js';
 import { applyReference, listReferences, loadReference, mountReferencePanel, referenceBottle, referenceCamera, referenceSettings } from './reference.js';
 import { DRINKS, DRINK_IDS, type Drink } from './foam.js';
@@ -22,6 +23,8 @@ import {
 import { LENSES } from '../render/lens.js';
 import { createFreeCamera, FREE_CAMERA_HELP } from '../render/freeCamera.js';
 import { STUDIO_OBJECTS, createStudioObject, type StudioObject, type StudioObjectId } from './objects.js';
+import { FRUIT_DEFAULTS } from './fruits.js';
+import { burleyCdf, burleyInverseCdf, burleyProfile, burleyTransmittance } from '../render/subsurface.js';
 import { DECORS, decorDef, type DecorId } from './decor.js';
 import { exportSceneEXR, downloadEXR, type EXRCompression } from '../render/exportEXR.js';
 import { ObjectManipulation } from './manipulation.js';
@@ -47,7 +50,7 @@ const POP_HOLD_S = 9;
 
 /** Poses de caméra des 8 plans : position et cible (m). L'axe des plans de face est celui de l'étiquette (atan2(x, z) ≈ 0,61 rad). */
 const SHOTS: readonly { p: readonly [number, number, number]; t: readonly [number, number, number] }[] = [
-  { p: [2.7, 1.55, 3.8], t: [0, 0.5, 0] },      // 1 plan large
+  { p: [1.95, 1.2, 2.75], t: [0, 0.5, 0] },     // 1 plan d'ouverture : l'objet remplit le cadre
   { p: [1.15, 1.05, 1.55], t: [0, 0.62, 0] },   // 2 descente le long du corps
   { p: [0.95, 0.62, 1.35], t: [0, 0.52, 0] },   // 3 étiquette
   { p: [0.6, 1.25, 0.95], t: [0, 0.92, 0] },    // 4 goulot et mousse
@@ -84,23 +87,44 @@ function poseAt(t: number): { p: Vector3; tg: Vector3 } {
 }
 
 // ============================================================================ page
-const status = document.getElementById('status') as HTMLElement;
 const host = document.getElementById('canvas-host') as HTMLElement;
 const qs = new URLSearchParams(location.search);
 
+/** Garde-fou du démarrage : script classique de index.template.html, actif avant ce module. */
+const boot = (window as unknown as { __studioBoot: {
+  noWebGPU: string; fail(code: string, message: string): void; remember(message: string): void;
+  setGPU(gpu: string): void; step(label: string): void; ready(): void; deviceLost(info: { reason?: string; message?: string }): void;
+} }).__studioBoot;
+
 function fail(msg: string): never {
-  status.hidden = false;
-  status.textContent = msg;
+  boot.fail('R01', msg);
   throw new Error(msg);
 }
 
-if (!('gpu' in navigator)) fail('WebGPU n’est pas disponible dans ce navigateur. La page Studio exige WebGPU : ouvrez-la dans Chrome, Edge ou Safari récent.');
+if (!('gpu' in navigator)) fail(boot.noWebGPU);
 
 // Pas de MSAA du canevas : le pipeline d'image (TRAA, copies de profondeur) l'exige.
-const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: !qs.has('nots') });
+// Fruits : une cible de plus dans la passe de scène (diffusion sous la surface), au-delà des 32 octets par défaut.
+const fruitLimits: Record<string, number> = qs.get('objet')?.startsWith('fruit-') && ((await navigator.gpu?.requestAdapter())?.limits.maxColorAttachmentBytesPerSample ?? 0) >= 40
+  ? { maxColorAttachmentBytesPerSample: 40 } : {};
+const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: !qs.has('nots'), requiredLimits: fruitLimits.maxColorAttachmentBytesPerSample ? fruitLimits : undefined });
 try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
-if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Le renderer est retombé sur WebGL. La page Studio exige le backend WebGPU.');
-renderer.toneMapping = ACESFilmicToneMapping;
+if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Ce navigateur n’a pas pu activer WebGPU sur cet appareil. Vérifiez qu’il est à jour et que l’accélération matérielle est activée.');
+{
+  // Types WebGPU absents du projet : forme minimale.
+  const device = (renderer.backend as unknown as { device: EventTarget & { adapterInfo?: { vendor?: string; architecture?: string; description?: string } } }).device;
+  const gpu = device.adapterInfo;
+  boot.setGPU([gpu?.vendor, gpu?.architecture, gpu?.description].filter(Boolean).join(' '));
+  device.addEventListener('uncapturederror', (ev) => boot.remember((ev as Event & { error: { message: string } }).error.message));
+  const owner = renderer as unknown as { onDeviceLost(info: { reason?: string; message?: string }): void };
+  const logDeviceLoss = owner.onDeviceLost;
+  owner.onDeviceLost = (info) => { logDeviceLoss.call(renderer, info); boot.deviceLost(info); };
+}
+boot.step('Préparation de la scène…');
+// Fruits : Khronos PBR Neutral garde la teinte des couleurs très saturées (groseille, orange) là où ACES les écrase
+// (canal vert à 0) ; ?tm=aces|agx|neutral pour toute page.
+const TONE_PARAM: Record<string, ToneMapping> = { aces: ACESFilmicToneMapping, agx: AgXToneMapping, neutral: NeutralToneMapping };
+renderer.toneMapping = TONE_PARAM[qs.get('tm') ?? ''] ?? (qs.get('objet')?.startsWith('fruit-') ? NeutralToneMapping : ACESFilmicToneMapping);
 renderer.toneMappingExposure = 1.0;
 host.append(renderer.domElement);
 
@@ -146,10 +170,15 @@ if (qObject && STUDIO_OBJECTS.some((o) => o.id === qObject)) {
 // bouteille relevée sur la photo, étiquette, boisson, fond et prise de vue, photo à côté du rendu.
 const reference = qs.has('reference') && !object ? await loadReference(qs.get('reference')!) : null;
 const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
-  ssr: !qs.has('nossr'), settings: reference ? referenceSettings(settings, reference) : settings, object, decor,
+  ssr: !qs.has('nossr'), pedestalMirror: qs.get('miroir') !== '0', settings: reference ? referenceSettings(settings, reference) : settings, object, decor,
+  // ?gi=1 / 0 : lumière indirecte en espace écran ; ?contact=1 / 0 : ombres de contact du soleil (actives pour les fruits).
+  ...(qs.has('gi') ? { gi: qs.get('gi') !== '0' } : {}), ...(qs.has('contact') ? { contactShadows: qs.get('contact') !== '0' } : {}),
   highQuality: SHADOWS_HQ,
   bottle: reference ? referenceBottle(reference) ?? undefined : undefined,
 });
+// Construct before asynchronous panel setup: the existing pop-button timer can run during asset loading.
+const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
+  () => !object?.fruit && !pt.active && !exrBusy && !S.free);
 /** Haut de l'objet au-dessus du socle, capot compris (tour de la chorégraphie). */
 const objectHeight = object
   ? object.height ?? Math.max(...[object.geometry, object.cap?.geometry].filter((g) => !!g).map((g) => (g!.computeBoundingBox(), g!.boundingBox!.max.y))) + object.y
@@ -158,7 +187,7 @@ const objectHeight = object
  * Parfum et objet du lab : à température ambiante, ni buée ni givre tant que l'interrupteur du givre est coupé (sans
  * buée, ni gouttes ni coulures, donc pas de flaque au pied). L'objet du lab n'a pas d'interrupteur : toujours sec.
  */
-const ROOM_TEMP = ['parfums', 'objets'].includes(STUDIO_OBJECTS.find((o) => o.id === object?.id)?.category ?? '');
+const ROOM_TEMP = ['parfums', 'objets', 'fruits'].includes(STUDIO_OBJECTS.find((o) => o.id === object?.id)?.category ?? '');
 
 // ---------------------------------------------------------------- réglages en direct
 // État du panneau, lu dans l'adresse (givre, co2, retro, lum, dir, teinte, amb, buee, gouttes, plaque) et réécrit à
@@ -178,7 +207,8 @@ const FROST_DEFAULT = qs.has('c18') ? settings.frost : 0;
 const NATIVE_DPR = Math.min(window.devicePixelRatio, 2);
 const S = {
   frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', 1, 0.25, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
-  light: num('lum', 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', 1, 0, 2),
+  // Fruits : ambiance et soleil baissés, le contre-jour et la lumière qui traverse les fruits portent l'image.
+  light: num('lum', object?.fruit ? 0.6 : 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', object?.fruit ? 0.55 : 1, 0, 2),
   fog: qs.get('buee') !== '0', drops: qs.get('gouttes') !== '0',
   /** Taille des gouttes (échelle `scale` de la surface mouillée) : curseur de la bande et du panneau Moteur. */
   dropScale: num('gouttes-taille', settings.wet.scale, 0.5, 6),
@@ -332,7 +362,7 @@ function undoDolly(): void {
 }
 
 /** Un pas de temps simulé : givre, caméra, objectif, surface mouillée, flaque, bulles, mise au point. */
-function step(dt: number): void {
+function step(dt: number, liquidDt = dt): void {
   simT += dt;
   // Tiroir de l'étiquette ouvert : la chorégraphie reste suspendue (la bouteille ne tourne pas sous le pointeur).
   // Caméra libre : de même, la chorégraphie ne reprend la main qu'au retour à l'orbite (premier pas : pose de départ).
@@ -349,7 +379,7 @@ function step(dt: number): void {
   if (S.free) camera.lookAt(controls.target); else controls.update();
   applyLens(dt);
   bs.simulate(dt, camera, renderer.domElement.height);
-  manipulation.update(dt);
+  manipulation.update(liquidDt);
   if (manipulation.enabled) paintHandlingState();
   // Plateau tournant : objet et socle autour de l'axe vertical (vélocité par objet : flou de mouvement, TRAA). La
   // carte d'ombre suit ; caustiques et captures du verre suivent par leurs traqueurs. Arrêté pendant la manipulation.
@@ -770,7 +800,7 @@ if (S.free) showNavHint(6000);
 // bouteille).
 const category = STUDIO_OBJECTS.find((o) => o.id === bs.object?.id)?.category ?? 'bouteilles';
 const catSel = document.getElementById('o-cat') as HTMLSelectElement;
-const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['objets', 'Objets du lab']] as const;
+const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['fruits', 'Fruits'], ['objets', 'Objets du lab']] as const;
 for (const [id, label] of CATEGORIES) catSel.add(new Option(label, id, false, id === category));
 const modelSel = document.getElementById('o-model') as HTMLSelectElement;
 if (bs.object) for (const o of STUDIO_OBJECTS.filter((x) => x.category === category)) modelSel.add(new Option(o.label, o.id, false, o.id === bs.object.id));
@@ -803,7 +833,7 @@ if (bs.hasIce) (document.getElementById('g-melt') as HTMLElement).style.display 
 // Givre : sur ce qui sort du frigo (bouteilles, bières, canettes). Parfum : coupé par défaut (un flacon ne sort pas du
 // frigo), mais l'interrupteur reste là pour l'allumer (?givre=… le garde). Objet du lab : ni givre ni CO₂, la bande
 // n'a plus de curseur.
-if (category === 'objets') {
+if (category === 'objets' || category === 'fruits') {
   S.frost = 0;
   frostSw.closest<HTMLElement>('.ctl')!.style.display = 'none';
   (document.querySelector('.live .ctls') as HTMLElement).style.display = 'none';
@@ -867,6 +897,42 @@ if (bs.decorDefaultColor) {
   decorColorReset.addEventListener('click', () => {
     bs.setDecorColor(null); decorColorIn.value = bs.decorDefaultColor!; setColorParam(null);
   });
+}
+// Fruits : diffusion, translucidité et contre-jour, sans recompilation (uniforms). État dans l'adresse.
+const fruitGrp = document.getElementById('g-fruit') as HTMLElement;
+const fruit = bs.object?.fruit ?? null;
+fruitGrp.hidden = !fruit;
+if (fruit) {
+  const C = fruit.controls;
+  const sliders = [
+    ['diffusion', 'sssr', 0, 3, (v: number) => `${v.toFixed(2).replace('.', ',')} ×`],
+    ['translucency', 'ssst', 0, 3, (v: number) => `${v.toFixed(2).replace('.', ',')} ×`],
+    ['backlight', 'cj', 0, 8, (v: number) => v.toFixed(1).replace('.', ',')],
+    ['backAzimuth', 'cja', -180, 180, (v: number) => `${Math.round(v)}°`],
+  ] as const;
+  const url = (): void => {
+    const u = new URL(location.href);
+    for (const [key, param] of sliders) { if (C[key] === FRUIT_DEFAULTS[key]) u.searchParams.delete(param); else u.searchParams.set(param, String(C[key])); }
+    if (C.enabled) u.searchParams.delete('sss'); else u.searchParams.set('sss', '0');
+    history.replaceState(null, '', u);
+  };
+  const paint = (key: typeof sliders[number][0], fmt: (v: number) => string): void => {
+    (document.getElementById(`c-fruit-${key}`) as HTMLInputElement).value = String(C[key]);
+    (document.getElementById(`v-fruit-${key}`) as HTMLOutputElement).textContent = fmt(C[key]);
+  };
+  for (const [key, param, lo, hi, fmt] of sliders) {
+    C[key] = num(param, FRUIT_DEFAULTS[key], lo, hi);
+    paint(key, fmt);
+    document.getElementById(`c-fruit-${key}`)!.addEventListener('input', (e) => {
+      C[key] = Number((e.target as HTMLInputElement).value);
+      paint(key, fmt); fruit.apply(); url(); suspend();
+    });
+  }
+  const sw = document.getElementById('c-fruit-enabled') as HTMLInputElement;
+  C.enabled = qs.get('sss') !== '0';
+  sw.checked = C.enabled;
+  sw.addEventListener('change', () => { C.enabled = sw.checked; fruit.apply(); url(); suspend(); });
+  fruit.apply();
 }
 // Marque gravée sur le bouchon (flacons) : ?marque=…, « rabanne » par défaut ; redessinée à la frappe.
 const brandGrp = document.getElementById('g-brand') as HTMLElement;
@@ -1284,6 +1350,10 @@ async function addFont(label: string, data: string): Promise<string> {
     statusEl.textContent = 'Fichier d’étiquette illisible (JSON exporté par cette page attendu).';
     return;
   }
+  // Images des calques remplacés que la nouvelle étiquette n'utilise plus : effacées d'abord (place libérée pour les
+  // nouvelles), comme à la suppression d'un calque.
+  const kept = new Set(next.flatMap((l) => (l.kind === 'image' ? [l.image] : [])));
+  for (const l of layers) if (l.kind === 'image' && !kept.has(l.image)) { storeSet(IMAGE_KEY + l.image, null); LL.forgetImage(l.image); }
   const fontIds = new Map<string, string>(), lost: string[] = [];
   for (const [id, f] of fonts) {
     const got = installFont(f);
@@ -1344,6 +1414,7 @@ const endDrag = (e: PointerEvent): void => {
 canvasEl.addEventListener('pointerup', endDrag, { capture: true });
 canvasEl.addEventListener('pointercancel', endDrag, { capture: true });
 canvasEl.addEventListener('wheel', (e) => {
+  if (manipulation.enabled) return;
   const l = current();
   if (labelOpts.hidden || !l || !(e.shiftKey || e.altKey)) return;
   e.preventDefault();
@@ -1397,7 +1468,7 @@ const engineEl = document.getElementById('engine') as HTMLElement;
 /** Réflexions d'écran possibles : pas sous ?nossr, ni après un refus du compilateur de shaders (repli plus bas). */
 const ssrState = { ok: !qs.has('nossr') };
 const engine = mountEnginePanel(document.getElementById('engine-body') as HTMLElement, {
-  bs, renderer, get ssr() { return ssrState.ok; }, onChange: () => {
+  bs, renderer, get ssr() { return ssrState.ok; }, setFill: (h) => manipulation.setFill(h), onChange: () => {
     suspend(); quick.refreshAll();
     // Taille des gouttes réglée dans le panneau : la bande et l'adresse la suivent.
     if (bs.wet.params.scale !== S.dropScale) { setSlider('drops', bs.wet.params.scale); saveState(); }
@@ -1418,7 +1489,8 @@ engineBtn.addEventListener('click', () => showEngine(engineEl.hidden));
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || (e.target as HTMLElement).closest?.('input[type="text"], textarea')) return;
   if (!fpsMenu.hidden) { showFpsMenu(false); fpsEl.focus(); } else if (!engineEl.hidden) { showEngine(false); engineBtn.focus(); } else if (!lightOpts.hidden) { showLight(false); lightBtn.focus(); }
-  else { const open = DRAWERS.find(([, d]) => !d.hidden); if (open) { openDrawer(null); open[0].focus(); } }
+  else { const open = DRAWERS.find(([, d]) => !d.hidden); if (open) { openDrawer(null); open[0].focus(); } else return; }
+  e.preventDefault();   // touche consommée : la manipulation (plus bas) ne s'arrête pas sur le même Échap
 });
 
 // Qualité en tête du volet Graphismes : préréglages des étages d'image et résolution de rendu. Le détail suit (panneau Moteur).
@@ -1430,7 +1502,7 @@ const QUALITIES: readonly Quality[] = ['rapide', 'equilibre', 'eleve', 'cinema']
  * Étages de chaque préréglage ; l'objectif (mode caméra) n'en dépend pas. « Élevé » : les réglages d'origine de la page.
  * Sans réflexions d'écran possibles, les préréglages s'en passent.
  */
-function qualityFlags(q: Quality): Omit<Required<typeof ORIGIN_FLAGS>, 'lens' | 'lensDirt'> {
+function qualityFlags(q: Quality): Omit<Required<typeof ORIGIN_FLAGS>, 'lens' | 'lensDirt' | 'gi' | 'contactShadows'> {
   const ssr = ssrState.ok;
   switch (q) {
     case 'rapide': return { traa: true, ssr: false, coatSSR: false, dof: false, bloom: false, motionBlur: false, chroma: false };
@@ -1476,7 +1548,8 @@ quick.button(exrSec, 'Exporter la scène (EXR)', () => {
   void captureEXR(compression).then(bytes => downloadEXR(bytes, `studio-lineaire-${compression}.exr`)).catch(console.error);
 }, () => exrBusy || pt.active);
 quick.readout(exrSec, 'Export', () => exrStatus);
-// Moteur de rendu : temps réel (WebGPU), ou lancer de rayons mutracer (src/studio/pathtracer.ts), chargé au premier choix.
+// Moteur de rendu : temps réel (WebGPU), ou lancer de rayons (Mutracer, src/studio/pathtracer.ts ; three-gpu-pathtracer,
+// src/studio/threeGpuTracer.ts), chargé au premier choix.
 // Pendant le calcul, la boucle temps réel ne simule ni ne dessine : la scène est figée, l'orbite reste possible.
 /** Commandes vues par le lancer de rayons : l'orbite, ou la caméra libre (pas au clavier, visée sur la cible). */
 const ptControls = {
@@ -1494,7 +1567,7 @@ const ptControls = {
   addEventListener: (type: 'start' | 'end', l: () => void): void => { controls.addEventListener(type, l); },
   removeEventListener: (type: 'start' | 'end', l: () => void): void => { controls.removeEventListener(type, l); },
 };
-const pt = createPathTracer({
+const ptContext = {
   bs, renderer, scene, camera, controls: ptControls, host, envBoxes: settings.envBoxes,
   fog: () => (S.fog && !(ROOM_TEMP && S.frost <= 0) ? Math.max(settings.fog, S.frost) * rampK() : 0),
   plate: () => S.plate,
@@ -1503,18 +1576,35 @@ const pt = createPathTracer({
     return depth > camera.near ? depth : camera.position.distanceTo(controls.target);
   },
   onUpdate: paintPathTracer,
-});
+};
+const mutracer = createPathTracer(ptContext);
+const threeGpu = createThreeGpuTracer(ptContext, mutracer.convertScene);
+/** Lancer de rayons choisi : le panneau, le badge et l'écran de chargement suivent ce moteur. */
+let pt: PathTracer = mutracer;
 const lightmap = new StudioLightmap(renderer, bs, () => { quick.refreshAll(); });
-const ptSec = quick.section('Moteur de rendu', 'Lightmap ajoute les rebonds du décor au temps réel. Le verre, les reflets et les caustiques restent actifs. Mutracer calcule une image finale.');
-quick.segmented(ptSec, 'Moteur', [{ value: 'temps-reel', label: 'Temps réel' }, { value: 'lightmap', label: 'Lightmap' }, { value: 'mutracer', label: 'Mutracer' }] as const,
-  () => (pt.active ? 'mutracer' : lightmap.active ? 'lightmap' : 'temps-reel'), (v) => {
+const ptSec = quick.section('Moteur de rendu', 'Lightmap ajoute les rebonds du décor au temps réel. Le verre, les reflets et les caustiques restent actifs. Mutracer et Three GPU calculent une image finale.');
+quick.segmented(ptSec, 'Moteur', [{ value: 'temps-reel', label: 'Temps réel' }, { value: 'lightmap', label: 'Lightmap' }, { value: 'mutracer', label: 'Mutracer' }, { value: 'three-gpu', label: 'Three GPU' }] as const,
+  () => (pt.active ? (pt === threeGpu ? 'three-gpu' : 'mutracer') : lightmap.active ? 'lightmap' : 'temps-reel'), (v) => {
     if (exrBusy) return;
     void selectRenderer(v);
   });
-async function selectRenderer(mode: 'temps-reel' | 'lightmap' | 'mutracer'): Promise<void> {
+let rendererChoice = 0;
+async function selectRenderer(mode: 'temps-reel' | 'lightmap' | 'mutracer' | 'three-gpu'): Promise<void> {
+  const choice = ++rendererChoice;
   suspend();
-  if (mode === 'mutracer') { setHandling(false); await lightmap.setActive(false); await pt.setActive(true); }
-  else { if (pt.active) await pt.setActive(false); await lightmap.setActive(mode === 'lightmap'); }
+  if (mode === 'mutracer' || mode === 'three-gpu') {
+    const next = mode === 'mutracer' ? mutracer : threeGpu;
+    setHandling(false); await lightmap.setActive(false);
+    if (pt !== next) await pt.setActive(false);
+    if (choice !== rendererChoice) return;
+    pt = next;
+    await pt.setActive(true);
+  } else {
+    if (pt.active) await pt.setActive(false);
+    if (choice !== rendererChoice) return;
+    await lightmap.setActive(mode === 'lightmap');
+  }
+  if (choice !== rendererChoice) return;
   paintEngineChoice(); quick.refreshAll();
 }
 const lmSec = quick.section('Rebonds du décor', 'Le calcul se met à jour après un changement de lumière ou de couleur. Les animations restent en temps réel.');
@@ -1593,7 +1683,7 @@ quick.segmented(qSec, 'Préréglage', [{ value: 'rapide', label: 'Rapide' }, { v
   const f = IMG.currentFlags;
   if (!f) return;
   IMG.configure({ ...f, ...qualityFlags(q) });
-  void IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); });
+  IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Préréglage : graphe d’image non compilé', e));
   engine.refresh();
 });
 quick.segmented(qSec, 'Résolution de rendu', [0.5, 0.75, 1].map((v) => ({ value: v, label: `${v * 100} %` })), () => S.res, (v) => {
@@ -1612,6 +1702,8 @@ quick.segmented(qSec, 'Ombres et caustiques', [{ value: 'standard', label: 'Stan
     if (v === 'haute') q.set('ombres', 'haute'); else q.delete('ombres');
     location.search = q.toString();
   });
+// Ordre du volet : choisir le moteur, puis la qualité ; l'export vient en dernier, une fois l'image réglée.
+quick.root.append(exrSec);
 quick.readout(qSec, 'Mémoire des ombres et caustiques', () => `≈ ${Math.round(shadowCausticsMemory(SHADOWS_HQ) / 2 ** 20)} Mo`);
 quick.refreshAll();
 
@@ -1623,7 +1715,10 @@ type GpuErrorEvent = Event & { error: { message: string } };
   if (!ssrState.ok || !/SSRNode/.test((ev as GpuErrorEvent).error.message)) return;
   ssrState.ok = false;
   const f = IMG.currentFlags;
-  if (f) { IMG.configure({ ...f, ssr: false, coatSSR: false }); void IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }); }
+  if (f) {
+    IMG.configure({ ...f, ssr: false, coatSSR: false });
+    IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Repli sans SSR : graphe d’image non compilé', e));
+  }
   console.warn('Réflexions d’écran coupées : le compilateur de shaders de ce navigateur refuse leur shader (voir ?nossr).');
 });
 
@@ -1654,15 +1749,15 @@ wireSw.checked = S.wire;
 wireSw.addEventListener('change', () => { S.wire = wireSw.checked; saveState(); });
 
 // ---------------------------------------------------------------- manipulation directe
-const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
-  () => !pt.active && !exrBusy && !S.free);
 const handlingBtn = document.getElementById('manipulate-btn') as HTMLButtonElement;
 const handlingHelp = document.getElementById('manipulate-help') as HTMLElement;
 const handlingTilt = document.getElementById('manipulate-tilt') as HTMLButtonElement;
 const handlingOpen = document.getElementById('manipulate-open') as HTMLButtonElement;
+const handlingSound = document.getElementById('manipulate-sound') as HTMLButtonElement;
 const handlingState = document.getElementById('manipulate-state') as HTMLOutputElement;
 function paintHandlingState(): void {
   handlingOpen.hidden = !manipulation.canOpen;
+  handlingSound.hidden = !manipulation.hasLiquid || !manipulation.canOpen;
   handlingOpen.textContent = manipulation.opened ? 'Fermer le récipient' : 'Ouvrir le récipient';
   const text = manipulation.hasLiquid
     ? `${manipulation.opened ? 'Récipient ouvert' : 'Récipient fermé'} · liquide restant : ${Math.round(manipulation.remaining * 100)} %`
@@ -1683,8 +1778,22 @@ handlingTilt.addEventListener('click', () => {
   handlingTilt.textContent = manipulation.tiltMode ? 'Geste : incliner' : 'Geste : soulever';
 });
 handlingOpen.addEventListener('click', () => { manipulation.toggleOpen(); paintHandlingState(); });
+handlingSound.addEventListener('click', async () => {
+  handlingSound.disabled = true;
+  try {
+    const on = await manipulation.toggleSound();
+    handlingSound.setAttribute('aria-pressed', String(on));
+    handlingSound.textContent = on ? 'Son : activé' : 'Son : désactivé';
+  } catch {
+    handlingSound.textContent = 'Son indisponible — réessayer';
+  } finally { handlingSound.disabled = false; }
+});
 document.getElementById('manipulate-reset')!.addEventListener('click', () => { manipulation.reset(); paintHandlingState(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && manipulation.enabled) setHandling(false); });
+// Échap quitte la manipulation, sauf dans un champ texte ou s'il vient de fermer un volet ou un tiroir.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.defaultPrevented || (e.target as HTMLElement).closest?.('input[type="text"], textarea')) return;
+  if (manipulation.enabled) setHandling(false);
+});
 navSel.addEventListener('change', () => { if (S.free) setHandling(false); });
 
 // ---------------------------------------------------------------- démarrage
@@ -1714,23 +1823,22 @@ if (reference) {
   placeReference();
   suspendedUntil = Infinity;
 }
-status.textContent = 'Compilation des shaders…';
-status.hidden = false;
+boot.step('Compilation des shaders…');
 step(0);
 // Pas de renderer.compileAsync(scene, camera) : il compilait pour le canevas, que le pipeline d'image n'utilise pas
 // (≈ 2 s, mesuré) ; bs.prepare compile la scène dans ses vrais contextes.
 await platePending;
 await bs.prepare();
-status.hidden = true;
+boot.ready();
 document.documentElement.dataset.ready = '1';
 
 let last = performance.now();
 function loop(): void {
-  const now = performance.now(), dt = Math.min((now - last) / 1000, 1 / 20);
+  const now = performance.now(), elapsed = Math.min((now - last) / 1000, 0.25), dt = Math.min(elapsed, 1 / 20);
   last = now;
   free.step(dt);
   if (pt.active || exrBusy) return;   // lancer de rayons / lecture HDR : scène figée
-  step(dt);
+  step(dt, elapsed);
   draw();
   countFrame(now);
 }
@@ -1739,8 +1847,10 @@ if (!qs.has('noloop')) renderer.setAnimationLoop(loop);
 // ============================================================================ API de test et capture (temps simulé)
 const ctx = {
   renderer, scene, camera, controls, bs, shots: SHOTS, manipulation, lightmap, selectRenderer,
-  /** Lancer de rayons mutracer (moteur de rendu du volet Graphismes). */
-  pt,
+  /** Profil de Burley (tests de la diffusion sous la surface). */
+  burley: { cdf: burleyCdf, inverseCdf: burleyInverseCdf, profile: burleyProfile, transmittance: burleyTransmittance },
+  /** Lancer de rayons choisi (moteur de rendu du volet Graphismes). */
+  get pt(): PathTracer { return pt; },
   captureEXR,
   /** Temps simulé (s). */
   get simT(): number { return simT; },

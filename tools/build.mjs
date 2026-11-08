@@ -8,13 +8,20 @@ const THREE = JSON.parse(fs.readFileSync('package.json', 'utf8')).dependencies.t
 // Lancer de rayons de la page Studio (src/studio/pathtracer.ts) : modules ESM servis tels quels (le BVH tourne dans un
 // worker et les poids du débruiteur sont lus relativement au module), chargés à la demande. Versions installées.
 // oidn-webgpu : son bundle autonome (lib/ importe sans extension, pour les bundlers seulement).
-const MUTRACER = { '@meimu/mutracer': 'lib/main.js', 'oidn-webgpu': 'dist/oidn.js' };
+// three-gpu-pathtracer (src/studio/threeGpuTracer.ts) : sources ESM servies telles quelles ; clé finissant par « / » :
+// préfixe de chemins (importmap).
+const MUTRACER = { '@meimu/mutracer': 'lib/main.js', 'oidn-webgpu': 'dist/oidn.js', 'three-gpu-pathtracer/webgpu': 'src/webgpu/index.js',
+  'three-gpu-pathtracer/src/': 'src/', 'three-mesh-bvh': 'src/index.js', 'three-mesh-bvh/webgpu': 'src/webgpu/index.js' };
+const PT_EXTERNAL = ['three-gpu-pathtracer/*', 'three-mesh-bvh', 'three-mesh-bvh/*', 'oidn-webgpu'];
 const version = (name) => JSON.parse(fs.readFileSync(`node_modules/${name}/package.json`, 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(THREE) || version('three') !== THREE) {
   throw new Error(`Three.js doit être épinglé et installé en ${THREE} ; exécuter npm ci avant le build.`);
 }
-const ptImports = (local) => Object.fromEntries(Object.entries(MUTRACER).map(([name, file]) =>
-  [name, local ? `/node_modules/${name}/${file}` : `https://cdn.jsdelivr.net/npm/${name}@${version(name)}/${file}`]));
+const ptPackage = (name) => name.split('/').slice(0, name.startsWith('@') ? 2 : 1).join('/');
+const ptImports = (local) => ({ ...Object.fromEntries(Object.entries(MUTRACER).map(([name, file]) => {
+  const pkg = ptPackage(name);
+  return [name, local ? `/node_modules/${pkg}/${file}` : `https://cdn.jsdelivr.net/npm/${pkg}@${version(pkg)}/${file}`];
+})), 'three/examples/jsm/': local ? '/node_modules/three/examples/jsm/' : `https://cdn.jsdelivr.net/npm/three@${THREE}/examples/jsm/` });
 await build({
   entryPoints: ['src/lab/main.ts'],
   banner: thirdPartyBanner,
@@ -74,7 +81,7 @@ await build({
   entryPoints: ['src/studio/main.ts'],
   banner: thirdPartyBanner,
   bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/studio.js',
-  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*', '@meimu/mutracer'],
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*', '@meimu/mutracer', ...PT_EXTERNAL],
   minify: process.argv.includes('--min'), legalComments: 'none', logLevel: 'warning',
 });
 const sjs = fs.readFileSync('dist/studio.js', 'utf8');
@@ -93,6 +100,8 @@ console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');
 // Textures de la plaque (Poly Haven, CC0) : chargées par la page Studio à la demande (src/studio/plates.ts).
 fs.mkdirSync('dist/plaques', { recursive: true });
 for (const f of fs.readdirSync('assets/plaques')) if (f.endsWith('.jpg')) fs.copyFileSync(`assets/plaques/${f}`, `dist/plaques/${f}`);
+// Scans de fruits et planche (Poly Haven, CC0) : chargés seulement par la catégorie « Fruits » (src/studio/fruits.ts).
+fs.cpSync('assets/fruits', 'dist/fruits', { recursive: true });
 
 // Page typographie en cartes volantes (C19) → dist/type.html (three local, tests et captures) et dist/type-artifact.html (CDN).
 // Polices Google chargées à l'exécution (balise <link> du modèle) : aucun fichier de police dans le dépôt.

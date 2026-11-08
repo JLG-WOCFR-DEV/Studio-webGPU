@@ -15,6 +15,8 @@ export interface EngineContext {
   ssr: boolean;
   /** Appelé après chaque réglage (la page suspend la chorégraphie). */
   onChange(): void;
+  /** Niveau du liquide demandé pendant une simulation (Manipuler) : vrai si elle le prend comme volume de départ. */
+  setFill?(height: number): boolean;
 }
 
 export interface EnginePanel {
@@ -73,7 +75,7 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   const medSec = panel.section('Liquide et mousse', 'milieu composite : liquide sous la ligne de remplissage, mousse, air dans le goulot');
   const base = bs.stage.socleTop;
   panel.slider(medSec, 'Niveau du liquide', 0.05, 0.95, 0.005, () => (M.fillHeight.value as number) - base,
-    (v) => { M.fillHeight.value = base + v; bs.bubbles.setFillHeight(v); ctx.onChange(); }, (v) => `${f2(v)} m`);
+    (v) => { if (!ctx.setFill?.(base + v)) M.fillHeight.value = base + v; bs.bubbles.setFillHeight(v); ctx.onChange(); }, (v) => `${f2(v)} m`);
   panel.color(medSec, 'Couleur du liquide', col(M.liquidColor), setCol(M.liquidColor));
   panel.slider(medSec, 'Distance d’absorption', 0.02, 2, 0.01, num(M.liquidDistance), setNum(M.liquidDistance), (v) => `${f2(v)} m`,
     () => 'courte : couleur dense ; longue : liquide clair');
@@ -150,12 +152,14 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
       const f = img.currentFlags;
       if (!f) return;
       img.configure({ ...f, [k]: v });
-      void img.prepare().then(() => panel.refreshAll());
+      img.prepare().then(() => panel.refreshAll(), (e: unknown) => console.warn('Moteur : graphe d’image non compilé', e));
       ctx.onChange();
     }, needsSSR ? () => !ctx.ssr : undefined);
   };
   stageToggle('Anticrénelage temporel (TRAA)', 'traa');
   stageToggle('Réflexions d’écran', 'ssr', true);
+  stageToggle('Lumière indirecte (SSGI)', 'gi');
+  stageToggle('Ombres de contact', 'contactShadows');
   stageToggle('Reflet de la bouteille sur le socle', 'coatSSR', true);
   stageToggle('Profondeur de champ', 'dof');
   stageToggle('Flou de mouvement', 'motionBlur');

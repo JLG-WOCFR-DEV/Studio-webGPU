@@ -27,13 +27,21 @@
 
   .status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(460px, calc(100% - 32px)); text-align: center;
             font: 400 14px/1.5 var(--font-ui); color: var(--ink); background: rgba(24, 16, 16, .85); border: 1px solid var(--line); padding: 16px 18px; border-radius: 4px; }
+  /* Problème de démarrage ou GPU perdu : le message passe devant tout, avec ses actions. */
+  .status.problem { z-index: 100; width: min(460px, calc(100% - 32px)); box-sizing: border-box; background: rgba(24, 16, 16, .96); }
+  .status .problem-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+  .status button { min-height: 44px; padding: 0 14px; font: 500 13px/1 var(--font-ui); color: var(--ink); background: rgba(255, 255, 255, .1); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+  .status button:hover { background: rgba(255, 255, 255, .18); }
+  .status button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .status .problem-code { margin: 12px 0 0; font: 400 11px/1.4 var(--font-mono); color: var(--muted); }
+  .status textarea { width: 100%; height: 120px; box-sizing: border-box; margin-top: 12px; font: 400 11px/1.4 var(--font-mono); color: var(--ink); background: rgba(0, 0, 0, .4); border: 1px solid var(--line); }
 
   /* Panneau LIVE STUDIO : bande translucide en bas, trois colonnes (libellé à gauche, valeur à droite, curseur dessous). */
   .live { position: absolute; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%);
           width: min(640px, calc(100% - 32px)); box-sizing: border-box; padding: 10px 16px 12px; border-radius: 6px;
           background: var(--glass); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line);
           display: grid; gap: 8px; user-select: none; }
-  .live-head { display: flex; align-items: center; gap: 8px; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .live-head { display: flex; align-items: center; gap: 8px; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
   .ctls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
   .ctl { display: grid; gap: 6px; min-width: 0; }
@@ -50,7 +58,7 @@
   .rng:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 2px; }
 
   /* Bouton « Réglages » (à droite de l'en-tête) et tiroirs des options : volet à gauche, arrêté au-dessus de la bande (--live-h, mesurée en JS). */
-  .live-head .more { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
+  .live-head .more { font: 500 11px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
                      color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; cursor: pointer; }
   .live-head .acts { margin-left: auto; display: flex; gap: 6px; }
   .live-head .acts:empty { display: none; }
@@ -63,7 +71,7 @@
           max-height: calc(100% - var(--opts-top, 16px) - 24px - var(--live-h, 96px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; padding: 12px 16px 14px; border-radius: 6px; background: var(--glass);
           backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--line); display: grid; gap: 12px; }
   .opts[hidden] { display: none; }
-  .opts h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .opts h2 { margin: 0; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   .grp { display: grid; gap: 8px; }
   .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
   .opts select { width: 100%; font: 400 12px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .35); border: 1px solid var(--line);
@@ -85,7 +93,7 @@
                    border-radius: 3px; padding: 6px 8px; cursor: pointer; }
   .layers .sel { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .layers .sel[aria-current="true"] { border-color: var(--accent); background: rgba(224, 48, 58, .14); }
-  .layers .k { font: 500 9.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-right: 8px; }
+  .layers .k { font: 500 10.5px/1 var(--font-mono); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin-right: 8px; }
   .layers .eye { width: 30px; padding: 6px 0; }
   .layers li.off .sel { opacity: .5; }
   .layers button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
@@ -94,7 +102,7 @@
   .opts .btn.ico { width: 28px; padding: 5px 0; font-size: 11px; letter-spacing: 0; }
   .l-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
   .l-overlay polygon { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; stroke-linejoin: round; }
-  .opts .btn { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; font: 500 10px/1.2 var(--font-mono);
+  .opts .btn { position: relative; display: flex; align-items: center; justify-content: center; text-align: center; font: 500 11px/1.2 var(--font-mono);
                letter-spacing: .1em; text-transform: uppercase; color: var(--ink); background: rgba(0, 0, 0, .25); border: 1px solid var(--line);
                border-radius: 3px; padding: 7px 8px; cursor: pointer; }
   .opts .btn:hover:not(:disabled) { border-color: var(--accent); }
@@ -104,7 +112,7 @@
   .opts .decor-color { display: flex; align-items: center; gap: 8px; }
   .chk { display: flex; align-items: center; gap: 8px; font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
   .chk input { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
-  .note { margin: 0; font: 400 10.5px/1.4 var(--font-ui); color: var(--muted); }
+  .note { margin: 0; font: 400 11.5px/1.4 var(--font-ui); color: var(--muted); }
 
   /* Panneau « Moteur » : volet à droite, sur toute la hauteur, défilant ; mêmes classes que le panneau du banc (src/lab/ui.ts). */
   .engine { position: absolute; top: var(--side-top); right: 16px; bottom: 16px; width: min(340px, calc(100% - 32px)); box-sizing: border-box;
@@ -112,27 +120,29 @@
             backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); z-index: 2; }
   .engine[hidden] { display: none; }
   .engine-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px 18px; border-bottom: 1px solid var(--line); }
-  .engine-head h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
+  .engine-head h2 { margin: 0; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
   .engine-head .x { margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center; font: 400 16px/1 var(--font-ui); color: var(--ink);
                     background: transparent; border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
-  .engine-div { margin: 0; padding: 14px 18px 0; font: 500 9.5px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .engine-div { margin: 0; padding: 14px 18px 0; font: 500 10.5px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   #gfx-quick .sec { background: rgba(224, 48, 58, .06); }
   .engine-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .25) transparent; }
   .engine-foot { display: flex; gap: 8px; align-items: center; padding: 10px 18px 12px; border-top: 1px solid var(--line); }
   .engine-foot .note { flex: 1; }
-  .engine-foot button { font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); background: transparent;
+  .engine-foot button { font: 500 11px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); background: transparent;
                         border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; cursor: pointer; white-space: nowrap; }
   .engine .sec { padding: 14px 18px 12px; border-bottom: 1px solid var(--line); display: grid; gap: 10px; }
   .engine .sec:last-child { border-bottom: none; }
   .engine .sec-head { display: grid; gap: 3px; }
-  .engine .sec-title { margin: 0; font: 500 10px/1.2 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
-  .engine .sec-note { font: 400 10.5px/1.35 var(--font-ui); color: var(--muted); }
+  .engine .sec-title { margin: 0; font: 500 11px/1.2 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
+  .engine .sec-note { font: 400 11.5px/1.35 var(--font-ui); color: var(--muted); }
   .engine .row { display: grid; gap: 6px; }
   .engine .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .engine .lbl { font: 400 12px/1.25 var(--font-ui); color: var(--ink); }
   .engine .val { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .engine .aux { font: 400 10px/1.3 var(--font-mono); color: var(--muted); }
-  .engine .row-toggle, .engine .row-readout { grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+  .engine .aux { font: 400 11px/1.3 var(--font-mono); color: var(--muted); }
+  .engine .row-toggle, .engine .row-readout { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+  /* Lecture longue (format d'export, détail d'un calcul) : retour à la ligne, sans élargir le panneau. */
+  .engine .row-readout .val { white-space: normal; overflow-wrap: anywhere; text-align: right; line-height: 1.3; }
   .engine .row-toggle { cursor: pointer; }
   .engine .row-toggle.off { opacity: .45; cursor: default; }
   .engine .row-color { grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; cursor: pointer; }
@@ -163,8 +173,8 @@
     .live { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 8px 12px 10px; gap: 6px; width: calc(100% - 20px); }
     .ctls { gap: 10px; }
     .ctl-top { flex-direction: column; align-items: flex-start; gap: 3px; }
-    .ctl label { font-size: 9.5px; letter-spacing: .04em; }
-    .ctl output { font-size: 10.5px; }
+    .ctl label { font-size: 10.5px; letter-spacing: .04em; }
+    .ctl output { font-size: 11.5px; }
     .opts { --opts-top: 56px; left: 10px; width: calc(100% - 20px); padding: 10px 12px 12px; }
     .row2 { gap: 10px 12px; }
     /* Cinq boutons : ils passent à la ligne, sous « LIVE STUDIO », plutôt que d'élargir la page. */
@@ -173,7 +183,7 @@
   }
   /* Mention de licence de l'objet du lab (dragon de Stanford : crédit obligatoire). */
   .credit { position: absolute; right: 16px; top: var(--side-top); max-width: min(300px, calc(100% - 32px)); margin: 0; pointer-events: none;
-            font: 400 10px/1.4 var(--font-ui); color: var(--muted); text-align: right; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+            font: 400 11px/1.4 var(--font-ui); color: var(--muted); text-align: right; text-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
   .credit[hidden] { display: none; }
   @media (max-width: 920px) { .credit { top: auto; bottom: calc(var(--live-h, 120px) + 24px); } }
 
@@ -204,7 +214,7 @@
   .hud .fps[hidden] { display: none; }
   .fps .u, .fps .ms { color: var(--muted); }
   .fps .ms { padding-left: 6px; border-left: 1px solid var(--line); min-width: 6ch; }
-  .tool { padding: 0 13px 0 11px; font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; transition: border-color .15s, color .15s; }
+  .tool { padding: 0 13px 0 11px; font: 500 11px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; transition: border-color .15s, color .15s; }
   .tool:hover { border-color: rgba(255, 255, 255, .32); }
   .tool[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
   .tool:focus-visible, .live-head .scene:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -218,7 +228,7 @@
   .scene .ico { width: 14px; height: 14px; }
   .scene .chev { width: 12px; height: 12px; color: var(--muted); transition: transform .15s; }
   .live-title { white-space: nowrap; }
-  .scene-cat { font: 500 9.5px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .scene-cat { font: 500 10.5px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
   .scene-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 
   /* Interrupteur (givre) : coupé par défaut. */
@@ -239,8 +249,8 @@
   .cam-body[hidden] { display: none; }
   .lens-adv .sec { display: grid; gap: 10px; }
   .lens-adv .sec-head { display: grid; gap: 3px; }
-  .lens-adv .sec-title { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
-  .lens-adv .sec-note, .lens-adv .aux { font: 400 10.5px/1.35 var(--font-ui); color: var(--muted); }
+  .lens-adv .sec-title { margin: 0; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .lens-adv .sec-note, .lens-adv .aux { font: 400 11.5px/1.35 var(--font-ui); color: var(--muted); }
   .lens-adv .row { display: grid; gap: 6px; }
   .lens-adv .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
   .lens-adv .row-readout { grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
@@ -253,15 +263,15 @@
           max-height: calc(100% - var(--side-top) - 24px - var(--live-h, 96px)); overflow-y: auto; padding: 12px 16px 14px; border-radius: 6px;
           background: var(--glass); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border: 1px solid var(--line); display: grid; gap: 14px; }
   .side[hidden] { display: none; }
-  .side h2 { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .side h2 { margin: 0; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   .side .row2 { gap: 14px 16px; }
 
   /* Choix en cartes et pastilles (tiroir Scène, ambiances) ; aria-pressed = choix en cours. */
   .pick-val { font: 400 11px/1 var(--font-ui); color: var(--ink); }
-  .cats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .cats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .cats button, .cards button, .chips button { font: 400 11.5px/1.2 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .25); border: 1px solid var(--line);
                                                border-radius: 4px; cursor: pointer; transition: border-color .15s, background .15s; }
-  .cats button { display: grid; justify-items: center; gap: 5px; padding: 8px 2px 7px; font: 500 8.5px/1.1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
+  .cats button { display: grid; justify-items: center; gap: 5px; padding: 8px 2px 7px; font: 500 10px/1.1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; }
   .cats .ico { width: 20px; height: 20px; }
   .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
   .cards button { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; text-align: left; }
@@ -320,9 +330,9 @@
              z-index: 1; display: grid; gap: 10px; padding: 16px 18px; border-radius: 6px; background: var(--glass); border: 1px solid var(--line);
              backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); pointer-events: none; }
   .pt-load[hidden] { display: none; }
-  .pt-load-title { margin: 0; font: 500 10px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
+  .pt-load-title { margin: 0; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); }
   .pt-load-text { margin: 0; font: 400 12px/1.35 var(--font-ui); color: var(--ink); }
-  .pt-load-sub { margin: 0; font: 400 10px/1.3 var(--font-mono); color: var(--muted); }
+  .pt-load-sub { margin: 0; font: 400 11px/1.3 var(--font-mono); color: var(--muted); }
   #pt-badge { background: linear-gradient(to right, rgba(224, 48, 58, .4) var(--p, 0%), transparent var(--p, 0%)), var(--glass); }
   @media (prefers-reduced-motion: reduce) { .meter i { transition: none; } .meter.indeterminate i { animation: none; width: 100%; opacity: .5; } }
 
@@ -379,6 +389,7 @@
     <symbol id="i-bieres" viewBox="0 0 24 24"><path d="M5.5 4h13L17 20.2a1 1 0 0 1-1 .8H8a1 1 0 0 1-1-.8z"/><path d="M6 8.5h12"/><path d="M10 12.5v4M13.5 11.5v2"/></symbol>
     <symbol id="i-canettes" viewBox="0 0 24 24"><path d="M7 5.5C7 4.1 9.2 3 12 3s5 1.1 5 2.5v13c0 1.4-2.2 2.5-5 2.5s-5-1.1-5-2.5z"/><path d="M7 5.5C7 6.9 9.2 8 12 8s5-1.1 5-2.5M7 17c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5"/></symbol>
     <symbol id="i-parfums" viewBox="0 0 24 24"><path d="M9.5 2.5h5v4h-5z"/><path d="M6 10a2.5 2.5 0 0 1 2.5-2.5h7A2.5 2.5 0 0 1 18 10v8.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 18.5z"/><path d="M9 11.5v6"/></symbol>
+    <symbol id="i-fruits" viewBox="0 0 24 24"><circle cx="9" cy="15" r="4.5"/><circle cx="16" cy="13" r="4.5"/><path d="M12 9c0-3 1-5 4-6M12 9c-2-2-4-2-6-1"/></symbol>
     <symbol id="i-objets" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
     <symbol id="i-lumiere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
     <symbol id="i-graphismes" viewBox="0 0 24 24"><path d="M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1"/><circle cx="15" cy="6.5" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17.5" r="2"/></symbol>
@@ -400,9 +411,10 @@
     <p class="view-hint" id="nav-note" role="status" hidden></p>
   </div>
   <div id="manipulate-help" class="handling" hidden>
-    <p>Saisissez l’objet pour le soulever. Maj + glisser pour l’incliner. Relâchez pour le reposer.</p>
+    <p>Saisissez l’objet pour le soulever. Maj + glisser pour l’incliner. Secouez pour faire déferler le liquide. Relâchez pour le reposer.</p>
     <div><button class="btn" id="manipulate-tilt" type="button" aria-pressed="false">Geste : soulever</button>
     <button class="btn" id="manipulate-open" type="button">Ouvrir le récipient</button>
+    <button class="btn" id="manipulate-sound" type="button" aria-pressed="false">Son : désactivé</button>
     <button class="btn" id="manipulate-reset" type="button">Réinitialiser</button></div>
     <output id="manipulate-state" aria-live="polite"></output>
   </div>
@@ -471,6 +483,18 @@
   </div>
   <!-- Tiroir « Scène » (icône de la barre de vue) : environnement de l'objet, décor et plaque du socle. -->
   <div class="opts" id="scene-opts" hidden>
+    <div class="grp" id="g-fruit" hidden>
+      <div class="l-head"><h2>Diffusion sous la surface</h2><input id="c-fruit-enabled" type="checkbox" checked aria-label="Activer la diffusion sous la surface"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-diffusion">Rayon de diffusion</label><output id="v-fruit-diffusion" for="c-fruit-diffusion">1,00 ×</output></div>
+        <input class="rng" id="c-fruit-diffusion" type="range" min="0" max="3" step="0.01" value="1" aria-describedby="fruit-note"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-translucency">Translucidité</label><output id="v-fruit-translucency" for="c-fruit-translucency">1,00 ×</output></div>
+        <input class="rng" id="c-fruit-translucency" type="range" min="0" max="3" step="0.01" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-backlight">Contre-jour</label><output id="v-fruit-backlight" for="c-fruit-backlight">3,2</output></div>
+        <input class="rng" id="c-fruit-backlight" type="range" min="0" max="8" step="0.1" value="3.2"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-fruit-backAzimuth">Direction du contre-jour</label><output id="v-fruit-backAzimuth" for="c-fruit-backAzimuth">160°</output></div>
+        <input class="rng" id="c-fruit-backAzimuth" type="range" min="-180" max="180" step="1" value="160"></div>
+      <p class="note" id="fruit-note">La lumière entre dans le fruit, s’y diffuse et ressort plus loin. Décochez la case pour comparer avec une peau opaque. Réglages conservés dans l’adresse.</p>
+    </div>
     <div class="grp"><h2 id="h-decor">Décor</h2><div class="cards two" id="p-decor" role="group" aria-labelledby="h-decor"></div><select id="o-decor" hidden></select></div>
     <div class="grp" id="g-decor-color" hidden><div class="l-head"><h2><label for="o-decor-color">Couleur du décor</label></h2>
       <span class="decor-color"><input class="clr" type="color" id="o-decor-color" value="#c9ab7c"><button class="btn" type="button" id="o-decor-color-reset">D'origine</button></span></div></div>
@@ -590,6 +614,129 @@
       <button id="engine-reset" type="button">Valeurs d’origine</button></div>
   </aside>
 </main>
+<script>
+// Garde-fou du démarrage. Script classique, lancé avant le module : il reste actif si le module ou Three.js ne se
+// chargent pas (réseau, CDN, navigateur trop ancien). src/studio/main.ts le pilote par window.__studioBoot.
+// Codes : R00 erreur inattendue, R01 WebGPU indisponible, R02 fichier absent, R03 plus de progrès, R05 GPU perdu.
+(function () {
+  var QUIET_MS = 45000, QUIET_AFTER_ERROR_MS = 10000;
+  var status = document.getElementById('status');
+  var step = status.textContent, errors = [], context = {};
+  var idle = 0, last = performance.now(), ready = false, leaving = false, shown = null, waited = false;
+
+  function remember(message) {
+    errors.push(String(message).slice(0, 300));
+    if (errors.length > 8) errors.shift();
+  }
+  function diagnostic(code) {
+    var nav = navigator;
+    return JSON.stringify({ code: code, etape: step, tempsMs: Math.round(performance.now()), page: location.pathname + location.search,
+      navigateur: nav.userAgent, memoireGo: nav.deviceMemory || null, coeurs: nav.hardwareConcurrency || null,
+      ecran: [screen.width, screen.height, window.devicePixelRatio], webgpu: 'gpu' in nav, gpu: context.gpu || null, erreurs: errors }, null, 2);
+  }
+  function button(parent, label, action) {
+    var node = document.createElement('button');
+    node.type = 'button'; node.textContent = label; node.addEventListener('click', action);
+    parent.appendChild(node);
+    return node;
+  }
+  function copyDiagnostic(node, code) {
+    var text = diagnostic(code);
+    function manual() {
+      var area = document.createElement('textarea');
+      area.value = text; area.readOnly = true; area.setAttribute('aria-label', 'Diagnostic à copier');
+      node.parentNode.parentNode.appendChild(area); area.select();
+    }
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { node.textContent = 'Diagnostic copié'; }, manual);
+    else manual();
+  }
+  function hide() {
+    shown = null;
+    status.classList.remove('problem');
+    status.removeAttribute('role');
+    status.textContent = step;
+    status.hidden = ready;
+  }
+  // `fatal` : la page ne repartira pas seule. Sinon le travail continue, et le visiteur peut patienter.
+  function show(code, message, fatal) {
+    if (shown && shown.fatal) return;
+    shown = { code: code, fatal: fatal };
+    status.hidden = false;
+    status.classList.add('problem');
+    status.setAttribute('role', 'alert');
+    status.textContent = message;
+    var actions = document.createElement('div');
+    actions.className = 'problem-actions';
+    status.appendChild(actions);
+    if (!fatal) button(actions, 'Patienter', function () { waited = true; idle = 0; hide(); });
+    if (code !== 'R01') button(actions, 'Réessayer', function () { location.reload(); });
+    // Les réflexions d'écran sont le pipeline le plus exigeant, et le seul déjà refusé par un compilateur de shaders.
+    var url = new URL(location.href);
+    if ((code === 'R00' || code === 'R03' || code === 'R05') && !url.searchParams.has('nossr')) {
+      url.searchParams.set('nossr', '');
+      button(actions, 'Réessayer sans reflets d’écran', function () { location.replace(url.href); });
+    }
+    var copy = button(actions, 'Copier le diagnostic', function () { copyDiagnostic(copy, code); });
+    var label = document.createElement('p');
+    label.className = 'problem-code'; label.textContent = 'Code ' + code;
+    status.appendChild(label);
+    console.warn('[démarrage] ' + code + ' : ' + message);
+  }
+
+  var NO_WEBGPU = 'WebGPU n’est pas disponible dans ce navigateur. La page Studio exige WebGPU : ouvrez-la dans Chrome ou Edge récent, ou dans Safari 26 ou plus récent sur Mac, iPhone et iPad.';
+  if (!('gpu' in navigator)) show('R01', NO_WEBGPU, true);
+
+  addEventListener('error', function (event) {
+    var target = event.target;
+    if (target && target.tagName === 'SCRIPT') {
+      remember('script : ' + (target.src || 'dans la page'));
+      if (!ready) show('R02', 'Un fichier de l’application n’a pas pu être chargé. Vérifiez votre connexion, puis réessayez.', true);
+    } else if (event.message) {
+      remember(event.message);
+      if (!ready) show('R00', 'Le Studio n’a pas pu démarrer à cause d’une erreur inattendue.', true);
+    }
+  }, true);
+  addEventListener('unhandledrejection', function (event) {
+    var reason = event.reason;
+    remember(reason && reason.message || reason);
+  });
+  addEventListener('pagehide', function () { leaving = true; });
+
+  var watch = setInterval(function () {
+    var now = performance.now(), delta = Math.min(now - last, 1000);
+    last = now;
+    if (ready) return clearInterval(watch);
+    if (document.hidden) return;
+    idle += delta;
+    if (!shown && !waited && idle >= (errors.length ? QUIET_AFTER_ERROR_MS : QUIET_MS)) {
+      show('R03', 'La préparation est longue sur cet appareil. Vous pouvez patienter ou réessayer.', false);
+    }
+  }, 250);
+
+  window.__studioBoot = {
+    noWebGPU: NO_WEBGPU,
+    fail: function (code, message) { show(code, message, true); },
+    remember: remember,
+    setGPU: function (gpu) { context.gpu = gpu; },
+    step: function (label) {
+      step = label; idle = 0; waited = false;
+      if (shown && !shown.fatal) hide();
+      if (!shown) { status.textContent = label; status.hidden = false; }
+    },
+    ready: function () {
+      ready = true;
+      // La page a fini de démarrer : une erreur annexe survenue entre-temps ne doit pas rester à l'écran.
+      if (shown && shown.code !== 'R05') hide();
+      if (!shown) status.hidden = true;
+    },
+    deviceLost: function (info) {
+      if (leaving) return;
+      remember('GPU perdu : ' + (info && (info.reason || info.message) || 'raison inconnue'));
+      show('R05', 'L’affichage 3D s’est arrêté : la carte graphique a été réinitialisée ou manque de mémoire. Rechargez la page pour reprendre.', true);
+    },
+  };
+})();
+</script>
 <!--SCRIPT-->
 </body>
 </html>

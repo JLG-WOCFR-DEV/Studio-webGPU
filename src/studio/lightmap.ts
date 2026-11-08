@@ -193,8 +193,13 @@ export class StudioLightmap {
         material.color.multiplyScalar(1 - mesh.material.metalness);
         const proxy = new Mesh(original.geometry, material);
         proxy.matrixAutoUpdate = false; proxy.matrix.copy(mesh.matrixWorld); scene.add(proxy);
-        const result = unwrapUVs(proxy, { resolution: settings.size, padding: 4 });
-        if (!result) { material.dispose(); throw new Error(`Atlas impossible : ${mesh.name}`); }
+        if (original.geometry.userData.lightmapFromUV) {
+          // Plis denses : le dépliage les découpe en cartes dont les marges ne tiennent plus dans l'atlas.
+          proxy.geometry = original.geometry.clone();
+          proxy.geometry.setAttribute('uv1', original.geometry.getAttribute('uv').clone());
+        } else if (!unwrapUVs(proxy, { resolution: settings.size, padding: 4 })) {
+          material.dispose(); throw new Error(`Atlas impossible : ${mesh.name}`);
+        }
         const mapper = new LightMapper(this.renderer, settings.size, vxgiIrradiance(volume, { coneCount: 6 }));
         mapper.addObjects([proxy]); bake.surfaces.push({ original, proxy, mapper });
       }

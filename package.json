@@ -11,9 +11,12 @@
     "test:r187": "node tools/run-tests.mjs tools/tests-r187.mjs",
     "test:features": "node tools/run-tests.mjs tools/tests-features.mjs",
     "test:manipulation": "node tools/run-tests.mjs tools/tests-manipulation.mjs",
+    "test:fluids": "node tools/run-tests.mjs tools/tests-fluids.mjs",
+    "test:fluid-effects": "node tools/run-tests.mjs tools/tests-fluid-effects.mjs",
     "test:preview": "node tools/run-tests.mjs tools/tests-preview.mjs",
     "test:puddle": "node tools/run-tests.mjs tools/check-puddle.mjs",
     "test:lightmap": "node tools/run-tests.mjs tools/tests-lightmap.mjs",
+    "test:startup": "node tools/run-tests.mjs tools/tests-startup.mjs",
     "prepare:preview": "node tools/prepare-preview.mjs",
     "test:gi": "node tools/run-tests.mjs tools/tests-gi.mjs all",
     "test:gi:19": "node tools/run-tests.mjs tools/tests-gi.mjs 19"
@@ -23,7 +26,9 @@
   "license": "ISC",
   "dependencies": {
     "@meimu/mutracer": "0.2.0",
-    "three": "0.187.0"
+    "three": "0.187.0",
+    "three-gpu-pathtracer": "0.0.28",
+    "three-mesh-bvh": "0.9.18"
   },
   "devDependencies": {
     "@types/three": "0.187.0",

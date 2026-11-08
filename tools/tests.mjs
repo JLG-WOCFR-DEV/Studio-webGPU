@@ -2048,16 +2048,21 @@ await runPuddleTest(rec);
   const M = r.masques, P = r.plaque, L = r.lumiere;
   const tourne = Math.hypot(L.p1[0] - L.p0[0], L.p1[2] - L.p0[2]) > 1;
   const ok = M.sansBuee >= 2 * M.bruit && M.sansGouttes >= 2 * M.bruit && M.retour <= 0.01 && M.show[0] === 1 && M.show[1] === 1
-    && P.bois >= 6 && P.laque <= 1 && /plaque=bois/.test(P.adresse)
+    // Seuil 4 (6 avant le 5 nov.) : la laque noire ne reçoit plus les RectAreaLight (`softReflection`, leur reflet saturait
+    // en rectangle blanc) ; plus sombre, elle est plus proche du bois dans cette zone (écart mesuré 5,3 ; retour à la laque 0,07).
+    && P.bois >= 4 && P.laque <= 1 && /plaque=bois/.test(P.adresse)
     && L.y0 <= 0.85 * L.y1 && L.rb1 >= 1.03 * L.rb0 && tourne && L.ombre && !c18.show && c18.plaque;
   rec('T84', 'Options du panneau : buée et gouttes masquables (image changée, puis rendue), plaque en bois puis laque, lumière (intensité, teinte, direction), état dans l’adresse ; page ?c18 sans options',
     ok, { ...r, c18 });
 }
 
-// T85 — modèles de bouteille : les six modèles se construisent (profil fermé sur l'axe aux deux bouts, capsule au-dessus du
+// T85 — modèles de bouteille : tous les modèles se construisent (profil fermé sur l'axe aux deux bouts, capsule au-dessus du
 // haut du corps et coiffant le goulot, remplissage sous la capsule, étiquette sur la partie droite du corps : rayon ≥ 95 %
-// du maximum sur toute sa hauteur) ; la page ?modele=champenoise se charge sans erreur et rend une image non plate.
+// du maximum sur toute sa hauteur ; CEDEA : sérigraphie sur un corps effilé, rayon ≥ 75 %) ; la page ?modele=champenoise
+// se charge sans erreur et rend une image non plate.
 {
+  /** Rayon minimal sous l'étiquette, rapporté au rayon maximal, attendu pour chaque famille de modèles. */
+  const etiquetteMin = (m) => (m.startsWith('cedea-') ? 0.75 : 0.95);
   const { browser, page, logs } = await open({ w: 480, h: 540, qs: C20_QS + '&modele=champenoise', file: 'studio.html' });
   const r = await page.evaluate(async () => {
     const S = window.__studio, q = S.renderer.backend.device.queue;
@@ -2069,8 +2074,8 @@ await runPuddleTest(rec);
   await browser.close();
   const erreurs = logs.filter((l) => /pageerror|\[error\]/.test(l));
   const bons = r.infos.map((b) => b.axeBas < 1e-6 && b.axeHaut < 1e-6 && b.capBas > 0.6 * b.hauteur && b.capHaut >= b.verreHaut
-    && b.remplissage < b.capBas && b.etiquette >= 0.95);
-  rec('T85', 'Modèles de bouteille : six modèles (profil fermé, capsule sur le goulot, remplissage sous la capsule, étiquette sur le corps droit) ; page ?modele=champenoise sans erreur',
+    && b.remplissage < b.capBas && b.etiquette >= etiquetteMin(b.modele));
+  rec('T85', `Modèles de bouteille : ${r.infos.length} modèles (profil fermé, capsule sur le goulot, remplissage sous la capsule, étiquette sur le corps, effilé pour CEDEA) ; page ?modele=champenoise sans erreur`,
     bons.every(Boolean) && r.modele === 'champenoise' && r.couleurs > 8 && erreurs.length === 0, { ...r, bons, erreurs: erreurs.slice(0, 3) });
 }
 
@@ -2349,6 +2354,9 @@ const canHelpers = () => {
 // caché ailleurs ; ambiances de lumière ; préréglages Rapide, Cinéma, Élevé ; mode appareil photo et mise au point au clic ;
 // débouchage (bouteilles) ; image lue. Échec : erreur de page, image plate ou noire, givre proposé là où il ne doit pas.
 {
+  // Capacités attendues (spécification du test, pas relue dans la page) : objets du lab et lunettes sans givre (main.ts) ;
+  // eau minérale (CEDEA, capsule à vis) débouchée sans jet de mousse.
+  const SANS_GIVRE = new Set(['objets', 'lunettes']), SANS_MOUSSE = new Set(['eau']);
   const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
   const { modeles, objets } = await page.evaluate(() => ({ modeles: window.__studio.models, objets: window.__studio.objects.map((o) => [o.id, o.category]) }));
   const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ['&decor=salle', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
@@ -2382,6 +2390,7 @@ const canHelpers = () => {
         const miseAuPoint = S.focusAt(0.5, 0.5) && S.focusPoint !== null;
         click('o-cammode'); await B.image.prepare();
         let mousse = null;
+        const boisson = B.drink;
         if (!S.object) { S.pop(true); S.advance(2, 1 / 30); mousse = S.foam().emitted; S.recork(); }
         for (let k = 0; k < 6; k++) { S.render(); await q(); }
         const img = await window.__readCanvas(), bin = atob(img.b64);
@@ -2390,18 +2399,18 @@ const canHelpers = () => {
           if (i % (4 * 97) === 0) cols.add(bin.slice(i, i + 3));
           if (bin.charCodeAt(i) + bin.charCodeAt(i + 1) + bin.charCodeAt(i + 2) === 0) noirs++;
         }
-        return { tiroirs, givre, givreCoupe, givreOk, miseAuPoint, mousse, couleurs: cols.size, noirsPct: +(100 * noirs / (bin.length / 4)).toFixed(2) };
-      // Interrupteur du givre partout sauf sur les objets du lab (parfums : présent, coupé à l'ouverture ; main.ts).
-      }, categorie !== 'objets');
+        return { tiroirs, givre, givreCoupe, givreOk, miseAuPoint, mousse, boisson, couleurs: cols.size, noirsPct: +(100 * noirs / (bin.length / 4)).toFixed(2) };
+      // Interrupteur du givre partout sauf sur les objets du lab et les lunettes (parfums : présent, coupé à l'ouverture).
+      }, !SANS_GIVRE.has(categorie));
     } catch (e) { r = { plantage: String(e.message ?? e).slice(0, 200) }; }
     const erreurs = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l));
-    const ok = !r.plantage && erreurs.length === 0 && r.tiroirs >= 4 && r.givreOk && r.miseAuPoint && (r.mousse === null || r.mousse > 0)
+    const ok = !r.plantage && erreurs.length === 0 && r.tiroirs >= 4 && r.givreOk && r.miseAuPoint && (r.mousse === null || SANS_MOUSSE.has(r.boisson) || r.mousse > 0)
       && r.couleurs > 50 && r.noirsPct < 5;
     parScene.push({ scene: extra.slice(1), ok, ...r, ...(erreurs.length ? { erreurs: erreurs.slice(0, 2) } : {}) });
   }
   await browser.close();
   const rates = parScene.filter((s) => !s.ok);
-  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
+  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab et les lunettes (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
     rates.length === 0 && parScene.length >= 20, rates.length ? { echecs: rates, scenes: parScene.length } : { scenes: parScene.length, detail: parScene.map((s) => `${s.scene}:${s.couleurs}`) });
 }
 

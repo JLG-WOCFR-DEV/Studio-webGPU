@@ -10,12 +10,12 @@ import {
   Color, Group, Mesh, Scene, Vector3, BufferGeometry, Float32BufferAttribute, CylinderGeometry, CircleGeometry,
   PlaneGeometry, PMREMGenerator, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial,
   RectAreaLight, RectAreaLightNode, SpotLight, DoubleSide, DataTexture, LinearFilter, NoBlending, QuadMesh,
-  type ColorRepresentation, type Texture, type CubeRenderTarget, type WebGPURenderer, type Material, type Node,
+  type ColorRepresentation, type Texture, type CubeRenderTarget, type WebGPURenderer, type Material, type Node, type Light, type LightsNode, type Object3D,
 } from 'three/webgpu';
 import {
   Fn, If, uniform, renderGroup, texture, uv, normalLocal, normalView, materialColor, materialRoughness, transformNormalToView,
   vec2, vec3, vec4, float, floor, fract, sin, dot, sqrt, exp, length, max, min, clamp, select, smoothstep, step, mix, normalize,
-  normalMap,
+  normalMap, lights,
 } from 'three/tsl';
 import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js';
 
@@ -103,6 +103,11 @@ export interface PlateLook {
   repeat: number;
   /** Couleur moyenne de la plaque, pour son reflet dans le verre (second environnement). */
   envColor: ColorRepresentation;
+  /**
+   * Surface miroir : les RectAreaLight y dessineraient un rectangle net et saturé. Le socle ne reçoit alors que les autres
+   * lumières ; le verre garde ses reflets francs.
+   */
+  softReflection?: boolean;
 }
 
 /** Boîte émissive de l'environnement : centre (m), largeur et hauteur (m), luminance (× blanc). Elle vise le centre de l'objet. */
@@ -490,6 +495,15 @@ function cycloramaGeometry(width = WIDTH): BufferGeometry {
  * Crée le décor. Le renderer doit être initialisé (`await renderer.init()`) : l'environnement est rendu tout de suite.
  * Ne crée aucune lumière dans la scène tant que le groupe n'est pas ajouté ; le caller choisit `group.visible`.
  */
+/** Lumières de la scène de `object`, sans les RectAreaLight. */
+function lightsWithoutRects(object: Object3D): LightsNode {
+  let root = object;
+  while (root.parent) root = root.parent;
+  const kept: Light[] = [];
+  root.traverse((o) => { if ((o as Light).isLight && !(o instanceof RectAreaLight)) kept.push(o as Light); });
+  return lights(kept);
+}
+
 export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): Stage {
   initLTC();
   const backlightRadius = opts.backlightRadius ?? 0.10;
@@ -646,6 +660,8 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       socleMat.metalness = look.metalness;
       socleMat.clearcoat = Math.max(1e-3, look.clearcoat);
       socleMat.clearcoatRoughness = look.clearcoatRoughness;
+      socleMat.lightsNode = look.softReflection ? lightsWithoutRects(socle) : null;
+      socleMat.needsUpdate = true;
       plateNodes.on.value = look.maps ? 1 : 0;
       plateNodes.repeat.value = look.repeat;
       if (look.maps) {

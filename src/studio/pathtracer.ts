@@ -19,14 +19,14 @@ import {
   MeshBasicMaterial, RectAreaLight, Vector2, Vector3, type CircleGeometry, type Light, type Material, type Object3D,
   type PerspectiveCamera, type Scene, type Texture, type WebGPURenderer,
 } from 'three/webgpu';
-import { BACKDROP_ONLY_LAYER } from '../glass/index.js';
+import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER } from '../glass/index.js';
 import type { DecalLayout } from '../glass/surface.js';
 import type { BottleScene } from './assemble.js';
 import { plateLook, type PlateId } from './plates.js';
 import { LIGHT_BOXES, PLATE_NORMAL_SCALE, type EnvBox, type PlateLook } from './stage.js';
 
-type MT = typeof import('@meimu/mutracer');
-type OpenPBR = InstanceType<MT['OpenPBRMaterial']>;
+export type MT = typeof import('@meimu/mutracer');
+export type OpenPBR = InstanceType<MT['OpenPBRMaterial']>;
 type MTTexture = InstanceType<MT['Texture']>;
 type RGB = [number, number, number];
 
@@ -115,10 +115,27 @@ export interface PathTracer {
   setActive(on: boolean): Promise<void>;
   /** Télécharge l'image finale (PNG, tone mapping compris). */
   exportPNG(): Promise<void>;
+  /** Image affichée (PNG, tone mapping compris) ; null hors calcul. */
+  capture(): Promise<Blob | null>;
+}
+
+/**
+ * Conversion de la scène Studio pour un lancer de rayons : maillages de rendu ajoutés à la scène le temps du calcul et
+ * correspondance des matériaux, partagés par les moteurs (ils voient ainsi la même bouteille, le même éclairage).
+ */
+export interface SceneConversion {
+  /** Matériau converti ; null : maillage ignoré ; undefined : matériau three classique, sans conversion propre. */
+  convertMaterial(src: Material): OpenPBR | null | undefined;
+  /** null : lumière ignorée. */
+  convertLight(l: Light): null | undefined;
+  /** Relit les réglages de la page : maillages de rendu, valeurs des matériaux, intensité des boîtes. */
+  tick(): void;
+  /** Retire de la scène tout ce que la conversion y a ajouté. */
+  dispose(): void;
 }
 
 export const PT_STATUS_LABEL: Record<PathTracerStatus, string> = {
-  off: 'arrêté', loading: 'chargement de mutracer…', preparing: 'préparation de la scène…', compiling: 'compilation des shaders…',
+  off: 'arrêté', loading: 'chargement du moteur…', preparing: 'préparation de la scène…', compiling: 'compilation des shaders…',
   previewing: 'aperçu (mouvement)', converging: 'calcul en cours', denoising: 'débruitage…', finished: 'terminé', error: 'erreur',
 };
 /** Étapes de préparation signalées par mutracer (événement `progress` du moteur). */
@@ -233,7 +250,7 @@ function scatterAlbedo(c: Color, dist: number, sigmaS: Vector3): RGB {
 
 const TONE: Record<number, 'aces' | 'agx'> = { [ACESFilmicToneMapping]: 'aces', [AgXToneMapping]: 'agx' };
 
-export function createPathTracer(ctx: PathTracerContext): PathTracer {
+export function createPathTracer(ctx: PathTracerContext): PathTracer & { convertScene(M: MT): SceneConversion } {
   const { bs, renderer, scene, camera, controls, host } = ctx;
   const bottleMode = bs.object === null;
   let MT: MT | null = null;
@@ -263,16 +280,22 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
 
   const denoiser = () => (denoise ? { type: 'oidn' as const, model: 'standard' as const, schedule: 'progressive' as const } : null);
 
+  /** Débruitage appliqué à une boucle : un échec (OIDN introuvable) laisse le calcul non débruité. */
+  const applyDenoiser = (loop: InstanceType<MT['RenderLoop']>): void => {
+    loop.final.setDenoiser(denoiser()).catch((e: unknown) => console.warn('mutracer : débruitage indisponible', e));
+  };
+
   function start(M: MT): void {
     // Canevas neuf à chaque calcul : engine.dispose() déconfigure le contexte WebGPU du précédent. Propre à la session :
     // sa destruction retire le sien, pas celui d'une autre.
     const canvas = Object.assign(document.createElement('canvas'), { className: 'pt-canvas' });
     canvas.style.pointerEvents = 'none';   // l'orbite reste sur le canevas temps réel, dessous
     host.append(canvas);
-    const engine = new M.Engine({ canvas, backend: 'webgpu' });
-    const offError = engine.on('error', (e) => { error = e.message; notify(true); });
-    const offProgress = engine.on('progress', (p) => { stage = { name: p.stage, value: p.progress }; notify(); });
+    // Construction ratée (moteur, synchronisation) : pas encore de session à détruire, le canevas est retiré ici.
+    try { open(M, canvas); } catch (e) { canvas.remove(); throw e; }
+  }
 
+  function convertScene(M: MT): SceneConversion {
     // Rôles des matériaux de la scène (par identité) : ignorés, ou convertis par une fonction de rafraîchissement.
     const skip = new Set<Material>();
     const roles = new Map<Material, (m: OpenPBR) => void>();
@@ -378,8 +401,16 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
       for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
+        if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.layers.mask === 1 << CLEAN_CAPTURE_LAYER || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
         else if (mat === glass) { if (bottleMode) skip.add(mat); else roles.set(mat, (m) => glassLook(m, glass.roughness)); }
+        else if (mat.userData.subsurfaceLook) roles.set(mat, (m) => {   // fruits : profil de diffusion, mêmes paramètres que le temps réel
+          fromNode(mat)(m);
+          (mat.userData.subsurfaceLook as (o: OpenPBR, tex: (t: Texture, srgb: boolean) => MTTexture) => void)(m, texOf);
+        });
+        else if (mat.userData.reliefNormals) roles.set(mat, (m) => {   // relief gravé (bouton du flacon Lady Million)
+          fromNode(mat)(m);
+          m.normalMap = texOf((mat.userData.reliefNormals as () => Texture)(), false);
+        });
         else if (mesh.name === 'liquide') roles.set(mat, (m) => {   // gouttes du débouchage
           m.transmissionWeight = 1; m.specularIor = MED.iorLiquid.value as number; m.specularRoughness = 0.02;
           m.transmissionColor = rgb(MED.liquidColor.value as Color); m.transmissionDepth = MED.liquidDistance.value as number;
@@ -408,6 +439,20 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       const profile = bs.bottle.profile;
       proxy('verre', bs.bottle.glass, shellLook);
       proxy('verre-int', new LatheGeometry(insetProfile(profile, WALL).reverse(), SEGMENTS), shellLook);
+    }
+    // Flacon Lady Million : paroi de la cavité, jus, pompe et tige en vrais volumes imbriqués.
+    const inside = bs.object?.interior;
+    if (inside) {
+      proxy('cavite', inside.proxies.cavity, shellLook);
+      proxy('tige', inside.proxies.tube, shellLook);
+      proxy('jus', inside.proxies.juice, (m) => {
+        m.baseColor = [1, 1, 1]; m.transmissionWeight = 1; m.specularRoughness = 0;
+        m.specularIor = MED.iorLiquid.value as number;
+        m.transmissionColor = rgb(inside.juice); m.transmissionDepth = inside.juiceDistance;
+      });
+      proxy('pompe', inside.proxies.pump, (m) => {
+        m.baseColor = rgb(new Color(inside.pumpColor)); m.baseMetalness = 1; m.specularRoughness = 0.22;
+      });
     }
     const drop = (mesh: Mesh | null): null => {
       if (mesh) { mesh.geometry.dispose(); mesh.removeFromParent(); added.splice(added.indexOf(mesh), 1); }
@@ -492,6 +537,29 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
       return m;
     };
     const convertLight = (l: Light): null | undefined => (l === spot ? null : undefined);
+    const tick = (): void => {
+      updateLiquid();
+      updateInk();
+      for (const [src, m] of converted) roles.get(src)?.(m);
+      for (const b of boxes) b.light.intensity = b.base * scene.environmentIntensity;
+    };
+    const dispose = (): void => {
+      for (const o of added) {
+        o.removeFromParent();
+        const mesh = o as Mesh;
+        if (mesh.isMesh) { if (mesh.geometry !== bs.bottle.glass) mesh.geometry.dispose(); (mesh.material as Material).dispose(); }
+        else (o as RectAreaLight).dispose();
+      }
+    };
+    return { convertMaterial, convertLight, tick, dispose };
+  }
+
+  function open(M: MT, canvas: HTMLCanvasElement): void {
+    const engine = new M.Engine({ canvas, backend: 'webgpu' });
+    const offError = engine.on('error', (e) => { error = e.message; notify(true); });
+    const offProgress = engine.on('progress', (p) => { stage = { name: p.stage, value: p.progress }; notify(); });
+    const conversion = convertScene(M);
+    const { convertMaterial, convertLight } = conversion;
 
     // Avant THREESync : maillages de rendu et valeurs des matériaux (même tick). Après : objectif sur la caméra convertie.
     class StudioSync extends M.Sync {
@@ -500,10 +568,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
         const r = host.getBoundingClientRect(), k = Math.min(window.devicePixelRatio, 2);
         const w = Math.max(1, Math.floor(r.width * k)), h = Math.max(1, Math.floor(r.height * k));
         if (canvas.width !== w || canvas.height !== h) this.engine.display.setSize(w, h);
-        updateLiquid();
-        updateInk();
-        for (const [src, m] of converted) roles.get(src)?.(m);
-        for (const b of boxes) b.light.intensity = b.base * scene.environmentIntensity;
+        conversion.tick();
         const d = this.engine.display;
         if (d.toneMapping !== toneMapping) d.toneMapping = toneMapping;
         if (d.toneMappingExposure !== exposure) d.toneMappingExposure = exposure;
@@ -531,9 +596,10 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
     const loop = new M.RenderLoop(engine, {
       sync: [studioSync, threeSync, lensSync],
       preview: { resolutionScale: 0.5, adaptiveResolution: { targetFrameMs: 33, minScale: 0.25 }, bounces: 4, bevel: false, dispersionWavelengths: 1, directLightCandidates: 2 },
-      final: { maxSamples, bounces, resolutionScale: resolution, bevel: false, clamping: 16, batchSamples: true },
+      // Budget par tuile : celui par défaut (21 ms) donne jusqu'à deux fois moins d'échantillons sur le verre, pour la même image (bench:pathtracers).
+      final: { maxSamples, bounces, resolutionScale: resolution, bevel: false, clamping: 16, batchSamples: true, timeBudgetMs: 200 },
     });
-    void loop.final.setDenoiser(denoiser());
+    applyDenoiser(loop);
     const offStatus = loop.on('status', ({ status: s }) => {
       if (s === 'previewing') accum.t0 = 0;   // mouvement : l'accumulation repartira de zéro
       setStatus(s);
@@ -554,24 +620,20 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
         offStatus(); offSample(); offError(); offProgress();
         loop.dispose(); threeSync.dispose(); studioSync.dispose(); lensSync.dispose();
         engine.dispose();
-        for (const o of added) {
-          o.removeFromParent();
-          const mesh = o as Mesh;
-          if (mesh.isMesh) { if (mesh.geometry !== bs.bottle.glass) mesh.geometry.dispose(); (mesh.material as Material).dispose(); }
-          else (o as RectAreaLight).dispose();
-        }
+        conversion.dispose();
         canvas.remove();
       },
     };
   }
 
   return {
+    convertScene,
     get active() { return active; },
     get status() { return status; },
     get samples() { return session?.loop.samples ?? 0; },
     get progress(): PathTracerProgress {
       const n = session?.loop.samples ?? 0;
-      if (status === 'loading') return { value: null, label: 'chargement de mutracer', elapsedMs: 0, etaMs: null };
+      if (status === 'loading') return { value: null, label: 'chargement du moteur', elapsedMs: 0, etaMs: null };
       if (n === 0 && stage) {
         return { value: stage.value, label: `${STAGE_LABEL[stage.name]} · ${Math.round(stage.value * 100)} %`, elapsedMs: 0, etaMs: null };
       }
@@ -589,7 +651,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
     get bounces() { return bounces; },
     set bounces(v: number) { bounces = v; if (session) session.loop.final.bounces = v; },
     get denoise() { return denoise; },
-    set denoise(v: boolean) { denoise = v; if (session) void session.loop.final.setDenoiser(denoiser()); },
+    set denoise(v: boolean) { denoise = v; if (session) applyDenoiser(session.loop); },
     get resolution() { return resolution; },
     set resolution(v: number) { resolution = v; if (session) session.loop.final.resolutionScale = v; },
     get toneMapping() { return toneMapping; },
@@ -631,6 +693,9 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer {
         notify(true);
         console.error('mutracer :', e);
       }
+    },
+    async capture(): Promise<Blob | null> {
+      return session ? session.engine.display.toBlob(session.loop.final) : null;
     },
     async exportPNG(): Promise<void> {
       if (!session) return;

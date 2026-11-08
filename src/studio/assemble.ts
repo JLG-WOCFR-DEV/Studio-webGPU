@@ -22,7 +22,8 @@ import { createStage, SOCLE_RADIUS, type EnvBox, type PlateLook, type PuddleLook
 import { Bubbles } from './bubbles.js';
 import { createFoamHead, type FoamHead } from './foamHead.js';
 import type { StudioObject } from './objects.js';
-import { createDecorSet, decorDef, type DecorId, type DecorSet } from './decor.js';
+import { PedestalMirror, MIRROR_MAX_ROUGHNESS } from './pedestalMirror.js';
+import { createDecorSet, decorDef, PEDESTAL, type DecorId, type DecorSet } from './decor.js';
 import { FoamGusher, type Drink } from './foam.js';
 import type { DecalLayout } from '../glass/surface.js';
 import { LayerLabel, type Layer } from './layers.js';
@@ -284,6 +285,8 @@ export interface BottleSceneOptions {
   seed?: number;
   /** Réflexions d'écran (SSR) : false pour les compilateurs qui n'acceptent pas le shader SSR (FXC, voir README). */
   ssr?: boolean;
+  /** Miroir plan du dessus d'un piédestal poli (pedestalMirror.ts) ; false : SSR seules, comme avant. Défaut true. */
+  pedestalMirror?: boolean;
   /** Réglages (défaut : STUDIO_DEFAULTS ; STUDIO_DEFAULTS_C18 pour la variante « avant » des tests et de la planche). */
   settings?: StudioSettings;
   /**
@@ -293,6 +296,9 @@ export interface BottleSceneOptions {
   object?: StudioObject | null;
   /** Décor (src/studio/decor.ts) ; défaut 'studio'. Le soleil du décor est dans `settings.sun` (main.ts). */
   decor?: DecorId;
+  /** Lumière indirecte en espace écran (étage `gi`) et ombres de contact du soleil ; par défaut actives pour les fruits. */
+  gi?: boolean;
+  contactShadows?: boolean;
   /**
    * Ombres et caustiques en haute définition (option « Haute » du volet Graphismes) : carte d'ombre de 4096² au lieu
    * de 2048², cartes des caustiques de 2048² au lieu de 1024² et grille de rayons doublée (même rapport rayons / texels :
@@ -411,6 +417,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   const obj = opts.object ?? null;
   /** Canette (catégorie « Canettes ») : le verre de la scène devient les glaçons du bac (caché sans bac). */
   const CAN = obj?.can ?? null;
+  /** Fruits : maillages à eux, verre caché, pas de caustiques. */
+  const FRUIT = obj?.fruit ?? null;
   /** Fond du cyclorama du décor « studio » (couleur d'origine de setDecorColor). */
   const studioBackground = obj?.background ?? SET.background;
   // Décor : cyclorama, socle, flaque, disque de rétroéclairage, environnement PMREM des boîtes à lumière.
@@ -491,7 +499,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   glassMesh.position.set(0, stage.socleTop + (CAN ? 0 : obj?.y ?? 0), 0);
   glassMesh.rotation.y = CAN ? 0 : obj?.rotationY ?? 0;
   glassMesh.userData.wrapU = obj ? obj.wrapU : true;
-  glassMesh.visible = !CAN || CAN.tray !== null;
+  glassMesh.visible = !FRUIT && (!CAN || CAN.tray !== null);
   root.add(glassMesh);
   if (CAN) {
     // Glace : ior 1,31, dispersion faible, légère teinte bleutée dans l'épaisseur, flou interne (glace trouble au cœur)
@@ -502,6 +510,13 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     glass.setGlassParams({
       thickness: 0.1, dispersion: 0.08, internalBlur: 0.25, attenuationColor: new Color('#d3ecf7'), attenuationDistance: 0.5,
     });
+  }
+  if (obj?.interior) {
+    // Contenu en maillages : la réfraction s'arrête à la cavité, 4 mm derrière la paroi. Avec la mesure jusqu'à la face arrière, le
+    // rayon sortait loin de la cavité et le jus ne se voyait plus qu'au centre. Le disque du rétroéclairage déborderait
+    // du petit fond du flacon.
+    glass.setGlassParams({ thickness: 0.018 });
+    stage.backlight.disk.visible = false;
   }
   // Glaçons : givre de surface, cœur laiteux et fonte (src/studio/ice.ts ; rugosité et flou interne repris par la fonte).
   const ice = CAN?.tray ? new IceLook(CAN.tray.ice, glass, { count: CAN.tray.count, floorY: CAN.tray.floorY, trayInner }) : null;
@@ -529,10 +544,27 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   }
   const manager = new BackdropManager(renderer);
   const group = manager.addGroup(glassMesh, { captureSamples: 1 });
-  manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: 0.75, backsideResolutionScale: 0.5 });
+  // Contenu en maillages (obj.interior) : il n'existe que dans ces captures, à pleine résolution pour rester net.
+  manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: obj?.interior ? 1 : 0.75, backsideResolutionScale: obj?.interior ? 1 : 0.5 });
   caustics.addSource(glassMesh);
   // Canette sans bac : pas de verre visible, pas de caustiques.
-  if (CAN && !CAN.tray) caustics.enabled = false;
+  if ((CAN && !CAN.tray) || FRUIT) caustics.enabled = false;
+  if (FRUIT) {
+    root.add(FRUIT.group);
+    scene.add(FRUIT.back, FRUIT.back.target);
+    FRUIT.attach(stage.environment, key, () => scene.environmentIntensity);
+    // Pas de disque de rétroéclairage sous une planche ; carte du soleil resserrée : 0,8 mm par texel au lieu de 1,6, et
+    // un décalage de normale de 5 mm laisserait la lumière passer entre les drupes.
+    stage.backlight.disk.visible = false;
+    stage.backlight.light.visible = false;
+    const k = key.shadow.camera;
+    k.left = -1.6; k.right = 1.6; k.top = 1.6; k.bottom = -1.6;
+    k.updateProjectionMatrix();
+    key.shadow.normalBias = 0.004; key.shadow.bias = -0.0003;
+    key.shadow.needsUpdate = true;
+  }
+  /** Ouverture de la profondeur de champ : celle du studio floute tout à la distance d'un plan rapproché. */
+  const dofAperture = FRUIT ? 0.14 : SET.dof.aperture;
 
   const seal = bottle.capKind === 'surbouchage';
   const capMat = seal
@@ -573,6 +605,11 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     objCap.position.copy(glassMesh.position); objCap.rotation.y = glassMesh.rotation.y;
     objCap.castShadow = true; objCap.receiveShadow = true;
     root.add(objCap);
+    for (const part of C.parts ?? []) {
+      const material = new MeshPhysicalNodeMaterial({color:part.color,metalness:part.metalness,roughness:part.roughness,transmission:part.transmission??0,thickness:.008,ior:1.46,vertexColors:part.geometry.hasAttribute('color')});
+      if(stage.highlightEnvironment) material.envMap=stage.highlightEnvironment;
+      const mesh=new Mesh(part.geometry,material);mesh.name=part.name??'Détail de monture';mesh.castShadow=true;mesh.receiveShadow=true;objCap.add(mesh);
+    }
   }
   // Strass du chaînon (« Pure Diamonds ») : taille brillant, facettes claires et sombres, éclats (createJewelMaterial,
   // perfume.ts) ; reflets : l'environnement du verre (boîte frontale comprise).
@@ -615,6 +652,12 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     }
   };
   aimObject();
+
+  // Intérieur du flacon : maillages de capture, dans le repère du verre.
+  for (const part of obj?.interior?.meshes(glass.glass.medium, stage.highlightEnvironment ?? null, glassMesh.position.y) ?? []) {
+    part.position.copy(glassMesh.position); part.rotation.y = glassMesh.rotation.y;
+    root.add(part);
+  }
 
   // Milieu composite (C10) : liquide sous la ligne de remplissage, mousse dorée, air dans le goulot. Objet : verre plein.
   const M = SET.medium;
@@ -785,13 +828,21 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   }
 
   // Pipeline d'image (C16) : scène en MRT, réflexions d'écran, TRAA, profondeur de champ, bloom, AgX/ACES.
-  const image = new ImagePipeline(renderer, scene, camera);
-  image.configure({ ...SET.image, ssr: opts.ssr ?? SET.image.ssr });
+  // Cible `sss` : 40 octets par échantillon. Sous cette limite (mobiles), le rendu garde tout sauf le flou d'écran.
+  const attachmentBytes = (renderer.backend as unknown as { device?: { limits?: { maxColorAttachmentBytesPerSample?: number } } }).device?.limits?.maxColorAttachmentBytesPerSample ?? 32;
+  // Couleur diffuse rangée dans les canaux libres de la passe de scène : l'étage `gi` la remultiplie au rebond.
+  const image = new ImagePipeline(renderer, scene, camera, FRUIT && attachmentBytes >= 40 ? FRUIT.stage : null, { albedo: true });
+  image.contactLight = key;
+  // Fruits : reflets d'écran sur les vernis (jus, drupes, grains), rebond entre les fruits, ombres de contact.
+  image.configure({
+    ...SET.image, ssr: opts.ssr ?? (FRUIT ? true : SET.image.ssr),
+    ...(FRUIT ? { coatSSR: opts.ssr ?? true } : {}), gi: opts.gi ?? !!FRUIT, contactShadows: opts.contactShadows ?? !!FRUIT,
+  });
   image.bloomStrength.value = SET.bloom.strength;
   image.bloomThreshold.value = SET.bloom.threshold;
   // Profondeur de champ : ouverture et transition modérées. À l'ouverture du lab (4) et à 1 à 2 m de la cible, le disque
   // de flou couvre toute l'image (mesuré : image plate).
-  image.dofAperture.value = SET.dof.aperture;
+  image.dofAperture.value = dofAperture;
   image.dofFocalLength.value = SET.dof.focalLength;
 
   // Ordonnanceur : ombres et caustiques ne sont recalculées que si la scène a changé (ou tant qu'elles convergent).
@@ -803,6 +854,23 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     converged: () => caustics.converged, run: () => caustics.update(scene, key, [glassMesh]),
   });
   scheduler.invalidate();
+
+  // Dessus du support poli : miroir plan sous l'objet, à la place des SSR (src/studio/pedestalMirror.ts). Piédestal des
+  // décors s'il est assez lisse ; socle du décor « studio » quand le reflet du socle (coatSSR) est demandé et que la
+  // plaque est assez lisse (elle change sur place, d'où la condition vérifiée à chaque image).
+  const pedestal = decorSet?.pedestal ?? null;
+  let mirror: PedestalMirror | null = null;
+  if (opts.pedestalMirror !== false) {
+    if (pedestal) {
+      const m = pedestal.material;
+      if (m instanceof MeshPhysicalNodeMaterial && (m.clearcoat >= 0.5 ? m.clearcoatRoughness : m.roughness) <= MIRROR_MAX_ROUGHNESS) {
+        mirror = new PedestalMirror(pedestal, pedestal.position.y + PEDESTAL.height / 2);
+      }
+    } else if (!decorSet) {
+      mirror = new PedestalMirror(stage.socle, stage.socleTop, () => image.currentFlags?.coatSSR === true);
+    }
+  }
+  mirror?.include(root);
 
   return {
     stage, bottle, object: obj, caustics, glass, glassMesh, wet, bubbles, foam, key, image, scheduler, root, manager, group, pcss,
@@ -868,6 +936,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       bubbles.setView(camera.position, pxPerMetre);
       // Mousse détaillée : la lumière principale (direction, teinte, intensité relative à celle du décor).
       glass.setFoamLight(key.position.clone().sub(key.target.position), key.color.clone().multiplyScalar(key.intensity / SET.sun.intensity));
+      FRUIT?.update(renderer);
       if (dt <= 0) return;
       wet.setLight(key.position);
       ice?.setLightDirection(key.position);
@@ -880,6 +949,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     },
     render(sceneNow, cam) {
       scheduler.run();
+      // Miroir du support : capture du verre pour sa caméra, son rendu, puis la capture de la vue principale.
+      if (image.ready && mirror?.active) { manager.capture(sceneNow, mirror.camera(cam)); mirror.update(renderer, sceneNow, cam); }
+      else mirror?.update(renderer, sceneNow, cam);
       manager.capture(sceneNow, cam);
       // Pipeline en recompilation (reconfiguration) : pas de rendu direct, dont les pipelines (cible du canevas, sans MRT)
       // ne sont plus compilés au chargement et se créeraient en synchrone ; la frame d'avant reste à l'écran.
@@ -896,13 +968,21 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       // avec sa cible et son MRT (PassNode.compileAsync), donc d'autres pipelines (mesuré) ; les siens se créent au
       // préchauffage.
       await manager.compileAsync(scene, camera);
-      for (let k = 0; k < 3; k++) { scheduler.run(); manager.capture(scene, camera); image.render(); }
+      for (let k = 0; k < 3; k++) {
+        scheduler.run();
+        if (mirror?.active) manager.capture(scene, mirror.camera(camera));
+        mirror?.update(renderer, scene, camera);
+        manager.capture(scene, camera);
+        image.render();
+      }
       // « Prêt » quand le GPU a fini ces frames : les pipelines créés au préchauffage (ombres, caustiques, étages de
       // l'image) y sont compilés ; sans cette attente, la page restait figée ≈ 5 s après « prêt » (mesuré, Chrome).
       await (renderer.backend as unknown as { device: { queue: { onSubmittedWorkDone(): Promise<void> } } }).device.queue.onSubmittedWorkDone();
     },
     dispose() {
+      mirror?.dispose();
       image.dispose();
+      FRUIT?.dispose();
       decorSet?.dispose();
       ice?.dispose();
       wet.dispose();
