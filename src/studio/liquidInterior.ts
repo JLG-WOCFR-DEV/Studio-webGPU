@@ -1,4 +1,4 @@
-import { BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, Object3D, Quaternion, SphereGeometry, Vector3, type Scene } from 'three/webgpu';
+import { BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, Object3D, Quaternion, SphereGeometry, Vector3, type Scene } from 'three/webgpu';
 import { abs, cameraPosition, dot, normalWorld, positionWorld, pow } from 'three/tsl';
 import { BACKDROP_ONLY_LAYER } from '../glass/layers.js';
 import type { LiquidDynamics } from './liquidDynamics.js';
@@ -16,8 +16,8 @@ export class LiquidInterior {
   constructor(scene: Scene, color: Color) {
     this.liquid = new MeshPhysicalNodeMaterial({ color, roughness: 0.1, clearcoat: 1 });
     const sheetMaterial = this.liquid.clone(); sheetMaterial.side = DoubleSide;
-    this.crestGeometry.setAttribute('position', new Float32BufferAttribute(this.crestPositions, 3).setUsage(DynamicDrawUsage));
-    this.crestGeometry.setAttribute('normal', new Float32BufferAttribute(new Float32Array(this.crestPositions.length), 3).setUsage(DynamicDrawUsage));
+    this.crestGeometry.setAttribute('position', new Float32BufferAttribute(this.crestPositions, 3));
+    this.crestGeometry.setAttribute('normal', new Float32BufferAttribute(new Float32Array(this.crestPositions.length), 3));
     const indices: number[] = [];
     for (let group = 0; group < 16; group++) for (let x = 0; x < 6; x++) for (let y = 0; y < 4; y++) {
       const a = group * 35 + x * 5 + y; indices.push(a, a + 5, a + 1, a + 1, a + 5, a + 6);
