@@ -27,6 +27,7 @@ import { FRUIT_DEFAULTS } from './fruits.js';
 import { burleyCdf, burleyInverseCdf, burleyProfile, burleyTransmittance } from '../render/subsurface.js';
 import { DECORS, decorDef, type DecorId } from './decor.js';
 import { exportSceneEXR, downloadEXR, type EXRCompression } from '../render/exportEXR.js';
+import { DynamicResolution } from '../render/dynamicResolution.js';
 import { ObjectManipulation } from './manipulation.js';
 import { StudioLightmap, LIGHTMAP_QUALITY, type LightmapQuality } from './lightmap.js';
 
@@ -210,7 +211,7 @@ const FROST_DEFAULT = qs.has('c18') ? settings.frost : 0;
 /** Résolution de rendu : part de la résolution native (densité de l'écran bornée à 2). */
 const NATIVE_DPR = Math.min(window.devicePixelRatio, 2);
 const S = {
-  frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', 1, 0.25, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
+  frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', 1, 0, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
   // Fruits : ambiance et soleil baissés, le contre-jour et la lumière qui traverse les fruits portent l'image.
   light: num('lum', object?.fruit ? 0.6 : 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', object?.fruit ? 0.55 : 1, 0, 2),
   fog: qs.get('buee') !== '0', drops: qs.get('gouttes') !== '0',
@@ -271,7 +272,25 @@ function saveState(): void {
   const str = q.toString();
   history.replaceState(null, '', str ? '?' + str : location.pathname);
 }
-renderer.setPixelRatio(NATIVE_DPR * S.res);
+// ---------------------------------------------------------------- résolution de rendu
+// S.res : part de la taille du canevas rendue par la scène, sur chaque axe ; 0 = automatique (résolution dynamique).
+// Avec l'anticrénelage temporel, une résolution réduite passe par le suréchantillonnage temporel (TAAU, pipeline.ts) :
+// le canevas garde sa taille, seule la scène est rendue plus petite, puis reconstruite. Sans lui, c'est le canevas
+// entier qui rétrécit, comme avant.
+const dynRes = new DynamicResolution();
+const resAuto = (): boolean => S.res < 0.25;
+function syncPixelRatio(): void {
+  const ratio = NATIVE_DPR * (resAuto() || bs.image.upscalingActive ? 1 : S.res);
+  if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
+}
+/** Applique S.res. Peut reconstruire le graphe d'image : l'appelant attend `bs.image.prepare()` avant de s'y fier. */
+function applyResolution(): void {
+  bs.image.setUpscaling(S.res < 1);
+  if (resAuto()) dynRes.reset();
+  bs.image.setRenderScale(resAuto() ? dynRes.scale : S.res);
+  syncPixelRatio();
+}
+applyResolution();
 bs.setCO2(S.co2);
 bs.wet.params.scale = S.dropScale;
 bs.setIceMelt(S.melt);
@@ -406,7 +425,7 @@ function step(dt: number, liquidDt = dt): void {
 /** Ouverture du flou de l'étage `dof` mise de côté pendant la caméra libre sans appareil photo (null : flou actif). */
 let freeDofAperture: number | null = null;
 
-function draw(): void { lightmap.tick(); if (S.wire) drawWire(); else bs.render(scene, camera); drawOutline(); }
+function draw(): void { syncPixelRatio(); lightmap.tick(); if (S.wire) drawWire(); else bs.render(scene, camera); drawOutline(); }
 
 /**
  * Fil de fer : toute la scène visible (décor compris) en arêtes de triangles, traits clairs sur fond sombre, rendue
@@ -1690,12 +1709,21 @@ quick.segmented(qSec, 'Préréglage', [{ value: 'rapide', label: 'Rapide' }, { v
   IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Préréglage : graphe d’image non compilé', e));
   engine.refresh();
 });
-quick.segmented(qSec, 'Résolution de rendu', [0.5, 0.75, 1].map((v) => ({ value: v, label: `${v * 100} %` })), () => S.res, (v) => {
-  S.res = v;
-  renderer.setPixelRatio(NATIVE_DPR * v);
-  saveState();
+quick.segmented(qSec, 'Résolution de rendu', [{ value: 0, label: 'Auto' }, ...[0.5, 0.67, 0.75, 1].map((v) => ({ value: v, label: `${Math.round(v * 100)} %` }))],
+  () => (resAuto() ? 0 : S.res), (v) => {
+    S.res = v;
+    applyResolution();
+    saveState();
+    IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Résolution : graphe d’image non compilé', e));
+  });
+quick.readout(qSec, 'Image calculée', () => {
+  const d = renderer.getDrawingBufferSize(new Vector2());
+  if (!IMG.upscalingActive) return `${d.x} × ${d.y} px`;
+  const k = IMG.renderScale;
+  return `${Math.floor(d.x * k)} × ${Math.floor(d.y * k)} → ${d.x} × ${d.y} px${resAuto() ? ` (auto, ${Math.round(k * 100)} %)` : ''}`;
 });
-quick.readout(qSec, 'Image calculée', () => { const d = renderer.getDrawingBufferSize(new Vector2()); return `${d.x} × ${d.y} px`; });
+quick.readout(qSec, 'Mise à l’échelle', () => (IMG.upscalingActive ? 'suréchantillonnage temporel (TAAU)'
+  : S.res < 1 ? (resAuto() ? 'inactive sans anticrénelage temporel' : 'canevas réduit (anticrénelage temporel coupé)') : 'aucune'));
 // Ombres et caustiques : cartes doublées en « Haute » (plus nettes, plus de mémoire vidéo). Tailles fixées à la
 // construction : la scène est reconstruite (rechargement, ?ombres=haute).
 quick.segmented(qSec, 'Ombres et caustiques', [{ value: 'standard', label: 'Standard' }, { value: 'haute', label: 'Haute' }] as const,
@@ -1866,13 +1894,31 @@ document.documentElement.dataset.ready = '1';
 
 let last = performance.now();
 function loop(): void {
-  const now = performance.now(), elapsed = Math.min((now - last) / 1000, 0.25), dt = Math.min(elapsed, 1 / 20);
+  const now = performance.now(), frameMs = now - last, elapsed = Math.min(frameMs / 1000, 0.25), dt = Math.min(elapsed, 1 / 20);
   last = now;
   free.step(dt);
   if (pt.active || exrBusy) return;   // lancer de rayons / lecture HDR : scène figée
   step(dt, elapsed);
   draw();
   countFrame(now);
+  regulate(frameMs);
+}
+// Résolution dynamique : le régulateur reçoit l'intervalle entre images et, une image sur trois, le temps de travail GPU
+// de l'image (somme de ses passes, requêtes d'horodatage de three ; absent avec ?nots ou sans la fonction du GPU).
+// Seulement en mode Auto, pipeline prêt, onglet visible.
+let gpuSample: number | null = null, gpuPending = false, gpuSkip = 0;
+function regulate(interval: number): void {
+  if (!resAuto() || !IMG.upscalingActive || !IMG.ready || document.hidden || S.wire) return;
+  if (!gpuPending && (renderer.backend as unknown as { trackTimestamp?: boolean }).trackTimestamp === true && ++gpuSkip >= 3) {
+    gpuSkip = 0; gpuPending = true;
+    (renderer as unknown as { resolveTimestampsAsync(type: string): Promise<number | undefined> }).resolveTimestampsAsync('render')
+      .then((ms) => { if (typeof ms === 'number' && ms > 0) gpuSample = ms; gpuPending = false; }, () => { gpuPending = false; });
+  }
+  const g = gpuSample; gpuSample = null;
+  const scale = dynRes.frame(interval, g);
+  if (scale === null) return;
+  IMG.setRenderScale(scale);
+  if (!engineEl.hidden) quick.refreshAll();
 }
 if (!qs.has('noloop')) renderer.setAnimationLoop(loop);
 
@@ -1884,6 +1930,9 @@ const ctx = {
   /** Lancer de rayons choisi (moteur de rendu du volet Graphismes). */
   get pt(): PathTracer { return pt; },
   captureEXR,
+  /** Résolution de rendu : régulateur, et réglage comme depuis le volet (0 = automatique) ; à faire suivre de `bs.image.prepare()`. */
+  dynRes,
+  setResolution(v: number): void { S.res = v; applyResolution(); },
   /** Temps simulé (s). */
   get simT(): number { return simT; },
   /** Fin de la suspension (s simulées), −1 si jamais suspendue. */

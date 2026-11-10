@@ -4,7 +4,8 @@ import {
 } from 'three/webgpu';
 import { LightMapper } from 'three/addons/lighting/LightMapper.js';
 import { VXGIVolume } from 'three/addons/lighting/vxgi/VXGIVolume.js';
-import { vxgiIrradiance } from 'three/addons/lighting/vxgi/VXGIIrradiance.js';
+// Retiré de three r188 (PR #35302) : copie r187 conservée, voir vendor/r187/README.md.
+import { vxgiIrradiance } from '../../vendor/r187/VXGIIrradiance.js';
 import { unwrapUVs } from 'three/addons/utils/unwrapUVs.js';
 import type { BottleScene } from './assemble.js';
 

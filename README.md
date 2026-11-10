@@ -1,4 +1,8 @@
-# glass-lab — banc de verre WebGPU (three 0.187.0, TSL)
+# glass-lab — banc de verre WebGPU (three r188dev, TSL)
+
+> Depuis le 10 novembre 2026, les pages chargent three **r188dev** (commit épinglé, `npm run three:dev`) ; `npm run build:stable`
+> revient à 0.187.0. Voir [docs/THREE-R188.md](docs/THREE-R188.md). Résolution de rendu par suréchantillonnage temporel et mode
+> Auto : [docs/RESOLUTION-TAAU.md](docs/RESOLUTION-TAAU.md). Les mesures et captures plus bas datent de r186 et r187.
 
 Implémentation du plan v2.1 : un module verre TypeScript strict, sans React, et un banc de comparaison
 natif / custom. Ce dépôt contient le code, la suite de validation et ses résultats.

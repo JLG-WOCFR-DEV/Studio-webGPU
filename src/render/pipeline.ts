@@ -6,16 +6,23 @@
 // reste non décalée. Le verre lit donc le décor à l'endroit décalé : on lui transmet le décalage en UV
 // (glassJitterUV) et il le soustrait à ses lectures (transmissionNodes.ts).
 //
-// Décalage de la frame (r186, examples/jsm/tsl/display/TRAANode.js, setViewOffset) : offset = Halton[i] − 0,5 px,
-// projection décalée de offset/taille du drawing buffer → UV (y vers le bas) : Δ = ((0,5 − jx)/W, (0,5 − jy)/H).
+// Décalage de la frame (r188, examples/jsm/tsl/display/TRAANode.js) : offset = Halton[i] − 0,5 px, appliqué par une
+// translation de la matrice de projection (r187 : setViewOffset, même décalage) de offset/taille du drawing buffer
+// → UV (y vers le bas) : Δ = ((0,5 − jx)/W, (0,5 − jy)/H).
 // Le décalage vient de la projection (P02, P12) : constant sur l'écran, donc une seule valeur par frame.
 // `i` = `_jitterIndex` de la TRAA (API interne, lue à l'instant du rendu ; incrémentée après le rendu).
+//
+// Suréchantillonnage temporel (TAAU, `setUpscaling`) : la passe de scène et les étages placés avant l'anticrénelage sont
+// rendus à `renderScale` fois la taille du canevas ; TAAUNode de three reconstruit l'image à la taille du canevas avec
+// son historique, à la place de la TRAA. Les étages suivants (flou, bloom, objectif) restent en pleine taille. Le
+// décalage se compte alors en pixels de la passe de scène : W et H ci-dessus sont ceux de l'entrée de la TAAU.
 import { MeshBasicNodeMaterial, DoubleSide, RenderPipeline, Vector2, type DirectionalLight, type PerspectiveCamera, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type NodeBuilder, type Object3D } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
-  uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture, Fn, mix, screenUV, builtinShadowContext,
+  uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, texture, Fn, mix, screenUV, builtinShadowContext, rtt,
 } from 'three/tsl';
-import { traa } from '../../vendor/r188/TRAANode.js';
+import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { taau } from 'three/addons/tsl/display/TAAUNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
@@ -25,13 +32,12 @@ import { glassJitterUV } from '../glass/uniforms.js';
 import { CameraLens, lensBokeh, lensOptics } from './lens.js';
 import { lensDirt } from 'three/addons/tsl/display/lensDirt.js';
 import { createLensDirtTexture } from './lensDirtTexture.js';
-import { motionBlur } from '../../vendor/r188/MotionBlur.js';
+import { motionBlur } from 'three/addons/tsl/display/MotionBlur.js';
 import { subsurfaceAlbedo, type SubsurfaceStage } from './subsurface.js';
 
 /**
  * Flou de mouvement (C19) : moyenne de `n` échantillons répartis de −½ à +½ de la vélocité (UV), centrée sur le pixel.
- * La correction officielle fusionnée pour r188 remplace notre correctif local : ni gain à vitesse nulle,
- * ni division par zéro avec un seul échantillon (vendor/r188/MotionBlur.js).
+ * Addon de three r188 (correction #35290) : ni gain à vitesse nulle, ni division par zéro avec un seul échantillon.
  */
 
 /** Étages du pipeline. Changer un étage reconstruit le graphe (une compilation) ; les nombres sont des uniforms. */
@@ -83,6 +89,14 @@ interface SSGIInternals extends Disposable { getAONode(): Node<'vec4'>; getGINod
 /** Champs de SSSNode (r187, sans types). */
 interface ContactInternals extends Disposable { maxDistance: { value: number }; thickness: { value: number }; quality: { value: number }; getTextureNode(): { sample(p: unknown): Node<'vec4'> } }
 
+/**
+ * Poids de base de l'image courante dans la TAAU. Le défaut de TAAUNode (0,025) accumule plus longtemps : mesuré à 67 %
+ * sur la bouteille givrée, il laisse l'image plus floue en orbite (34,0 dB contre le plein format, 35,0 dB à 0,05) sans
+ * gain au repos (37,8 dB contre 38,4 dB). 0,05 est le poids de base de la TRAA, et donne la même stabilité d'une image à
+ * la suivante qu'elle (58 dB). Au-delà, le grain des effets tirés au sort revient (54 dB à 0,1, 51 dB à 0,2).
+ */
+const TAAU_FRAME_WEIGHT = 0.05;
+
 /** Nombre d'échantillons du flou de mouvement (le budget de C19 est mesuré à 16). */
 const MOTION_SAMPLES = 16;
 
@@ -94,8 +108,12 @@ function halton(index: number, base: number): number {
 }
 const HALTON = Array.from({ length: 32 }, (_, i) => [halton(i + 1, 2), halton(i + 1, 3)] as const);
 
-/** Champ privé de TRAANode (r186) : index du décalage de la frame en cours. */
+/** Champ privé de TRAANode et de TAAUNode (r188) : index du décalage de la frame en cours. */
 interface TraaInternals { getTextureNode(): Node<'vec4'>; _jitterIndex: number; dispose?(): void }
+/** Étage dont la taille suit `resolutionScale` (SSRNode, SSGINode, SSSNode) et sa part de l'échelle de rendu. */
+interface ScaledStage { node: { resolutionScale: number }; factor: number }
+/** Cible à échelle réglable : passe de scène, passe de profondeur, composition avant la TAAU. */
+interface Scalable { setResolutionScale(scale: number): unknown; renderTarget: { width: number; height: number } | null }
 
 type Disposable = { dispose?(): void };
 
@@ -142,6 +160,14 @@ export class ImagePipeline {
   jitter = true;
   private flags: Required<ImageFlags> | null = null;
   private traaNode: TraaInternals | null = null;
+  /** Suréchantillonnage demandé (`setUpscaling`) et échelle de rendu demandée (`setRenderScale`). */
+  private upscaling = false;
+  private scale = 1;
+  /** Entrée de la TAAU (passe de scène ou composition), dont la taille fixe le décalage ; null sans TAAU. */
+  private taauInput: Scalable | null = null;
+  /** Composition des étages placés avant la TAAU, rendue à l'échelle de la scène ; null s'il n'y en a pas. */
+  private composite: (Scalable & Disposable) | null = null;
+  private scaled: ScaledStage[] = [];
   private owned: Disposable[] = [];
   private readonly size = new Vector2();
 
@@ -198,6 +224,48 @@ export class ImagePipeline {
   /** Étages en place (null avant le premier `configure`). */
   get currentFlags(): Readonly<Required<ImageFlags>> | null { return this.flags; }
 
+  /**
+   * Suréchantillonnage temporel : la TAAU remplace la TRAA et la scène est rendue à `renderScale`. Sans l'étage `traa`,
+   * la demande est gardée mais reste sans effet. Changer cet état reconstruit le graphe (une compilation, puis `prepare`).
+   */
+  setUpscaling(on: boolean): void {
+    if (this.upscaling === on) return;
+    this.upscaling = on;
+    if (this.flags?.traa) this.build(this.flags);
+  }
+
+  /** Vrai quand la TAAU est en place (demandée, et étage `traa` actif). */
+  get upscalingActive(): boolean { return this.upscaling && !!this.flags?.traa; }
+
+  /**
+   * Échelle de rendu de la scène (0,25 à 1), en part de la taille du canevas sur chaque axe. Sans effet tant que la
+   * TAAU n'est pas en place. Ne change pas le graphe : les cibles sont redimensionnées à l'image suivante.
+   */
+  setRenderScale(scale: number): void {
+    const s = Math.min(1, Math.max(0.25, scale));
+    if (s === this.scale) return;
+    this.scale = s;
+    this.scaleDirty = true;
+  }
+
+  /** Échelle de rendu effective : celle demandée sous TAAU, 1 sinon. Les captures du verre la suivent. */
+  get renderScale(): number { return this.upscalingActive ? this.scale : 1; }
+
+  /**
+   * Appliquée au rendu suivant, pas à la reconstruction : `prepare()` fait encore tourner les nœuds du graphe précédent
+   * (compileAsync de r188), et une TRAA dont la passe de scène vient de changer de taille copie une profondeur de la
+   * mauvaise taille (erreur de validation WebGPU, mesurée au passage 100 % → 67 %).
+   */
+  private scaleDirty = false;
+  private applyScale(): void {
+    this.scaleDirty = false;
+    const k = this.renderScale;
+    this.scenePass.setResolutionScale(k);
+    this.depthPass?.setResolutionScale(k);
+    this.composite?.setResolutionScale(k);
+    for (const s of this.scaled) s.node.resolutionScale = s.factor * k;
+  }
+
   /** Sortie avant tone mapping (tests en linéaire) ou avec (affichage). */
   setOutputTransform(on: boolean): void {
     if (this.pipeline.outputColorTransform === on) return;
@@ -245,6 +313,10 @@ export class ImagePipeline {
   private build(f: Required<ImageFlags>): void {
     for (const n of this.owned) n.dispose?.();
     this.owned = [];
+    this.scaled = [];
+    this.composite = null;
+    this.taauInput = null;
+    const up = this.upscaling && f.traa;
     const sp = this.scenePass;
     // Ombres de contact : passe de profondeur (matière unique, deux faces), lancer de rayons vers la lumière, puis
     // multiplication de l'ombre de cette seule lumière dans la passe de scène (contexte d'ombre de three).
@@ -257,6 +329,7 @@ export class ImagePipeline {
       const s = screenShadows(this.depthPass.getTextureNode('depth'), this.camera, this.contactLight) as unknown as ContactInternals;
       s.maxDistance.value = this.contactDistance; s.thickness.value = this.contactThickness; s.quality.value = 0.6;
       this.owned.push(s);
+      this.scaled.push({ node: s as unknown as ScaledStage['node'], factor: 1 });
       sp.contextNode = builtinShadowContext(s.getTextureNode().sample(screenUV).r, this.contactLight);
     } else sp.contextNode = null;
     const color = sp.getTextureNode('output');
@@ -275,7 +348,7 @@ export class ImagePipeline {
       const rough = f.coatSSR ? select(mr.r.greaterThan(0.0), mr.g, this.coatRoughness) : mr.g;
       const s = ssr(color, depth, normalTex, { camera: this.camera, metalnessNode: metal, roughnessNode: rough });
       // coatSSR : le socle couvre une grande partie de l'image ; tracé en demi-résolution (reflet doux), coût ÷ 4 environ.
-      if (f.coatSSR) s.resolutionScale = 0.5;
+      this.scaled.push({ node: s, factor: f.coatSSR ? 0.5 : 1 });
       this.owned.push(s);
       node = color.add(s.rgb);
     }
@@ -295,6 +368,7 @@ export class ImagePipeline {
       const g = ssgi(color, depth, sp.getTextureNode('normal'), this.camera as PerspectiveCamera) as unknown as SSGIInternals & Node<'vec4'>;
       g.sliceCount.value = 2; g.stepCount.value = 10; g.radius.value = this.giRadius; g.giIntensity.value = 10; g.aoIntensity.value = 1;
       this.owned.push(g);
+      this.scaled.push({ node: g as unknown as ScaledStage['node'], factor: 1 });
       const albedo = vec3(nTex.sample(uv()).a, vTex.sample(uv()).zw);
       // Le nœud lui-même vaut sa texture d'occlusion (rouge) : rebond et occlusion se lisent chacun sur sa texture.
       const ao = g.getAONode().r, bounce = g.getGINode().rgb;
@@ -306,7 +380,22 @@ export class ImagePipeline {
 
     this.traaNode = null;
     if (f.traa) {
-      const t = traa(node, depth, sp.getTextureNode('velocity'), this.camera) as unknown as TraaInternals;
+      let t: TraaInternals;
+      if (up) {
+        // L'entrée de la TAAU doit avoir la taille de la scène : les étages d'avant sont composés dans une cible à la même
+        // échelle (convertToTexture en ferait une à la taille du canevas, et la TAAU ne suréchantillonnerait plus rien).
+        let input: Node<'vec4'> = color;
+        if (node !== color) {
+          const c = rtt(node, null, null, { resolutionScale: this.scale });
+          this.composite = c as unknown as Scalable & Disposable;
+          this.owned.push(this.composite);
+          input = c as unknown as Node<'vec4'>;
+        }
+        this.taauInput = this.composite ?? (sp as unknown as Scalable);
+        t = taau(input as unknown as Parameters<typeof taau>[0], depth, sp.getTextureNode('velocity'), this.camera) as unknown as TraaInternals;
+        // Lu à la compilation du nœud (constante du shader).
+        (t as unknown as { currentFrameWeight: number }).currentFrameWeight = TAAU_FRAME_WEIGHT;
+      } else t = traa(node, depth, sp.getTextureNode('velocity'), this.camera) as unknown as TraaInternals;
       this.owned.push(t);
       this.traaNode = t;
       node = t.getTextureNode();
@@ -359,6 +448,7 @@ export class ImagePipeline {
     // Optique de l'objectif en dernier : géométrie et vignetage s'appliquent à toute la lumière qui atteint le capteur.
     if (f.lens) node = lensOptics(node, this.lens.u);
 
+    this.scaleDirty = true;
     this.pipeline.outputNode = node;
     this.pipeline.needsUpdate = true;
     this.compiled = false;
@@ -370,6 +460,9 @@ export class ImagePipeline {
     const t = this.traaNode;
     if (!t) return [0, 0];
     const size = this.renderer.getDrawingBufferSize(this.size);
+    // TAAU : le décalage se compte en pixels de son entrée, à la taille qu'elle a au moment du rendu (comme TAAUNode).
+    const input = this.taauInput?.renderTarget;
+    if (input && input.width > 0) size.set(input.width, input.height);
     const [jx, jy] = HALTON[t._jitterIndex % HALTON.length]!;
     return [(0.5 - jx!) / size.x, (0.5 - jy!) / size.y];
   }
@@ -380,6 +473,7 @@ export class ImagePipeline {
    */
   render(): void {
     if (!this.flags) this.configure(IMAGE_FLAGS_OFF);
+    if (this.scaleDirty) this.applyScale();
     this.subsurface?.tick();
     // Une frame par rendu. PassNode (updateBefore de type FRAME) ne refait la passe de scène qu'une fois par frameId, et
     // frameId n'avance qu'avec la boucle interne du renderer (requestAnimationFrame). Deux rendus dans le même tick

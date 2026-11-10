@@ -959,6 +959,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     render(sceneNow, cam) {
       scheduler.run();
       // Miroir du support : capture du verre pour sa caméra, son rendu, puis la capture de la vue principale.
+      // Les captures du verre suivent l'échelle de rendu de la scène (suréchantillonnage temporel).
+      manager.setRenderScale(image.renderScale);
       if (image.ready && mirror?.active) { manager.capture(sceneNow, mirror.camera(cam)); mirror.update(renderer, sceneNow, cam); }
       else mirror?.update(renderer, sceneNow, cam);
       manager.capture(sceneNow, cam);

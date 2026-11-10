@@ -166,9 +166,9 @@ export class DDGIVolume {
       const tx = (i % g) * tile, ty = Math.floor(i / g) * tile;
       info.set([tx, ty, tile, (f.unlit ? FLAG_UNLIT : 0) | (f.doubleSided ? FLAG_DOUBLE : 0), 1, 1, 1, 0], i * 8);
     });
-    this.nodesBuf = storage(new StorageBufferAttribute(this.bvh.nodes, 4), 'vec4', this.bvh.nodes.length / 4).toReadOnly();
-    this.trisBuf = storage(new StorageBufferAttribute(this.bvh.tris, 4), 'vec4', this.bvh.tris.length / 4).toReadOnly();
-    this.meshBuf = storage(new StorageBufferAttribute(info, 4), 'vec4', info.length / 4).toReadOnly();
+    this.nodesBuf = storage(new StorageBufferAttribute(this.bvh.nodes, 4), 'vec4').toReadOnly();
+    this.trisBuf = storage(new StorageBufferAttribute(this.bvh.tris, 4), 'vec4').toReadOnly();
+    this.meshBuf = storage(new StorageBufferAttribute(info, 4), 'vec4').toReadOnly();
     this.bakeAlbedo(infos, g);
     this.passes = [];
     this.frame = 0;

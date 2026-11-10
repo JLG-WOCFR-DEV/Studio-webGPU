@@ -77,7 +77,7 @@ try {
     assert.equal(r.error, 0, `Aller-retour ${r.compression}`); assert.equal(r.bad, 0); assert.ok(r.peak > 1);
   }
   results.motion = await page.evaluate(async () => {
-    const { motionBlur } = await import('/vendor/r188/MotionBlur.js');
+    const { motionBlur } = await import('three/addons/tsl/display/MotionBlur.js');
     const { DataTexture, DataUtils, HalfFloatType, RGBAFormat, RenderTarget, RenderPipeline } = await import('three/webgpu');
     const { texture, vec2, int } = await import('three/tsl');
     const r = __studio.renderer;

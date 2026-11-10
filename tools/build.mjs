@@ -1,6 +1,7 @@
 // Bundle du lab (three externe via importmap) → dist/local.html (tests) et dist/artifact.html (CDN).
 import { build } from 'esbuild';
 import fs from 'node:fs';
+import { threeBases } from './three-version.mjs';
 const thirdPartyBanner = { js: `/*! Three.js addons (MIT)\n${fs.readFileSync('vendor/r188/LICENSE', 'utf8')}*/` };
 
 // Une seule version épinglée pour l'installation locale et les importmaps CDN.
@@ -13,6 +14,8 @@ const THREE = JSON.parse(fs.readFileSync('package.json', 'utf8')).dependencies.t
 const MUTRACER = { '@meimu/mutracer': 'lib/main.js', 'oidn-webgpu': 'dist/oidn.js', 'three-gpu-pathtracer/webgpu': 'src/webgpu/index.js',
   'three-gpu-pathtracer/src/': 'src/', 'three-mesh-bvh': 'src/index.js', 'three-mesh-bvh/webgpu': 'src/webgpu/index.js' };
 const PT_EXTERNAL = ['three-gpu-pathtracer/*', 'three-mesh-bvh', 'three-mesh-bvh/*', 'oidn-webgpu'];
+// Racines de three des importmaps : r188dev (vendor/three-r188) par défaut, r187 npm avec --stable.
+const BASES = threeBases();
 const version = (name) => JSON.parse(fs.readFileSync(`node_modules/${name}/package.json`, 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(THREE) || version('three') !== THREE) {
   throw new Error(`Three.js doit être épinglé et installé en ${THREE} ; exécuter npm ci avant le build.`);
@@ -21,7 +24,7 @@ const ptPackage = (name) => name.split('/').slice(0, name.startsWith('@') ? 2 : 
 const ptImports = (local) => ({ ...Object.fromEntries(Object.entries(MUTRACER).map(([name, file]) => {
   const pkg = ptPackage(name);
   return [name, local ? `/node_modules/${pkg}/${file}` : `https://cdn.jsdelivr.net/npm/${pkg}@${version(pkg)}/${file}`];
-})), 'three/examples/jsm/': local ? '/node_modules/three/examples/jsm/' : `https://cdn.jsdelivr.net/npm/three@${THREE}/examples/jsm/` });
+})), 'three/examples/jsm/': `${local ? BASES.local : BASES.cdn}/examples/jsm/` });
 await build({
   entryPoints: ['src/lab/main.ts'],
   banner: thirdPartyBanner,
@@ -54,10 +57,11 @@ const nav = (here) => `<nav class="pages-nav" aria-label="Pages">${[['local.html
   @media (prefers-reduced-motion: reduce) { .pages-nav a { transition: none; } }
 </style>`;
 const page = (base) => tpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${js}\n</script>`);
-fs.writeFileSync('dist/local.html', `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>\n${page('/node_modules/three')}\n${nav('lab')}\n</body></html>`);
-fs.writeFileSync('dist/artifact.html', page(`https://cdn.jsdelivr.net/npm/three@${THREE}`).replace('<!--IMPORTMAP-->', '').replace(/^/, '<meta name="dragon-url" content="dragon.b64.txt">\n'));
+fs.writeFileSync('dist/local.html', `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body>\n${page(BASES.local)}\n${nav('lab')}\n</body></html>`);
+fs.writeFileSync('dist/artifact.html', page(BASES.cdn).replace('<!--IMPORTMAP-->', '').replace(/^/, '<meta name="dragon-url" content="dragon.b64.txt">\n'));
 fs.writeFileSync('dist/dragon.b64.txt', fs.readFileSync('assets/dragon.bin').toString('base64'));
 fs.copyFileSync('assets/dragon.bin', 'dist/dragon.bin');
+console.log('three', BASES.label);
 console.log('built', (js.length / 1024).toFixed(1), 'KiB');
 
 // Banc de mesure GPU → dist/bench-local.html (headless) et dist/bench-artifact.html (CDN).
@@ -71,8 +75,8 @@ await build({
 const bjs = fs.readFileSync('dist/bench.js', 'utf8');
 const btpl = fs.readFileSync('src/bench/bench.template.html', 'utf8');
 const bpage = (base) => btpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${bjs}\n</script>`);
-fs.writeFileSync('dist/bench-local.html', `<!doctype html><html><head><meta charset="utf-8"></head><body>${bpage('/node_modules/three')}</body></html>`);
-fs.writeFileSync('dist/bench-artifact.html', bpage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
+fs.writeFileSync('dist/bench-local.html', `<!doctype html><html><head><meta charset="utf-8"></head><body>${bpage(BASES.local)}</body></html>`);
+fs.writeFileSync('dist/bench-artifact.html', bpage(BASES.cdn));
 console.log('bench', (bjs.length / 1024).toFixed(1), 'KiB');
 
 // Page Studio (C18) → dist/studio.html (three local, tests et captures) et dist/studio-artifact.html (CDN).
@@ -89,13 +93,13 @@ const stpl = fs.readFileSync('src/studio/index.template.html', 'utf8');
 const spage = (base) => stpl.replace('<!--IMPORTMAP-->', map(base, ptImports(base.startsWith('/')))).replace('<!--SCRIPT-->', `<script type="module">\n${sjs}\n</script>`);
 const previewLink = fs.existsSync('vendor/three-preview/sha256.json')
   ? '<section class="sec"><h3 class="sec-title">Essais de rendu</h3><a class="seg-btn" href="preview.html" style="text-decoration:none">Ouvrir les réflexions expérimentales</a><p class="note">SSR débruité, sonde locale et environnement en compute · WebGPU requis</p></section>' : '';
-fs.writeFileSync('dist/studio.html', spage('/node_modules/three').replace('<div id="gfx-quick"></div>', `${previewLink}<div id="gfx-quick"></div>`)
+fs.writeFileSync('dist/studio.html', spage(BASES.local).replace('<div id="gfx-quick"></div>', `${previewLink}<div id="gfx-quick"></div>`)
   .replace('</body>', `${nav('studio')}\n</body>`));
 // Objet « dragon » : la version CDN lit le dragon en base64 (même fichier que le lab).
-fs.writeFileSync('dist/studio-artifact.html', spage(`https://cdn.jsdelivr.net/npm/three@${THREE}`).replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="dragon-url" content="dragon.b64.txt">'));
+fs.writeFileSync('dist/studio-artifact.html', spage(BASES.cdn).replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="dragon-url" content="dragon.b64.txt">'));
 // Le même banc Lightmap accompagne les variantes locale et CDN du Studio.
 const { buildLightmap } = await import('./build-lightmap.mjs');
-await buildLightmap(THREE);
+await buildLightmap(BASES);
 console.log('studio', (sjs.length / 1024).toFixed(1), 'KiB');
 // Textures de la plaque (Poly Haven, CC0) : chargées par la page Studio à la demande (src/studio/plates.ts).
 fs.mkdirSync('dist/plaques', { recursive: true });
@@ -115,8 +119,8 @@ await build({
 const tjs = fs.readFileSync('dist/type.js', 'utf8');
 const ttpl = fs.readFileSync('src/type/index.template.html', 'utf8');
 const tpage = (base) => ttpl.replace('<!--IMPORTMAP-->', map(base)).replace('<!--SCRIPT-->', `<script type="module">\n${tjs}\n</script>`);
-fs.writeFileSync('dist/type.html', tpage('/node_modules/three'));
-fs.writeFileSync('dist/type-artifact.html', tpage(`https://cdn.jsdelivr.net/npm/three@${THREE}`));
+fs.writeFileSync('dist/type.html', tpage(BASES.local));
+fs.writeFileSync('dist/type-artifact.html', tpage(BASES.cdn));
 console.log('type', (tjs.length / 1024).toFixed(1), 'KiB');
 // Variante isolée, disponible lorsque les sources épinglées sont présentes dans le dépôt.
 if (fs.existsSync('vendor/three-preview/sha256.json')) {

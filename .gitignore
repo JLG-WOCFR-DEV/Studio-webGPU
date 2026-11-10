@@ -1,6 +1,8 @@
 node_modules/
 .cache/
 dist/
+# three r188dev construit par npm run three:dev (commit épinglé dans tools/three-version.mjs).
+vendor/three-r188/
 shots/dbg-*
 .claude/
 assets/references/
