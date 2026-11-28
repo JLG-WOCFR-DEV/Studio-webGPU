@@ -14,7 +14,9 @@ try {
       await page.waitForFunction(() => document.documentElement.dataset.ready || document.documentElement.dataset.error, null, { timeout: 180000 });
       assert.equal(await page.evaluate(() => document.documentElement.dataset.error), undefined);
     };
-    await page.goto(`${base}${surface === 'studio' ? 'studio' : 'local'}.html?noloop&nots&givre=0.4&aa=off&gi=off`);
+    // STUDIO_PAGE=./ teste l'accueil du site hébergé, dont l'URL finit par une barre oblique.
+    const entry = surface === 'studio' ? (process.env.STUDIO_PAGE ?? 'studio.html') : 'local.html';
+    await page.goto(`${base}${entry}?noloop&nots&givre=0.4&aa=off&gi=off`);
     await ready();
     assert.deepEqual(await page.locator('nav[aria-label="Pages"] a').allTextContents(), ['Lab', 'Studio']);
     assert.equal(await page.getByText('Expérimental', { exact: true }).count(), 0);

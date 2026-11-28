@@ -26,6 +26,7 @@
     "test:upscale": "node tools/run-tests.mjs tools/tests-upscale.mjs",
     "test:veille": "node tools/run-tests.mjs tools/tests-veille.mjs",
     "test:interface": "node tools/run-tests.mjs tools/tests-interface.mjs",
+    "test:compare-tracers": "node tools/run-tests.mjs tools/tests-compare-tracers.mjs",
     "compress:textures": "python tools/compress-textures.py",
     "test:features": "node tools/run-tests.mjs tools/tests-features.mjs",
     "test:manipulation": "node tools/run-tests.mjs tools/tests-manipulation.mjs",

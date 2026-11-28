@@ -2928,13 +2928,41 @@ lookSec.append(lookRow);
 paintLooks();
 
 // Rideau A/B : la chorégraphie reste suspendue tant qu'il est ouvert (même cadrage pour A et B).
-const compare = new CompareCurtain(host, renderer.domElement, () => { if (!pt.active && !exrBusy) draw(); });
+const compare = new CompareCurtain(host, () => void setCompare(true));
 const compareSw = document.getElementById('o-compare') as HTMLInputElement;
-compare.onClose = () => { compareSw.checked = false; };
-function setCompare(on: boolean): void {
-  if (on) { suspend(); compare.freeze(pt.active ? 'A · lancer de rayons' : 'A · figée'); toast('A figée : changez un réglage, puis glissez la poignée'); }
-  else compare.close();
-  compareSw.checked = compare.active;
+let compareRequest = 0;
+compare.onClose = () => { compareRequest++; compareSw.checked = false; };
+async function setCompare(on: boolean): Promise<void> {
+  const request = ++compareRequest;
+  compareSw.checked = on;
+  if (!on) { compare.close(); return; }
+  suspend();
+  let bitmap: ImageBitmap | undefined;
+  try {
+    if (pt.active) {
+      const tracer = pt;
+      const choice = rendererChoice;
+      const blob = tracer.samples > 0 ? await tracer.capture() : null;
+      if (request !== compareRequest) return;
+      if (!blob) throw new Error('Attendez la première image du lancer de rayons.');
+      bitmap = await createImageBitmap(blob);
+      if (request !== compareRequest) return;
+      if (choice !== rendererChoice) throw new Error('Le moteur de rendu a changé.');
+      compare.freeze(bitmap, 'A · lancer de rayons');
+    } else {
+      if (exrBusy) throw new Error('Un export est en cours.');
+      draw();
+      compare.freeze(renderer.domElement, 'A · figée');
+    }
+    toast('A figée : changez un réglage, puis glissez la poignée');
+  } catch (error) {
+    if (request === compareRequest) {
+      compareSw.checked = compare.active;
+      toast(`Capture A impossible. ${(error as Error).message}`);
+    }
+  } finally {
+    bitmap?.close();
+  }
 }
 compareSw.addEventListener('change', () => { setCompare(compareSw.checked); showFpsMenu(false); });
 
@@ -2991,7 +3019,7 @@ function paletteCommands(): Command[] {
   return [
     { group: 'Action', label: 'Annuler', shortcut: 'Ctrl Z', run: undo },
     { group: 'Action', label: 'Rétablir', shortcut: 'Ctrl Y', run: redo },
-    { group: 'Action', label: 'Comparer A / B (rideau)', keywords: 'avant après comparaison', shortcut: 'B', run: () => setCompare(!compare.active) },
+    { group: 'Action', label: 'Comparer A / B (rideau)', keywords: 'avant après comparaison', shortcut: 'B', run: () => setCompare(!compareSw.checked) },
     { group: 'Action', label: 'Masquer l’interface (vue propre)', keywords: 'capture propre', shortcut: 'H', run: () => setClean(true) },
     { group: 'Action', label: 'Déboucher', keywords: 'bouchon mousse pop', run: () => requestPop() },
     { group: 'Action', label: 'Reboucher', keywords: 'bouchon', run: () => recork() },
@@ -3039,7 +3067,7 @@ document.addEventListener('keydown', (e) => {
   if (mod && !e.altKey && key === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (mod && !e.altKey && (key === 'y' || (key === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
   else if (!mod && !e.altKey && e.key === '?') { e.preventDefault(); help.show(); }
-  else if (!mod && !e.altKey && key === 'b' && !e.repeat && !S.free) { e.preventDefault(); setCompare(!compare.active); }
+  else if (!mod && !e.altKey && key === 'b' && !e.repeat && !S.free) { e.preventDefault(); void setCompare(!compareSw.checked); }
 });
 
 // ---------------------------------------------------------------- manipulation directe

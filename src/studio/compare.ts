@@ -10,11 +10,9 @@ export class CompareCurtain {
   private readonly tagA: HTMLElement;
   private readonly tagB: HTMLElement;
   private split = 0.5;
-  /** Ce qui a été figé en A (libellé affiché). */
-  private labelA = 'A';
   onClose: () => void = () => {};
 
-  constructor(private readonly host: HTMLElement, private readonly canvas: HTMLCanvasElement, private readonly redraw: () => void) {
+  constructor(host: HTMLElement, refreezeImage: () => void) {
     this.el = document.createElement('div');
     this.el.className = 'compare';
     this.el.hidden = true;
@@ -34,7 +32,7 @@ export class CompareCurtain {
     const bar = document.createElement('div');
     bar.className = 'compare-bar';
     const refreeze = document.createElement('button'); refreeze.type = 'button'; refreeze.textContent = 'Refiger A';
-    refreeze.addEventListener('click', () => this.freeze(this.labelA));
+    refreeze.addEventListener('click', refreezeImage);
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Fermer le rideau';
     close.addEventListener('click', () => this.close());
     bar.append(refreeze, close);
@@ -71,15 +69,12 @@ export class CompareCurtain {
 
   get active(): boolean { return !this.el.hidden; }
 
-  /** Fige l'image en cours en A (rendu immédiat puis copie, dans la même tâche que le rendu) et ouvre le rideau. */
-  freeze(label = 'A · figée'): void {
-    this.labelA = label;
-    this.redraw();
-    const w = this.canvas.width, h = this.canvas.height;
+  freeze(image: HTMLCanvasElement | ImageBitmap, label: string): void {
+    const w = image.width, h = image.height;
     this.still.width = w; this.still.height = h;
     const g = this.still.getContext('2d');
-    if (!g) return;
-    g.drawImage(this.canvas, 0, 0, w, h);
+    if (!g) throw new Error('Canevas 2D indisponible');
+    g.drawImage(image, 0, 0, w, h);
     this.tagA.textContent = label;
     this.el.hidden = false;
     this.setSplit(this.split);

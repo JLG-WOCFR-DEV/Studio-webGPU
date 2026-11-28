@@ -384,7 +384,8 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
     const lastSize = new Vector2();
     let lastAperture = cam.bokehSize, lastFocus = cam.focusDistance, lastFov = camera.fov;
     let raf = 0, lastT = performance.now();
-    let pendingCapture: ((b: Blob | null) => void) | null = null;
+    const pendingCaptures: Array<(blob: Blob | null) => void> = [];
+    const cancelCaptures = (): void => { for (const resolve of pendingCaptures.splice(0)) resolve(null); };
 
     const frame = (): void => {
       raf = requestAnimationFrame(frame);
@@ -421,23 +422,24 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
           setStatus('previewing');
         }
         tracer.renderSample();
-        if (pendingCapture) {
-          const done = pendingCapture; pendingCapture = null;
-          canvas.toBlob((b) => done(b), 'image/png');
+        if (pendingCaptures.length) {
+          const waiting = pendingCaptures.splice(0);
+          canvas.toBlob(blob => { for (const resolve of waiting) resolve(blob); }, 'image/png');
         }
       } catch (e) {
         error = (e as Error).message; status = 'error'; notify(true);
         console.error('three-gpu-pathtracer :', e);
         cancelAnimationFrame(raf);
+        cancelCaptures();
       }
     };
 
     session = {
       tracer, renderer, canvas,
-      capture: () => new Promise((res) => { pendingCapture = res; }),
+      capture: () => error ? Promise.resolve(null) : new Promise(resolve => { pendingCaptures.push(resolve); }),
       dispose() {
         cancelAnimationFrame(raf);
-        pendingCapture?.(null); pendingCapture = null;
+        cancelCaptures();
         conversion.dispose();
         // Une lecture GPU en vol (compteurs, mesure du temps) serait interrompue, promesse rejetée : la file se vide d'abord.
         const device = (renderer.backend as unknown as { device: GPUDevice }).device;
