@@ -3,6 +3,7 @@
 // capture avancent eux-mêmes le temps (advance, at), sans horloge murale.
 // Paramètres d'URL : ?nofont (polices de repli, sans réseau), ?noloop (figé), ?nots (pas de timestamps), ?nopipe (rendu
 // direct, sans pipeline d'image), ?seq=0|1|2 (séquence de départ), ?t=… (temps local de départ).
+import { timestampOptions } from '../render/gpuFrameTime.js';
 import { WebGPURenderer, ACESFilmicToneMapping, DataUtils, Mesh, Vector3, type Texture } from 'three/webgpu';
 import { TypeStage, TYPE_FLAGS } from './stage.js';
 import { SEQUENCES, SEQUENCE_S, ASSEMBLY_S, DISPERSE_AT_S, layoutSequence, planeHeight, type SequenceSpec } from './sequences.js';
@@ -28,7 +29,7 @@ function fail(msg: string): never {
 if (!('gpu' in navigator)) fail('WebGPU n’est pas disponible dans ce navigateur. La page typo exige WebGPU : ouvrez-la dans Chrome, Edge ou Safari récent.');
 
 // Pas de MSAA du canevas : le pipeline d'image (TRAA, copies de profondeur) l'exige.
-const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: !qs.has('nots') });
+const renderer = new WebGPURenderer({ antialias: false, ...timestampOptions(!qs.has('nots')) });
 try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
 if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Le renderer est retombé sur WebGL. La page typo exige le backend WebGPU.');
 renderer.toneMapping = ACESFilmicToneMapping;

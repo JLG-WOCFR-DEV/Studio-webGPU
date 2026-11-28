@@ -1,5 +1,41 @@
 [
   {
+    "id": "floor-environment-lifecycle",
+    "pass": true,
+    "detail": {
+      "stable": true,
+      "captures": [
+        {
+          "y": 0.04,
+          "size": 256,
+          "reused": true
+        },
+        {
+          "y": 0.04,
+          "size": 256,
+          "reused": true
+        }
+      ],
+      "ambient": [
+        [
+          0,
+          0
+        ],
+        [
+          0.3,
+          0.3
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "disposals": 1,
+      "errors": [],
+      "height": 0.04
+    }
+  },
+  {
     "id": "T78",
     "name": "Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)",
     "pass": true,
@@ -10,7 +46,7 @@
       },
       "apres": {
         "rayon": 0.147,
-        "refletsNets": 424
+        "refletsNets": 423
       }
     }
   }

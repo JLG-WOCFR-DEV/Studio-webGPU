@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+const browser = await chromium.launch({executablePath:process.env.PW_CHROMIUM});
+try {
+  const page=await browser.newPage({viewport:{width:1100,height:850}}),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(`http://localhost:${process.env.PORT??5193}/dist/reflections-comparison.html`);
+  await page.waitForFunction(()=>document.querySelectorAll('#perf tr').length===5);
+  assert.deepEqual(await page.locator('nav a').allTextContents(),['Studio','Lab']);
+  assert.ok((await page.locator('#perf').innerText()).includes('1440 × 900'));
+  await page.waitForFunction(()=>document.querySelectorAll('#optimization-perf tr').length===3);
+  await page.getByText('Résultats de la première optimisation', { exact:true }).click();
+  assert.match(await page.locator('#optimization-note').innerText(), /coût de rendu réduit/);
+  assert.match(await page.locator('#optimization-quality').innerText(), /identiques pixel par pixel/);
+  await page.getByText('Résultats de la première optimisation', { exact:true }).click();
+  await page.waitForFunction(()=>document.querySelectorAll('#v2-perf tr').length===5);
+  await page.getByText('Résultats de la deuxième optimisation', { exact:true }).click();
+  assert.match(await page.locator('#v2-note').innerText(), /gain médian/);
+  assert.match(await page.locator('#v2-quality').innerText(), /zéro différence/);
+  await page.getByText('Résultats de la deuxième optimisation', { exact:true }).click();
+  await page.waitForFunction(()=>document.querySelectorAll('#v3-perf tr').length===5);
+  await page.getByText('Résultats de la troisième optimisation', { exact:true }).click();
+  assert.match(await page.locator('#v3-note').innerText(), /coût par image réduit/);
+  assert.match(await page.locator('#v3-context').innerText(), /gain de FPS varie/);
+  assert.match(await page.locator('#v3-quality').innerText(), /2560 × 1440 : zéro différence/);
+  await page.getByText('Résultats de la troisième optimisation', { exact:true }).click();
+  await page.waitForFunction(()=>document.querySelectorAll('#v4-perf tr').length===2);
+  assert.match(await page.locator('#v4-note').innerText(), /Mesure indicative/);
+  assert.match(await page.locator('#v4-memory').innerText(), /17,6 Mio/);
+  assert.match(await page.locator('#v4-quality').innerText(), /neuf scènes.*identiques au bit près/);
+  await page.locator('#v4-title').scrollIntoViewIfNeeded();
+  await page.screenshot({path:'shots/reflections-v4-report.png'});
+  assert.deepEqual(errors,[]);console.log('PASS comparative report: before/after optimization, quality checks, historical measurements, Studio/Lab navigation');
+}finally{await browser.close();}

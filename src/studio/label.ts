@@ -90,6 +90,8 @@ export function createLabelTexture(opts: { seed?: number } = {}): CanvasTexture 
   const tex = new CanvasTexture(canvas);
   tex.name = 'label.ink';
   tex.colorSpace = SRGBColorSpace;
+  // Étiquette vue en biais sur le cylindre : filtrage anisotrope, sinon le texte s'empâte (mip choisi sur l'axe le plus serré).
+  tex.anisotropy = 16;
   tex.needsUpdate = true;
   return tex;
 }

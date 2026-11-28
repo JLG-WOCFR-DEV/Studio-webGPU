@@ -3,6 +3,10 @@
 Périmètre : `glass-lab`, avec les modifications locales déjà présentes conservées. Ni commit, ni publication.
 L'ancienne copie `glass-lab-r187` reste distincte. Le moteur principal et ses types restent épinglés à `0.187.0`.
 
+Suivi : les gouttes et le givre ont été rétablis dans l'atelier, et les nouveaux reflets sont disponibles dans
+le **Studio complet en option**, via Graphismes → Reflets expérimentaux. La version stable reste le défaut.
+[Comparaisons à réglages identiques et détails de l'intégration](REFLECTIONS-COMPARISON-2026-11-01.md).
+
 ## Dans l'application principale
 
 | Ajout | Utilisation | Source |
@@ -79,7 +83,7 @@ environnement à la place de la sonde locale. Les sphères métalliques et le d�
   1 et 16 échantillons sans gain ; alternance des deux cibles TRAA sans copie couleur après initialisation ;
   téléchargement effectif depuis le bouton de l'interface.
 - `test:preview` : rendu des trois PR ensemble, backend WebGPU, cube-array et sonde réellement créées,
-  3 filtrages PMREM compute / 18 dispatches observés avant recapture ; différences de pixels non nulles
+  4 filtrages PMREM compute / 24 dispatches observés avant recapture après ajout de la capture du socle ; différences de pixels non nulles
   quand on active la sonde puis le SSR ; vues de diagnostic, recapture, redimensionnement et libération,
   aucune erreur GPU ni JavaScript. Les avertissements de préférence d'alimentation ignorée sous Windows sont consignés.
 
@@ -87,13 +91,16 @@ Rapports : `shots/features-results.json`, `shots/preview-results.json`, `shots/r
 Captures : `shots/features-r187-r188.png`, `shots/preview-image.png`, `shots/preview-coverage.png`,
 `shots/preview-environment.png`, `shots/preview-resize.png`. EXR témoin : `shots/studio-lineaire-piz.exr`.
 
-Suite complète enrichie : **86/87 réussis, 522 s**, aucune erreur de page. Le balayage S6 des **26 scènes** et les
+Validation initiale avant correction de la flaque : **86/87 réussis, 522 s**, aucune erreur de page. Le balayage S6 des **26 scènes** et les
 nouveaux scénarios d'état E1–E10 passent. S6 utilise les attentes corrigées par l'audit déjà présent avant ces ajouts
 (interrupteur du givre présent mais coupé sur les parfums) ; cette intégration n'en a pas changé les assertions.
 
-Un seul écart subsiste : **T78**, comparaison de netteté de la flaque avec l'ancien C18. Résultat identique à la migration
+Le seul écart initial était **T78**, comparaison de netteté de la flaque avec l'ancien C18. Résultat identique à la migration
 r187 avant ces ajouts : 261 détails nets pour C18, 212 pour la flaque actuelle ; rayons 0,2248 et 0,147.
-Le critère relatif ×1,4 n'est pas satisfait. Ce point reste à recalibrer visuellement ; ni les matériaux ni le seuil
-n'ont été changés pour faire passer le contrôle. Voir [l'historique de migration](THREE-R187-R188.md).
+Le critère relatif ×1,4 n'était pas satisfait. Voir [l'historique de migration](THREE-R187-R188.md).
+
+**Correction ultérieure : 87/87 réussis, 562 s, aucune erreur de page.** La capture d'environnement du socle est
+maintenant à sa propre hauteur et le ménisque légèrement recalibré : **424 contre 261** détails nets, soit ×1,62.
+Le seuil, la mesure et la référence C18 sont conservés. [Diagnostic, essais et validation](PUDDLE-SHARPNESS-2026-11-01.md).
 
 Journaux et sauvegardes sélectives avant intervention : `../features-r187-r188-2026-11-01/`.

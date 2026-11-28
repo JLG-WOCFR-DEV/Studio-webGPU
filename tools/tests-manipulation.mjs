@@ -28,7 +28,7 @@ try {
   async function grab() { const p = await point(); await page.mouse.move(p.x, p.y); await page.mouse.down(); return p; }
   await ready();
   assert.equal((await state()).enabled, false);
-  await page.click('#manipulate-btn');
+  await page.evaluate(() => __studio.setHandling(true));
   const p = await grab();
   assert.equal((await state()).held, true, 'real pointer picks up bottle');
   await page.mouse.move(p.x + 95, p.y - 95, { steps: 8 }); await advance(0.4);
@@ -42,26 +42,26 @@ try {
   await page.screenshot({ path: 'shots/manipulation-pour.png' });
   await page.mouse.up(); await advance(2);
   results.release = await state(); assert.equal(results.release.held, false);
-  assert.ok(Math.hypot(...results.release.offset) < 0.001);
+  assert.ok(Math.abs(results.release.offset[1]) < 0.001, 'rests on the table');
   assert.ok(await page.evaluate(() => __studio.controls.enabled));
-  await page.click('#manipulate-reset'); await advance(0.1);
+  await page.evaluate(() => __studio.manipulation.reset()); await advance(0.1);
   assert.equal((await state()).remaining, 1); assert.equal((await state()).drops, 0);
   await grab(); await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   assert.equal((await state()).held, false); await page.mouse.up();
   await page.keyboard.press('Escape'); assert.equal((await state()).enabled, false);
   assert.equal(await page.evaluate(() => __studio.bs.glass.glass.medium.motion.value), 0);
   // An open beer spills without the bottle-opening action; native GPU shaders must compile here too.
-  await ready('&objet=biere-blonde'); await page.click('#manipulate-btn'); await page.click('#manipulate-tilt');
+  await ready('&objet=biere-blonde'); await page.evaluate(() => __studio.setHandling(true)); await page.evaluate(() => { __studio.manipulation.tiltMode = true; });
   const b = await grab(); await page.mouse.move(b.x + 140, b.y, { steps: 10 }); await advance(1.4);
   results.beer = await state(); assert.ok(results.beer.opened); assert.ok(results.beer.remaining < 0.95);
   await page.screenshot({ path: 'shots/manipulation-beer.png' });
   await page.mouse.up();
-  await ready('&objet=cube'); await page.click('#manipulate-btn');
+  await ready('&objet=cube'); await page.evaluate(() => __studio.setHandling(true));
   const c = await grab(); await page.mouse.move(c.x + 40, c.y - 70, { steps: 6 }); await advance(0.4);
   results.solid = await state(); assert.ok(results.solid.held); assert.ok(results.solid.offset[1] > 0.1);
   await page.mouse.up();
   // A can is a rigid item: its ice tray must remain on the table.
-  await ready('&objet=canette-alu-glacons'); await page.click('#manipulate-btn');
+  await ready('&objet=canette-alu-glacons'); await page.evaluate(() => __studio.setHandling(true));
   const can = await grab(); await page.mouse.move(can.x + 45, can.y - 65, { steps: 6 }); await advance(0.4);
   results.can = await page.evaluate(() => ({ held: __studio.manipulation.held,
     canY: __studio.bs.root.getObjectByName('canette').position.y,
@@ -71,7 +71,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 }); await advance(0.1);
   await page.waitForFunction(() => __studio.renderer.domElement.getBoundingClientRect().width <= innerWidth);
   await advance(0.1); // noloop: redraw after ResizeObserver has applied the new camera aspect.
-  assert.ok(await page.locator('#manipulate-reset').isVisible());
+  assert.ok(await page.locator('#pop-btn').isVisible());
   results.mobile = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth,
     overflow: [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 16).map(e => ({ tag: e.tagName, id: e.id, class: e.className, right: e.getBoundingClientRect().right })) }));
   await page.screenshot({ path: 'shots/manipulation-mobile.png' });
@@ -79,7 +79,7 @@ try {
   // Native touch pointer events and cancellation, with the touch-friendly tilt toggle.
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-  await page.click('#manipulate-tilt');
+  await page.evaluate(() => { __studio.manipulation.tiltMode = true; });
   const touch = await point();
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touch.x, y: touch.y }] });
   assert.ok((await state()).held);

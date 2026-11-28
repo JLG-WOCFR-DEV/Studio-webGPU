@@ -14,11 +14,23 @@
 // Ordre dans le pipeline (pipeline.ts) : bokeh juste après la passe de scène (avant la TRAA, qui lisse son bruit :
 // rotation des échantillons à chaque frame), distorsion, TCA et vignetage en dernier (après le bloom), sur l'image
 // rendue avec un champ élargi (`overscan`) pour que les coins distordus restent dans l'image.
-import { Vector2, Vector3, Vector4, LinearFilter, LinearMipmapLinearFilter, type PerspectiveCamera, type Node } from 'three/webgpu';
+import { Vector2, Vector3, Vector4, LinearFilter, LinearMipmapLinearFilter, RedFormat, type PerspectiveCamera, type Node } from 'three/webgpu';
 import {
   uniform, renderGroup, convertToTexture, rtt, Fn, Loop, uv, vec2, vec3, vec4, float, int, abs, max, min, clamp, saturate,
-  sqrt, cos, sin, mod, mix, length, fract, dot, screenCoordinate, select,
+  sqrt, cos, sin, mod, mix, length, fract, dot, screenCoordinate, select, smoothstep, If,
 } from 'three/tsl';
+
+/** Interrupteur de l'adresse (`?nom=0` ou `?nom=1`) ; absent : `fallback`. */
+function urlFlag(name: string, fallback: boolean): boolean {
+  const v = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name);
+  return v === null ? fallback : v !== '0';
+}
+
+/**
+ * Bokeh à couches avant / arrière séparées par rapport au plan net (`lensBokehSplit`), par défaut ; `?bokehsplit=0`
+ * reprend l'ancienne collecte (couches relatives au pixel, `lensBokeh`).
+ */
+export const BOKEH_SPLIT_DEFAULT = urlFlag('bokehsplit', true);
 
 /** Coefficients de TCA poly3 d'un canal : [b, c, v]. */
 type Tca = readonly [number, number, number];
@@ -170,6 +182,8 @@ export class CameraLens {
   maxBlur = 0.03;
   /** Rotation des échantillons à chaque frame (lissée par la TRAA). Faux : motif fixe (tests). */
   animateNoise = true;
+  /** Bokeh à couches séparées (`lensBokehSplit`) ; lu à la construction du graphe (ImagePipeline.setBokehSplit). */
+  split = BOKEH_SPLIT_DEFAULT;
 
   readonly u = {
     /** Rayon du flou (px) = cocK · (z − s) / z, z et s en mm. */
@@ -387,6 +401,123 @@ export function lensBokeh(color: Node<'vec4'>, viewZ: Node<'float'>, u: LensUnif
     const bg = accB.div(wB);
     const fg = accF.div(max(wF, 1e-4));
     return vec4(mix(bg, fg, saturate(wF)), 1.0);
+  })() as unknown as Node<'vec4'>;
+}
+
+/** Demi-largeur de la zone nette (px de flou) : en deçà, un point n'appartient ni à l'avant-plan ni à l'arrière-plan. */
+const FOCUS_BAND = 0.75;
+/** Échantillons de `lensBokehSplit` (deux lectures chacun) : 64, soit le coût de lecture de 128 de `lensBokeh`. */
+const SPLIT_SAMPLES = 64;
+
+/**
+ * Profondeur de champ à couches avant / arrière séparées (`?bokehsplit`), même collecte que `lensBokeh` (spirale de
+ * Vogel, diaphragme, œil de chat) avec trois corrections :
+ *   1. Avant-plan = devant le plan net ET devant le pixel. Un détail net (|flou| < FOCUS_BAND) n'y entre jamais : dans
+ *      `lensBokeh`, une branche nette devant un fond flou y entrait avec le poids R²/(N c²), énorme pour c ≈ 1 px, d'où
+ *      les franges en poils autour des tiges et des branches nettes.
+ *   2. Le flou de chaque échantillon est lu au niveau 0 (test de couverture exact) et, s'il est flou, sa couleur dans une
+ *      copie mipmappée prémultipliée par le poids « hors zone nette » : un texel de mip à cheval sur une tige nette et le
+ *      fond flou n'apporte au fond que la part du fond. Le fond ne déborde pas sur le net et ne
+ *      l'aspire pas (pas de halo de la tige dans le fond).
+ *   3. Pixel d'avant-plan : couverture par les échantillons d'avant-plan à sa profondeur ou devant (lui compris), posée
+ *      sur ce qui est derrière lui (moyenne des voisins plus loin, sur son disque). Le bord intérieur d'un avant-plan flou
+ *      devient translucide, continu avec son bord extérieur (avant : opaque jusqu'à la silhouette nette, puis 50 %).
+ * La recherche se fait au rayon maximal pour tous les pixels : c'est la dilatation du flou d'avant-plan des moteurs à
+ * tuiles, sans passe de plus. Coût : une copie mipmappée et une cible d'un canal de plus ; deux lectures par échantillon (trois pour un pixel
+ * d'avant-plan), chaque pixel ne faisant que la boucle de sa couche (les deux dans la bande de transition).
+ */
+export function lensBokehSplit(color: Node<'vec4'>, viewZ: Node<'float'>, u: LensUniforms): Node<'vec4'> {
+  const z = viewZ.negate().mul(u.mmPerUnit);
+  const coc = clamp(u.cocK.mul(z.sub(u.focusMM)).div(max(z, 1.0)), u.maxR.negate(), u.maxR);
+  const mips = { generateMipmaps: true, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter };
+  const packed = rtt(vec4(color.rgb, coc), null, null, mips) as unknown as MipSampler;
+  // Flou exact par pixel, lu au niveau 0 pour le test de couverture : un seul canal (2 octets par texel, la lecture la
+  // moins cohérente de la collecte, sur tout le disque à chaque pixel).
+  const cocTex = rtt(vec4(coc, 0, 0, 1), null, null, { format: RedFormat, minFilter: LinearFilter, magFilter: LinearFilter, resolutionScale: 0.5 }) as unknown as MipSampler;
+  // Couleur des points hors de la zone nette, prémultipliée par leur poids (avant- et arrière-plan ensemble).
+  const wBlur = smoothstep(FOCUS_BAND, FOCUS_BAND + 1, abs(coc));
+  const blurred = rtt(vec4(color.rgb.mul(wBlur), wBlur), null, null, mips) as unknown as MipSampler;
+
+  return Fn(() => {
+    const uv0 = uv();
+    const c = packed.sample(uv0).level(float(0)).toVar();
+    const c0s = c.a, c0 = abs(c0s);
+    const R = u.maxR;
+    const covK = R.mul(R).div(SPLIT_SAMPLES);
+    // Espacement de la spirale à SPLIT_SAMPLES points : mip un peu plus grossier que celui réglé pour BOKEH_SAMPLES.
+    const lodS = u.lod.add(0.5 * Math.log2(BOKEH_SAMPLES / SPLIT_SAMPLES));
+    const near0 = smoothstep(FOCUS_BAND, FOCUS_BAND + 1, c0s.negate()).toVar();
+    const w0 = float(1).div(max(c0, 1.0).mul(max(c0, 1.0)));
+    const size = vec2(1.0).div(u.invSize);
+    const q = uv0.sub(0.5).mul(size).div(length(size).mul(0.5)).toVar();
+    const ign = fract(float(52.9829189).mul(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))));
+    const rot = ign.mul(2 * Math.PI).add(u.frameRot).toVar();
+    const half = u.bladeSeg.mul(0.5);
+    /** Échantillon i : décalage (px), distance au centre (px), position (UV). */
+    const tap = (i: Node<'int'>) => {
+      const fi = float(i);
+      const th = fi.mul(GOLDEN).add(rot);
+      const rho = sqrt(fi.add(0.5).div(SPLIT_SAMPLES));
+      const phi = mod(th.sub(u.bladeRot), u.bladeSeg).sub(half);
+      const shape = mix(cos(half).div(cos(phi)), float(1), u.roundness);
+      const off = vec2(cos(th), sin(th)).mul(rho.mul(R).mul(shape)).toVar();
+      return { off, dist: rho.mul(R), at: uv0.add(off.mul(u.invSize)).toVar() };
+    };
+    /** Œil de chat (comme `lensBokeh`). */
+    const catEye = (off: Node<'vec2'>, acs: Node<'float'>) =>
+      saturate(float(1).sub(length(off.div(max(acs, 0.5)).sub(q.mul(u.catEye)))).mul(acs).add(0.5));
+    const loop = (body: (i: Node<'int'>) => void) =>
+      Loop({ start: int(0), end: int(SPLIT_SAMPLES), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => body(i));
+
+    // Pixel net ou d'arrière-plan : fond (accB) et avant-plan devant lui (accF, couverture wF). Un échantillon net ne
+    // couvre que son demi-pixel : seuls les points flous comptent, leur couleur vient des mips prémultipliées (somme
+    // couleur × w et somme des w à part, nB et nF : pas de division par échantillon). wF : couverture de l'avant-plan.
+    const accB = c.rgb.mul(w0).toVar(), nB = w0.toVar();
+    const accF = vec3(0.0).toVar(), nF = float(0).toVar(), wF = float(0).toVar();
+    If(near0.lessThan(1.0), () => {
+      loop((i) => {
+        const { off, dist, at } = tap(i);
+        const cs = cocTex.sample(at).level(float(0)).r.toVar();
+        const acs = abs(cs);
+        const bs = blurred.sample(at).level(lodS).toVar();
+        const cat = catEye(off, acs);
+        const front = smoothstep(FOCUS_BAND, FOCUS_BAND + 1, cs.negate()).mul(select(cs.lessThan(c0s.sub(1.0)), float(1), float(0)));
+        const wf = front.mul(saturate(acs.sub(dist).add(0.5))).mul(cat).div(max(acs, 1.0).mul(max(acs, 1.0)));
+        accF.addAssign(bs.rgb.mul(wf));
+        nF.addAssign(bs.a.mul(wf));
+        wF.addAssign(wf);
+        const ce = select(cs.greaterThan(c0s), min(acs, c0), acs);
+        const wb = float(1).sub(front).mul(saturate(ce.sub(dist).add(0.5))).mul(cat).div(max(ce, 1.0).mul(max(ce, 1.0)));
+        accB.addAssign(bs.rgb.mul(wb));
+        nB.addAssign(bs.a.mul(wb));
+      });
+    });
+    // Pixel d'avant-plan : sa couche (échantillons d'avant-plan à sa profondeur ou devant, accS, couverture wS) sur ce
+    // qui est derrière lui (voisins plus loin, sur son disque : accH, mip ordinaire, nets compris).
+    const accS = c.rgb.mul(w0).toVar(), nS = w0.toVar(), wS = w0.toVar();
+    const accH = vec3(0.0).toVar(), wH = float(0).toVar();
+    If(near0.greaterThan(0.0), () => {
+      loop((i) => {
+        const { off, dist, at } = tap(i);
+        const cs = cocTex.sample(at).level(float(0)).r.toVar();
+        const acs = abs(cs);
+        const behind = select(cs.greaterThan(c0s.add(1.0)), float(1), float(0));
+        const ws = smoothstep(FOCUS_BAND, FOCUS_BAND + 1, cs.negate()).mul(float(1).sub(behind))
+          .mul(saturate(acs.sub(dist).add(0.5))).mul(catEye(off, acs)).div(max(acs, 1.0).mul(max(acs, 1.0)));
+        const bs = blurred.sample(at).level(lodS);
+        accS.addAssign(bs.rgb.mul(ws));
+        nS.addAssign(bs.a.mul(ws));
+        wS.addAssign(ws);
+        const wh = behind.mul(saturate(c0.sub(dist).add(0.5)));
+        accH.addAssign(packed.sample(at).level(lodS).rgb.mul(wh));
+        wH.addAssign(wh);
+      });
+    });
+    const sharpOrFar = mix(accB.div(nB), accF.div(max(nF, 1e-6)), saturate(wF.mul(covK)));
+    const self = accS.div(nS);
+    const hidden = select(wH.greaterThan(1e-3), accH.div(max(wH, 1e-6)), self);
+    const nearPx = mix(hidden, self, saturate(wS.mul(covK)));
+    return vec4(mix(sharpOrFar, nearPx, near0), 1.0);
   })() as unknown as Node<'vec4'>;
 }
 

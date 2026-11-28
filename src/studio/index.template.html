@@ -5,9 +5,26 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
 <title>Studio : bouteille givrée</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<!-- Polices de l'interface servies avec la page (dist/ui-fonts/, copiées par tools/build.mjs depuis Fontsource, OFL) :
+     aucun aller-retour vers un service de polices, page utilisable hors ligne. Latin préchargé, latin étendu à la demande. -->
+<link rel="preload" href="ui-fonts/archivo-latin-wdth-normal.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+  @font-face { font-family: "Archivo"; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+    src: url(ui-fonts/archivo-latin-wdth-normal.woff2) format("woff2-variations");
+    unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family: "Archivo"; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+    src: url(ui-fonts/archivo-latin-ext-wdth-normal.woff2) format("woff2-variations");
+    unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+  @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 400;
+    src: url(ui-fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2");
+    unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 500;
+    src: url(ui-fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2");
+    unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 400;
+    src: url(ui-fonts/ibm-plex-mono-latin-ext-400-normal.woff2) format("woff2");
+    unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+</style>
 <style>
   /* Page Studio : la scène occupe tout le cadre, le panneau LIVE STUDIO est discret, en bas. */
   :root {
@@ -24,9 +41,75 @@
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--ink); font-family: var(--font-ui); overflow: hidden; }
   #canvas-host, #canvas-host canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #canvas-host canvas[data-cloth-cursor="grab"] { cursor: grab !important; }
+  #canvas-host canvas[data-cloth-cursor="grabbing"] { cursor: grabbing !important; }
 
   .status { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: min(460px, calc(100% - 32px)); text-align: center;
             font: 400 14px/1.5 var(--font-ui); color: var(--ink); background: rgba(24, 16, 16, .85); border: 1px solid var(--line); padding: 16px 18px; border-radius: 4px; }
+  /* Barre de progression du démarrage : étapes connues, durées estimées d'après la visite précédente (script plus bas). */
+  .status .boot-bar { display: block; width: 220px; max-width: 100%; height: 3px; margin: 10px auto 0; border-radius: 2px; background: rgba(255, 255, 255, .14); overflow: hidden; }
+  .status .boot-bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s linear; }
+  .status.problem .boot-bar { display: none; }
+  @media (prefers-reduced-motion: reduce) { .status .boot-bar > i { transition: none; } }
+  /* Message bref (src/studio/toast.ts) : annuler, rétablir, préréglages, qualité adaptée au GPU. */
+  .toast { position: fixed; z-index: 30; left: 50%; top: calc(58px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+           max-width: calc(100% - 32px); box-sizing: border-box; padding: 8px 8px 8px 14px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line);
+           -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); font: 500 12px/1.3 var(--font-ui); color: var(--ink); }
+  .toast[hidden] { display: none; }
+  .toast:not(:has(button)) { padding-right: 14px; }
+  .toast button { min-height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, .1); color: var(--ink); font: inherit; cursor: pointer; }
+  .toast button:hover { background: rgba(255, 255, 255, .18); }
+  .toast button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  body.clean .toast { display: none; }
+  /* Palette de commandes (Ctrl+K) et aide des raccourcis (?), src/studio/palette.ts. */
+  .palette { position: fixed; inset: 0; z-index: 60; display: flex; justify-content: center; align-items: flex-start; padding: max(10vh, 56px) 16px 16px;
+             background: rgba(8, 6, 6, .42); }
+  .palette[hidden] { display: none; }
+  .palette-box { width: min(560px, 100%); max-height: min(70vh, 620px); display: flex; flex-direction: column; border-radius: 12px; overflow: hidden;
+                 background: rgba(24, 16, 16, .94); border: 1px solid var(--line); box-shadow: 0 18px 60px rgba(0, 0, 0, .45);
+                 -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: var(--ink); font: 400 13px/1.4 var(--font-ui); }
+  .palette-input { flex: none; padding: 14px 16px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); font: 400 15px/1.3 var(--font-ui); outline: none; }
+  .palette-input::placeholder { color: var(--muted); }
+  .palette-list { margin: 0; padding: 6px; list-style: none; overflow-y: auto; }
+  .palette-list li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+  .palette-list li[aria-selected="true"] { background: rgba(255, 255, 255, .1); }
+  .palette-list .pl-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .palette-list .pl-group { flex: none; color: var(--muted); font: 500 10px/1 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
+  .palette-list .pl-empty { color: var(--muted); cursor: default; }
+  .palette kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; font: 500 10px/1.3 var(--font-mono); color: var(--muted); }
+  .palette-foot { margin: 0; padding: 8px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+  .palette-foot kbd { margin: 0 2px; }
+  .help-box { padding: 4px 18px 16px; overflow-y: auto; }
+  .help-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; position: sticky; top: 0; padding: 12px 0 6px; background: rgba(24, 16, 16, .94); }
+  .help-box h2 { margin: 0; font: 600 15px/1.3 var(--font-ui); }
+  .help-box h3 { margin: 14px 0 6px; font: 500 10px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .help-box dl { display: grid; grid-template-columns: minmax(120px, max-content) 1fr; gap: 6px 14px; margin: 0; }
+  .help-box dt { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .help-box dd { margin: 0; color: var(--ink); }
+  .help-close { min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, .1); color: var(--ink); font: inherit; cursor: pointer; }
+  .help-close:focus-visible, .palette-list li:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  /* Réglage atteint depuis la palette : bref halo autour de sa ligne. */
+  .pl-flash { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; transition: outline-color 1.2s ease-out; }
+  /* Rideau A/B (src/studio/compare.ts) : A figée à gauche de la poignée, B en direct dessous. */
+  .compare { position: absolute; inset: 0; pointer-events: none; }
+  .compare[hidden] { display: none; }
+  .compare-still { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .compare-handle { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; cursor: ew-resize; pointer-events: auto; touch-action: none; }
+  .compare-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 21px; width: 2px; background: rgba(255, 255, 255, .85); box-shadow: 0 0 8px rgba(0, 0, 0, .5); }
+  .compare-handle::after { content: "◀ ▶"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 6px 8px; border-radius: 999px; white-space: nowrap;
+                           background: rgba(24, 16, 16, .8); border: 1px solid var(--line); color: var(--ink); font: 500 10px/1 var(--font-mono); letter-spacing: .1em; }
+  .compare-handle:focus-visible::after, .compare-handle.dragging::after { border-color: var(--accent); }
+  .compare-handle:focus-visible { outline: none; }
+  .compare-tag { position: absolute; bottom: 92px; padding: 5px 10px; border-radius: 999px; background: rgba(24, 16, 16, .72); border: 1px solid var(--line);
+                 color: var(--ink); font: 500 11px/1 var(--font-mono); letter-spacing: .06em; transition: opacity .2s; }
+  .compare-tag-a { left: 16px; }
+  .compare-tag-b { right: 16px; }
+  .compare-bar { position: absolute; left: 50%; top: calc(104px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); display: flex; gap: 8px; pointer-events: auto; }
+  .compare-bar button { min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(24, 16, 16, .8); color: var(--ink); font: 500 12px/1 var(--font-ui); cursor: pointer; }
+  .compare-bar button:hover { background: rgba(60, 40, 40, .9); }
+  .compare-bar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  @media (max-width: 640px) { .compare-tag { bottom: 150px; } }
+  body.clean .compare-bar, body.clean .compare-tag { display: none; }
   /* Problème de démarrage ou GPU perdu : le message passe devant tout, avec ses actions. */
   .status.problem { z-index: 100; width: min(460px, calc(100% - 32px)); box-sizing: border-box; background: rgba(24, 16, 16, .96); }
   .status .problem-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
@@ -45,9 +128,12 @@
   .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
   .ctls { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; }
   .ctl { display: grid; gap: 6px; min-width: 0; }
-  .ctl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  .ctl-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
   .ctl label { font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ctl output { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; }
+  .ctl output { font: 500 11px/1 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+  /* Plateau tournant : place réservée à la valeur la plus longue (« 10,0 tr/min »), le libellé ne bouge pas quand elle change. */
+  #v-turn, #v-live-turn { min-width: 12ch; text-align: right; }
+  .ctl.paused { opacity: .45; }
 
   .rng { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; background: transparent; margin: 0; cursor: pointer; --t: 0; }
   .rng::-webkit-slider-runnable-track { height: 2px; border-radius: 1px; background: linear-gradient(to right, var(--accent) calc(var(--t) * 100%), rgba(255, 255, 255, .28) calc(var(--t) * 100%)); }
@@ -60,7 +146,19 @@
   /* Bouton « Réglages » (à droite de l'en-tête) et tiroirs des options : volet à gauche, arrêté au-dessus de la bande (--live-h, mesurée en JS). */
   .live-head .more { font: 500 11px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase;
                      color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; cursor: pointer; }
-  .live-head .acts { margin-left: auto; display: flex; gap: 6px; }
+  .live-head .acts { margin-left: auto; display: flex; gap: 6px; flex: none; position: relative; }
+  /* Texte trop long (nom de l'objet) : il se coupe en « … », les boutons gardent leur place et la bande sa largeur. */
+  .live-head .live-title, .live-head .more { white-space: nowrap; flex: none; }
+  .live-head .scene-cat { flex: none; }
+  .live-head .scene-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .live-head #pop-btn:not([hidden]) { padding: 2px 5px; display: inline-flex; align-items: center; }
+  .live-head #pop-btn .ico { width: 15px; height: 15px; }
+  /* Avertissement avant la remise à zéro, au-dessus du bouton. */
+  .pop-warn { position: absolute; right: 0; bottom: calc(100% + 10px); width: min(260px, 80vw); box-sizing: border-box; padding: 10px 12px; display: grid; gap: 8px; z-index: 5;
+              border-radius: 6px; background: var(--glass); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); border: 1px solid var(--accent);
+              font: 400 12px/1.4 var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--ink); }
+  .pop-warn[hidden] { display: none; }
+  .pop-warn-acts { display: flex; gap: 6px; justify-content: flex-end; }
   .live-head .acts:empty { display: none; }
   .live-head .more[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
   /* Bouton « Caméra » : plein tant que le mode caméra est actif (objectif, mise au point au clic). */
@@ -98,6 +196,66 @@
   .layers li.off .sel { opacity: .5; }
   .layers button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
   .l-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  /* Carte holographique (holoCardControls.ts) : vignettes des surfaces et sections repliables à la manière de holo.spot. */
+  #asset-options.holo-mode > :not(.l-head):not(#asset-light-field):not(#asset-card):not(#asset-save) { display: none; }
+  .holo-panel { display: grid; gap: 10px; }
+  .holo-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .holo-tile { display: grid; justify-items: center; gap: 3px; padding: 8px 4px 7px; border-radius: 10px; cursor: pointer;
+               background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .12); color: var(--ink);
+               font: 400 10px/1.2 var(--font-ui); text-align: center; }
+  .holo-tile strong { font: 600 11px/1.2 var(--font-ui); }
+  .holo-tile span:last-child { color: var(--muted); }
+  .holo-tile[aria-checked="true"] { border-color: var(--ink); background: rgba(255, 255, 255, .12); }
+  .holo-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .holo-swatch { width: 44px; height: 44px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .25); }
+  .holo-sec { border-top: 1px solid rgba(255, 255, 255, .1); padding-top: 8px; }
+  .holo-sec > summary { display: flex; justify-content: space-between; cursor: pointer; list-style: none;
+                        font: 600 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); }
+  .holo-sec > summary::-webkit-details-marker { display: none; }
+  .holo-sec > summary::before { content: '›'; display: inline-block; width: 1em; transition: transform .15s; }
+  .holo-sec[open] > summary::before { transform: rotate(90deg); }
+  .holo-sec > summary > span:first-child { flex: 1; }
+  .holo-count { color: var(--muted); font-weight: 400; }
+  .holo-title > summary::before { content: none; }
+  .holo-body { display: grid; gap: 10px; padding-top: 10px; }
+  .holo-field { display: grid; gap: 4px; font: 400 11px/1.2 var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
+  .holo-color { width: 100%; height: 26px; padding: 0; border: 1px solid rgba(255, 255, 255, .2); border-radius: 6px; background: none; }
+  .holo-relief { min-width: 0; }
+  .holo-relief-trigger, .holo-relief-option {
+    color: var(--ink); font: 500 11px/1.25 var(--font-ui); cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, .22); border-radius: 8px; background: rgba(255, 255, 255, .06);
+  }
+  .holo-relief-trigger {
+    display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center;
+    gap: 8px; width: 100%; padding: 5px 9px 5px 5px; text-align: left;
+  }
+  .holo-relief-current { overflow-wrap: anywhere; }
+  .holo-relief-preview { width: 28px; height: 28px; border-radius: 4px; overflow: hidden; background: rgba(255, 255, 255, .08); }
+  .holo-relief-preview canvas, .holo-relief-option canvas { display: block; width: 100%; height: auto; }
+  .holo-relief-chevron { font-size: 17px; line-height: 1; }
+  .holo-relief-trigger[aria-expanded="true"] .holo-relief-chevron { transform: rotate(180deg); }
+  .holo-relief-palette { margin-top: 6px; padding: 7px; border: 1px solid rgba(255, 255, 255, .15); border-radius: 9px; }
+  .holo-relief-palette:popover-open {
+    position: fixed; inset: 0 auto auto 0; box-sizing: border-box; margin: 0; width: 280px;
+    max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px);
+    overflow: auto; overscroll-behavior: contain; color: var(--ink); background: #2a1d1c;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  }
+  .holo-relief-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .holo-relief-option { min-width: 0; overflow: hidden; padding: 3px; text-align: center; }
+  .holo-relief-option canvas { border-radius: 4px; }
+  .holo-relief-option span { display: block; padding: 4px 1px 2px; overflow-wrap: anywhere; }
+  .holo-relief-option[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: rgba(255, 255, 255, .14); }
+  .holo-relief-trigger:focus-visible, .holo-relief-option:focus-visible, .holo-relief-actions .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .holo-relief-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 7px; }
+  .holo-relief-actions .btn { min-height: 32px; }
+  @media (max-width: 689px) {
+    .holo-relief-actions .btn { flex: 1 1 auto; min-height: 44px; }
+  }
+  .holo-relief-status { margin: 6px 0 0; color: var(--muted); font: 400 11px/1.35 var(--font-ui); }
+  .holo-relief-status:empty { margin: 0; }
+  .holo-reset { justify-self: stretch; }
+  @media (prefers-reduced-motion: reduce) { .holo-sec > summary::before { transition: none; } }
   .l-tools { display: flex; gap: 4px; }
   .opts .btn.ico { width: 28px; padding: 5px 0; font-size: 11px; letter-spacing: 0; }
   .l-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -151,6 +309,10 @@
                      border: 1px solid var(--line); border-radius: 3px; padding: 6px 6px; cursor: pointer; }
   .engine .seg-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .engine .seg-btn:disabled { opacity: .45; cursor: default; }
+  .engine .looks { display: flex; flex-direction: column; gap: 8px; }
+  .engine .looks select { width: 100%; min-height: 32px; padding: 0 8px; font: 500 12px/1 var(--font-ui); color: var(--ink); background: rgba(0, 0, 0, .28); border: 1px solid var(--line); border-radius: 4px; }
+  .engine .looks-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .engine .looks-btns .seg-btn { flex: 0 1 auto; min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
   .engine .tgl { -webkit-appearance: none; appearance: none; width: 28px; height: 16px; border-radius: 8px; background: rgba(255, 255, 255, .22);
                  position: relative; cursor: pointer; margin: 0; transition: background .15s; }
   .engine .tgl::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); transition: transform .15s; }
@@ -173,6 +335,7 @@
     .live { bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 8px 12px 10px; gap: 6px; width: calc(100% - 20px); }
     .ctls { gap: 10px; }
     .ctl-top { flex-direction: column; align-items: flex-start; gap: 3px; }
+    #v-turn, #v-live-turn { min-width: 0; text-align: left; }
     .ctl label { font-size: 10.5px; letter-spacing: .04em; }
     .ctl output { font-size: 11.5px; }
     .opts { --opts-top: 56px; left: 10px; width: calc(100% - 20px); padding: 10px 12px 12px; }
@@ -214,6 +377,15 @@
   .hud .fps[hidden] { display: none; }
   .fps .u, .fps .ms { color: var(--muted); }
   .fps .ms { padding-left: 6px; border-left: 1px solid var(--line); min-width: 6ch; }
+  .fps .ms.gpu { min-width: 0; }
+  .fps-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .fps-actions button { min-height: 30px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: rgba(255, 255, 255, .08); color: var(--ink); font: 500 12px/1 var(--font-ui); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .fps-actions button:disabled { opacity: .45; cursor: default; }
+  .fps-actions button:not(:disabled):hover { background: rgba(255, 255, 255, .16); }
+  .fps-actions button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .fps-actions kbd { padding: 1px 4px; border: 1px solid var(--line); border-radius: 3px; font: 500 9px/1.2 var(--font-mono); opacity: .75; }
+  .fps[data-level="sleep"] .dot { background: var(--muted); box-shadow: none; }
+  @media (max-width: 640px) { .fps .ms.gpu { display: none; } }
   .tool { padding: 0 13px 0 11px; font: 500 11px/1 var(--font-mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; transition: border-color .15s, color .15s; }
   .tool:hover { border-color: rgba(255, 255, 255, .32); }
   .tool[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
@@ -284,6 +456,7 @@
   .cards.two .thumb { display: block; height: 44px; border-radius: 2px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chips button { padding: 6px 10px; border-radius: 999px; }
+  #type-presets button { max-width: 100%; overflow-wrap: anywhere; }
   .swatches { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
   .swatches button { aspect-ratio: 1; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--sw) center / cover; cursor: pointer;
                      box-shadow: inset 0 0 0 2px rgba(0, 0, 0, .25); max-width: 40px; }
@@ -358,21 +531,24 @@
     .viewbar { right: auto; left: 10px; top: calc(var(--hud-top) + 42px); }
     .view-hint { right: auto; left: 0; }
   }
-  .handling { position: absolute; z-index: 4; left: 14px; top: calc(var(--hud-top) + 86px); max-width: min(390px, calc(100% - 28px));
-    box-sizing: border-box; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--glass); backdrop-filter: blur(14px); font: 12px/1.5 var(--font-ui); }
-  .handling[hidden] { display: none; }
-  .handling p { margin: 0 0 9px; }
-  .handling div { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* Au tactile seulement : à la souris, Maj + glisser incline. */
+  .handling { position: absolute; z-index: 4; left: 14px; top: calc(var(--hud-top) + 86px); display: none; }
+  @media (pointer: coarse) { .handling:not([hidden]) { display: block; } }
   .handling .btn { appearance: none; min-height: 32px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 5px;
     background: rgba(255,255,255,.05); color: var(--ink); font: 11px/1.3 var(--font-ui); cursor: pointer; }
   .handling .btn:hover { background: rgba(255,255,255,.12); }
-  .handling .btn[hidden] { display: none; }
-  .handling output { display: block; margin-top: 8px; color: var(--muted); }
-  #manipulate-btn[aria-pressed="true"], #manipulate-tilt[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  #manipulate-tilt[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
   /* Vue propre (touche H, ou menu du compteur) : seule l'image reste, pour une capture d'écran ou un enregistrement.
      Le bouton de retour s'efface après 2 s sans mouvement de la souris. */
   body.clean .viewbar, body.clean .hud, body.clean .live, body.clean .opts, body.clean .side, body.clean .engine,
-  body.clean .pages-nav, body.clean .handling, body.clean .af, body.clean .l-overlay { display: none !important; }
+  body.clean .pages-nav, body.clean .handling, body.clean .af, body.clean .l-overlay, body.clean .hold-hint { display: none !important; }
+  /* Objet tenu à la souris : les gestes qui ne se voient pas (Maj incline et retourne). Au tactile, le bouton « Geste » le fait. */
+  .hold-hint { position: absolute; z-index: 3; left: 50%; top: calc(var(--hud-top) + 48px); transform: translateX(-50%); width: max-content;
+               max-width: calc(100vw - 32px); margin: 0; padding: 7px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line);
+               backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font: 400 12px/1.4 var(--font-ui); color: var(--ink); pointer-events: none; }
+  .hold-hint[hidden] { display: none; }
+  .hold-hint kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; font: 500 11px/1.2 var(--font-mono); }
+  @media (pointer: coarse) { .hold-hint { display: none !important; } }
   .unclean { position: absolute; z-index: 5; top: var(--hud-top); right: 16px; height: 33px; padding: 0 14px; border-radius: 999px;
              font: 500 11px/1 var(--font-ui); color: var(--ink); background: var(--glass); border: 1px solid var(--line);
              backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); cursor: pointer; transition: opacity .4s; }
@@ -406,12 +582,12 @@
     <symbol id="i-lumiere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
     <symbol id="i-graphismes" viewBox="0 0 24 24"><path d="M4 6.5h9M17 6.5h3M4 12h3M11 12h9M4 17.5h11M19 17.5h1"/><circle cx="15" cy="6.5" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17.5" r="2"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-reinit" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4.5 4.5v4h4"/></symbol>
     <symbol id="i-appareil" viewBox="0 0 24 24"><path d="M3.5 8.5a2 2 0 0 1 2-2h2.2l1.6-2h5.4l1.6 2h2.2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></symbol>
     <symbol id="i-scene" viewBox="0 0 24 24"><path d="M3 19.5h18"/><path d="M4.5 19.5V7.5c0-1.7 3.4-3 7.5-3s7.5 1.3 7.5 3v12"/><path d="M8.5 19.5v-2.5h7v2.5"/><path d="M10.5 17v-5h3v5"/></symbol>
   </svg>
   <!-- Barre de vue, à gauche du sélecteur Lab / Studio : déplacement de la caméra, appareil photo, scène (décor et plaque). -->
   <div class="viewbar" role="toolbar" aria-label="Vue">
-    <button class="tool" id="manipulate-btn" type="button" aria-pressed="false" aria-controls="manipulate-help">Manipuler</button>
     <label class="sr" for="v-nav">Déplacement de la caméra</label>
     <span class="view-sel"><select class="tool" id="v-nav">
       <option value="orbite">Caméra orbitale</option><option value="libre">Caméra libre</option></select></span>
@@ -423,21 +599,21 @@
     <p class="view-hint" id="nav-note" role="status" hidden></p>
   </div>
   <div id="manipulate-help" class="handling" hidden>
-    <p>Saisissez l’objet pour le soulever. Maj + glisser pour l’incliner. Secouez pour faire déferler le liquide. Relâchez pour le reposer.</p>
-    <div><button class="btn" id="manipulate-tilt" type="button" aria-pressed="false">Geste : soulever</button>
-    <button class="btn" id="manipulate-open" type="button">Ouvrir le récipient</button>
-    <button class="btn" id="manipulate-sound" type="button" aria-pressed="false">Son : désactivé</button>
-    <button class="btn" id="manipulate-reset" type="button">Réinitialiser</button></div>
-    <output id="manipulate-state" aria-live="polite"></output>
+    <button class="btn" id="manipulate-tilt" type="button" aria-pressed="false">Geste : soulever</button>
   </div>
+  <output id="manipulate-state" class="sr" aria-live="polite"></output>
+  <p class="hold-hint" id="hold-hint" aria-hidden="true" hidden></p>
   <!-- Barre d'outils en haut à droite : compteur d'images, lumière, options graphiques. -->
   <div class="hud" role="toolbar" aria-label="Affichage">
     <button class="fps" id="fps" type="button" data-level="ok" aria-expanded="false" aria-controls="fps-menu"
-      title="Images par seconde (moyenne sur 0,5 s) et durée d’une image ; cliquer : options d’affichage">
-      <span class="dot" aria-hidden="true"></span><span id="fps-val">—</span><span class="u">i/s</span><span class="ms" id="fps-ms"></span></button>
+      title="Images par seconde (moyenne sur 0,5 s), durée d’une image, temps GPU et échelle de rendu ; « veille » : image fixe, plus rien n’est redessiné ; cliquer : options d’affichage">
+      <span class="dot" aria-hidden="true"></span><span id="fps-val">—</span><span class="u">i/s</span><span class="ms" id="fps-ms"></span><span class="ms gpu" id="fps-gpu" hidden></span></button>
     <div class="fps-menu" id="fps-menu" role="group" aria-label="Options d’affichage" hidden>
       <label class="chk"><input class="sw" type="checkbox" id="o-wire">Fil de fer</label>
+      <label class="chk"><input class="sw" type="checkbox" id="manipulate-sound">Son du liquide</label>
       <label class="chk"><input class="sw" type="checkbox" id="o-clean">Masquer l’interface<kbd>H</kbd></label>
+      <label class="chk"><input class="sw" type="checkbox" id="o-compare">Comparer A / B (rideau)<kbd>B</kbd></label>
+      <div class="fps-actions" data-history="off"><button type="button" id="h-undo" disabled>Annuler</button><button type="button" id="h-redo" disabled>Rétablir</button><button type="button" id="o-palette">Commandes<kbd>Ctrl K</kbd></button></div>
     </div>
     <div class="fps" id="pt-badge" data-level="mid" title="Lancer de rayons (mutracer) : échantillons par pixel calculés et cible" role="status" hidden>
       <span class="dot" aria-hidden="true"></span><span class="u">RT</span><span id="pt-val">—</span><span class="ms" id="pt-eta" hidden></span></div>
@@ -447,6 +623,7 @@
       <svg class="ico" aria-hidden="true"><use href="#i-graphismes"/></svg><span class="tl">Graphismes</span></button>
   </div>
   <button class="unclean" id="unclean" type="button" hidden>Afficher l’interface</button>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <section class="live" aria-label="Réglages en direct">
     <div class="live-head"><span class="rec" aria-hidden="true"></span><span class="live-title">LIVE STUDIO</span>
       <button class="scene" id="more" type="button" aria-expanded="false" aria-controls="opts" title="Changer d’objet : catégorie, modèle, boisson">
@@ -454,8 +631,13 @@
         <span class="scene-cat" id="scene-cat">Bouteilles</span><span class="scene-name" id="scene-name"></span>
         <svg class="ico chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       <span class="acts">
+        <button class="more" id="type-pour" type="button" hidden>Verser</button>
         <button class="more" id="label-btn" type="button" aria-expanded="false" aria-controls="label-opts">Étiquette</button>
-        <button class="more pop" id="pop-btn" type="button">Déboucher</button></span></div>
+        <button class="more uncork" id="uncork-btn" type="button">Déboucher</button>
+        <button class="more pop" id="pop-btn" type="button" hidden title="Réinitialiser la scène" aria-label="Réinitialiser la scène" aria-expanded="false" aria-controls="pop-warn"><svg class="ico" aria-hidden="true"><use href="#i-reinit"/></svg></button>
+        <span class="pop-warn" id="pop-warn" role="alertdialog" aria-label="Confirmer la réinitialisation" hidden>
+          <span>Réinitialiser remet la scène d’origine : le débouchage et la manipulation en cours sont perdus.</span>
+          <span class="pop-warn-acts"><button class="more pop" id="pop-yes" type="button">Réinitialiser</button><button class="more" id="pop-no" type="button">Annuler</button></span></span></span></div>
     <div class="ctls">
       <div class="ctl">
         <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-frost" aria-label="Givre activé"><label for="c-frost">Givre</label></span>
@@ -471,6 +653,23 @@
           <output id="v-drops" for="c-drops">×3.00</output></div>
         <input class="rng" id="c-drops" type="range" min="0.5" max="6" step="0.05" value="3">
       </div>
+      <div class="ctl" id="g-fill" style="display: none">
+        <div class="ctl-top"><label for="c-fill">Remplissage</label><output id="v-fill" for="c-fill">—</output></div>
+        <input class="rng" id="c-fill" type="range" min="0" max="1" step="0.01" value="0.7">
+      </div>
+      <!-- Copies des curseurs du tiroir Scène et du volet Lumière, synchronisées (main.ts, mirrorSlider). -->
+      <div class="ctl" id="g-live-turn">
+        <div class="ctl-top"><label for="c-live-turn" title="Plateau tournant">Plateau</label><output id="v-live-turn" for="c-live-turn">arrêté</output></div>
+        <input class="rng" id="c-live-turn" type="range" min="0" max="10" step="0.1" value="0">
+      </div>
+      <div class="ctl" id="g-live-light" style="display: none">
+        <div class="ctl-top"><label for="c-live-light">Lumière</label><output id="v-live-light" for="c-live-light">1.00</output></div>
+        <input class="rng" id="c-live-light" type="range" min="0" max="2" step="0.01" value="1">
+      </div>
+      <div class="ctl" id="g-live-backlight" style="display: none">
+        <div class="ctl-top"><label for="c-live-backlight">Rétroéclairage</label><output id="v-live-backlight" for="c-live-backlight">1.00</output></div>
+        <input class="rng" id="c-live-backlight" type="range" min="0" max="2" step="0.01" value="1">
+      </div>
       <div class="ctl" id="g-melt" style="display: none">
         <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-melt" aria-label="Fonte au fil du temps"><label for="c-melt">Fonte des glaçons</label></span>
           <output id="v-melt" for="c-melt">givrés</output></div>
@@ -481,6 +680,137 @@
   <!-- Tiroir de l'objet (bouton de la barre du bas) : les choix sont des cartes et des pastilles ; les <select> cachés gardent
        l'état (tests, adresse). -->
   <div class="opts" id="opts" hidden>
+    <div class="grp" id="prism-controls" hidden>
+      <h2>Prisme</h2>
+      <div class="chips" id="prism-glass" role="group" aria-label="Verre du prisme"></div>
+      <div class="ctl"><div class="ctl-top"><label for="prism-tilt">Inclinaison du faisceau</label><output id="prism-tilt-value" for="prism-tilt">33°</output></div>
+      <input class="rng" type="range" id="prism-tilt" min="-10" max="36" step="0.1" value="33"></div>
+      <div class="ctl"><div class="ctl-top"><label for="prism-turn">Orientation du prisme</label><output id="prism-turn-value" for="prism-turn">0°</output></div>
+      <input class="rng" type="range" id="prism-turn" min="-40" max="40" step="0.5" value="0"></div>
+      <div class="ctl"><div class="ctl-top"><label for="prism-haze">Brume</label><output id="prism-haze-value" for="prism-haze">30 %</output></div>
+      <input class="rng" type="range" id="prism-haze" min="0" max="100" step="1" value="30"></div>
+      <button class="btn" type="button" id="prism-minimum">Déviation minimale</button>
+      <p class="note" id="prism-readout" aria-live="polite"></p>
+      <p class="note">Glisser le prisme le fait tourner sur sa table.</p>
+    </div>
+    <div class="grp" id="type-controls" hidden>
+      <h2>Typographie liquide</h2>
+      <label>Inscription <input class="txt" id="type-word" type="text" maxlength="32" value="SILLAGE" /></label>
+      <label>Police variable <select class="txt" id="type-face"></select></label>
+      <div class="ctl"><div class="ctl-top"><label for="type-weight">Graisse</label><output id="type-value" for="type-weight">600</output></div>
+      <input class="rng" type="range" id="type-weight" min="200" max="700" step="1" value="600"></div>
+      <div class="chips" id="type-presets" role="group" aria-label="Préréglages du liquide">
+        <button type="button" data-viscosite="0" data-debit="10" aria-pressed="false">Pellicule fine</button>
+        <button type="button" data-viscosite="50" data-debit="50" aria-pressed="false">Sirop</button>
+        <button type="button" data-viscosite="100" data-debit="100" aria-pressed="false">Goudron</button>
+      </div>
+      <div class="ctl"><div class="ctl-top"><label for="type-viscosity">Viscosité</label><output id="type-viscosity-value" for="type-viscosity">50 %</output></div>
+      <input class="rng" type="range" id="type-viscosity" min="0" max="100" step="1" value="50"></div>
+      <div class="ctl"><div class="ctl-top"><label for="type-flow">Débit</label><output id="type-flow-value" for="type-flow">50 %</output></div>
+      <input class="rng" type="range" id="type-flow" min="0" max="100" step="1" value="50"></div>
+      <div class="grp" id="type-preset-actions" role="group" aria-labelledby="type-preset-target" hidden>
+        <p class="note" id="type-preset-target"></p>
+        <div class="row3">
+          <button class="btn" type="button" id="type-preset-rename" aria-expanded="false" aria-controls="type-preset-form">Renommer</button>
+          <button class="btn" type="button" id="type-preset-update">Mettre à jour</button>
+          <button class="btn" type="button" id="type-preset-delete" aria-expanded="false" aria-controls="type-preset-confirm">Supprimer</button>
+        </div>
+        <div class="grp" id="type-preset-confirm" role="group" aria-labelledby="type-preset-confirm-label" hidden>
+          <p class="note" id="type-preset-confirm-label"></p>
+          <div class="row2">
+            <button class="btn" type="button" id="type-preset-delete-yes">Confirmer la suppression</button>
+            <button class="btn" type="button" id="type-preset-delete-no">Annuler</button>
+          </div>
+        </div>
+      </div>
+      <button class="btn" type="button" id="type-save-preset" aria-expanded="false" aria-controls="type-preset-form">Enregistrer comme préréglage</button>
+      <form class="grp" id="type-preset-form" hidden>
+        <label>Nom du préréglage <input class="txt" id="type-preset-name" type="text" maxlength="48" required></label>
+        <div class="row2">
+          <button class="btn" type="submit" id="type-preset-submit">Enregistrer</button>
+          <button class="btn" type="button" id="type-preset-cancel">Annuler</button>
+        </div>
+      </form>
+      <div class="row2">
+        <button class="btn" type="button" id="type-preset-export">Exporter JSON</button>
+        <label class="btn file">Importer JSON<input type="file" id="type-preset-import" accept="application/json,.json"></label>
+      </div>
+      <p class="note" id="type-preset-status" role="status" hidden></p>
+      <p class="note" id="type-preset-error" role="alert" hidden></p>
+      <button class="btn" type="button" id="type-clear">Nettoyer les lettres et la base</button>
+      <p class="note">Maintenez une lettre pour verser et glissez pour déplacer le jet. Le bouton Verser parcourt toute l’inscription.</p>
+      <p class="note" id="type-status" role="status" hidden></p>
+    </div>
+    <div class="grp">
+      <h2>Objets et finitions</h2>
+      <div class="row2">
+        <label class="btn file">Importer un GLB<input type="file" id="asset-file" accept=".glb,model/gltf-binary"></label>
+        <select class="txt" id="asset-sample" aria-label="Ouvrir un objet exemple"><option value="">Objets exemples…</option></select>
+      </div>
+      <label id="asset-library-field" hidden>Objets sauvegardés
+        <select class="txt" id="asset-library"><option value="">Choisir un objet…</option></select>
+      </label>
+      <div id="asset-options" hidden>
+        <div class="l-head"><strong id="asset-name"></strong><button class="btn" type="button" id="asset-close">Revenir au modèle</button></div>
+        <label id="asset-gltf-variant-field" hidden>Variante du fichier <select class="txt" id="asset-gltf-variant"></select></label>
+        <label id="asset-light-field">Reflets de l’objet
+          <select class="txt" id="asset-light"><option value="studio">Studio</option><option value="prismes">Prismes, décor gardé</option><option value="prismes-sombre">Prismes, fond sombre</option></select>
+        </label>
+        <div class="row2">
+          <label>Pièce <select class="txt" id="asset-part"></select></label>
+          <label>Dimension réelle (mm) <input class="txt" type="number" id="asset-size" min="5" max="5000" step="1"></label>
+        </div>
+        <div class="row2">
+          <label>Finition <select class="txt" id="asset-finish"><option value="">Matériau d’origine</option></select></label>
+          <label id="asset-variant-field" hidden>Variante <select class="txt" id="asset-variant"></select></label>
+        </div>
+        <div class="row2" id="asset-pattern-field" hidden>
+          <label>Orientation (°) <input class="txt" type="number" id="asset-angle" min="-360" max="360" step="1" value="0"></label>
+          <label>Échelle du motif <input class="txt" type="number" id="asset-scale" min="0.25" max="4" step="0.05" value="1"></label>
+        </div>
+        <div id="asset-volume" hidden>
+          <label class="btn file">Importer le sujet du sceau<input type="file" id="asset-volume-file" accept=".svg,.glb,image/svg+xml,model/gltf-binary"></label>
+          <p class="note">Logo SVG extrudé ou modèle GLB statique.</p>
+          <p class="note" id="asset-volume-name" role="status"></p>
+        </div>
+        <div id="asset-engine-comparison" hidden>
+          <p class="note" id="asset-volume-compare">Comparer à cadrage constant</p>
+          <div class="chips" id="asset-volume-engines" role="group" aria-labelledby="asset-volume-compare">
+            <button type="button" value="temps-reel">Temps réel</button>
+            <button type="button" value="mutracer">Mutracer</button>
+            <button type="button" value="three-gpu">Three GPU</button>
+          </div>
+        </div>
+        <div id="asset-stamp" hidden>
+          <div class="row2">
+            <label>Support <select class="txt" id="asset-stock"><option value="metal">Plein métal</option><option value="paper">Papier ivoire</option></select></label>
+            <label>Feuille <select class="txt" id="asset-metal"><option value="gold">Or</option><option value="silver">Argent</option><option value="copper">Cuivre</option><option value="prism">Prismatique</option></select></label>
+          </div>
+          <label>Profondeur du gaufrage (mm) <input class="txt" id="asset-depth" type="number" min="0" max="1" step="0.01" value="0.24"></label>
+          <div class="row2">
+            <label class="btn file">Importer un motif<input id="asset-art" type="file" accept="image/png,image/svg+xml,.png,.svg"></label>
+            <button class="btn" type="button" id="asset-rosette">Revenir à la rosette</button>
+          </div>
+          <p class="note" id="asset-art-name"></p>
+        </div>
+        <p class="note" id="asset-relief-note" hidden>Choisissez une pièce pour régler sa carte de relief.</p>
+        <details class="holo-sec" id="asset-relief" open hidden>
+          <summary><span>Carte de relief</span></summary>
+          <div class="holo-body">
+            <div id="asset-relief-picker"></div>
+            <div class="ctl"><div class="ctl-top"><label for="asset-relief-strength">Intensité du relief</label><output for="asset-relief-strength" id="asset-relief-strength-value"></output></div>
+              <input class="rng" id="asset-relief-strength" type="range" min="0" max="3" step="0.01"></div>
+            <div class="ctl"><div class="ctl-top"><label for="asset-relief-tiling">Répétition</label><output for="asset-relief-tiling" id="asset-relief-tiling-value"></output></div>
+              <input class="rng" id="asset-relief-tiling" type="range" min="1" max="12" step="0.1"></div>
+            <label class="holo-field">Couche <select class="txt" id="asset-relief-layer"><option value="foil">Surface</option><option value="varnish">Vernis seul</option></select></label>
+            <label class="chk"><input id="asset-relief-invert" type="checkbox">Inverser le relief</label>
+          </div>
+        </details>
+        <div id="asset-card" class="holo-panel" hidden></div>
+        <button class="btn" type="button" id="asset-save" hidden>Enregistrer l’objet</button>
+      </div>
+      <p class="note" id="asset-status" role="status"></p>
+    </div>
     <div class="grp"><h2 id="h-cat">Catégorie</h2><div class="cats" id="p-cat" role="group" aria-labelledby="h-cat"></div><select id="o-cat" hidden></select></div>
     <div class="grp"><div class="l-head"><h2 id="h-model">Modèle</h2><span class="pick-val" id="model-count"></span></div>
       <div class="cards" id="p-model" role="group" aria-labelledby="h-model"></div><select id="o-model" hidden></select></div>
@@ -497,6 +827,16 @@
   </div>
   <!-- Tiroir « Scène » (icône de la barre de vue) : environnement de l'objet, décor et plaque du socle. -->
   <div class="opts" id="scene-opts" hidden>
+    <div class="grp" id="g-textile" hidden>
+      <div class="l-head"><h2 id="h-textile">Matière du tissu</h2><button class="btn" type="button" id="textile-reset" aria-label="Réinitialiser la matière du tissu">D’origine</button></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-textile-fineness">Finesse de la trame</label><output id="v-textile-fineness" for="c-textile-fineness">1,00 ×</output></div>
+        <input class="rng" id="c-textile-fineness" type="range" min="0.25" max="4" step="0.05" value="1" aria-describedby="textile-note"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-textile-relief">Relief des fibres</label><output id="v-textile-relief" for="c-textile-relief">100 %</output></div>
+        <input class="rng" id="c-textile-relief" type="range" min="0" max="3" step="0.05" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-textile-brightness">Brillance du tissu</label><output id="v-textile-brightness" for="c-textile-brightness">100 %</output></div>
+        <input class="rng" id="c-textile-brightness" type="range" min="0" max="2" step="0.05" value="1"></div>
+      <p class="note" id="textile-note">Une finesse plus élevée resserre la trame. Relief à zéro : fibres lisses. Brillance à zéro : finition mate. Réglages conservés dans l’adresse, séparément pour chaque tissu.</p>
+    </div>
     <div class="grp" id="g-fruit" hidden>
       <div class="l-head"><h2>Diffusion sous la surface</h2><input id="c-fruit-enabled" type="checkbox" checked aria-label="Activer la diffusion sous la surface"></div>
       <div class="ctl"><div class="ctl-top"><label for="c-fruit-diffusion">Rayon de diffusion</label><output id="v-fruit-diffusion" for="c-fruit-diffusion">1,00 ×</output></div>
@@ -507,9 +847,48 @@
         <input class="rng" id="c-fruit-backlight" type="range" min="0" max="8" step="0.1" value="3.2"></div>
       <div class="ctl"><div class="ctl-top"><label for="c-fruit-backAzimuth">Direction du contre-jour</label><output id="v-fruit-backAzimuth" for="c-fruit-backAzimuth">160°</output></div>
         <input class="rng" id="c-fruit-backAzimuth" type="range" min="-180" max="180" step="1" value="160"></div>
+      <div id="fruit-soft" hidden>
+        <div class="l-head"><h2>Fruits mous</h2><input id="c-fruit-soft" type="checkbox" checked aria-label="Rendre les fruits entiers mous sous le pointeur" aria-describedby="fruit-soft-note"></div>
+        <div class="l-head"><span>Enfoncer</span><input id="c-fruit-press" type="checkbox" checked aria-label="Enfoncer un fruit en maintenant l’appui"></div>
+        <div class="l-head"><span>Porter et lâcher</span><input id="c-fruit-carry" type="checkbox" checked aria-label="Porter un fruit en glissant, le lâcher en relâchant"></div>
+        <p class="note" id="fruit-soft-note">Appuyez sur un fruit entier et maintenez : il s’enfonce sous le pointeur, puis reprend sa forme. Glissez pour le porter, relâchez pour le laisser tomber. Décochez un geste pour ne garder que l’autre ; décochez « Fruits mous » pour que le pointeur ne fasse que tourner la vue.</p>
+      </div>
+      <div id="fruit-peel" hidden>
+        <div class="l-head"><h2>Éplucher</h2><input id="c-fruit-peel" type="checkbox" checked aria-label="Éplucher l’agrume et détacher ses quartiers au pointeur" aria-describedby="fruit-peel-note"></div>
+        <p class="note" id="fruit-peel-note">Saisissez l’écorce et glissez : le morceau se décolle, puis se détache et tombe quand vous relâchez. Une fois découvert, un quartier se tire de la même façon. Les morceaux tombés se reprennent. Décochez la case pour que le pointeur ne fasse que tourner la vue.</p>
+      </div>
       <p class="note" id="fruit-note">La lumière entre dans le fruit, s’y diffuse et ressort plus loin. Décochez la case pour comparer avec une peau opaque. Réglages conservés dans l’adresse.</p>
     </div>
-    <div class="grp"><h2 id="h-decor">Décor</h2><div class="cards two" id="p-decor" role="group" aria-labelledby="h-decor"></div><select id="o-decor" hidden></select></div>
+    <div class="grp" id="g-hall-water" hidden>
+      <div class="l-head"><h2>Reflets de l’eau</h2><button class="btn" type="button" id="hall-water-reset" aria-label="Réinitialiser les reflets de l’eau">D’origine</button></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-hall-water-intensity">Intensité des reflets</label><output id="v-hall-water-intensity" for="c-hall-water-intensity">100 %</output></div>
+        <input class="rng" id="c-hall-water-intensity" type="range" min="0" max="1" step="0.01" value="1" aria-describedby="hall-water-note"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-hall-water-sharpness">Netteté des reflets</label><output id="v-hall-water-sharpness" for="c-hall-water-sharpness">80 %</output></div>
+        <input class="rng" id="c-hall-water-sharpness" type="range" min="0" max="1" step="0.01" value="0.8"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-hall-water-waves">Ondulations</label><output id="v-hall-water-waves" for="c-hall-water-waves">65 %</output></div>
+        <input class="rng" id="c-hall-water-waves" type="range" min="0" max="2" step="0.01" value="0.65"></div>
+      <p class="note" id="hall-water-note">L’eau reflète les dorures de la salle. Réduisez les ondulations pour mieux lire les reflets ; à zéro, la surface est calme. Réglages conservés dans l’adresse.</p>
+    </div>
+    <div class="grp" id="g-bokeh" hidden>
+      <div class="l-head"><h2>Vagues et paillettes</h2><button class="btn" type="button" id="bokeh-reset" aria-label="Réinitialiser les vagues et les paillettes">D’origine</button></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-bokeh-speed">Vitesse des vagues</label><output id="v-bokeh-speed" for="c-bokeh-speed">1,00 ×</output></div>
+        <input class="rng" id="c-bokeh-speed" type="range" min="0" max="3" step="0.05" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-bokeh-amplitude">Amplitude des vagues</label><output id="v-bokeh-amplitude" for="c-bokeh-amplitude">100 %</output></div>
+        <input class="rng" id="c-bokeh-amplitude" type="range" min="0" max="2" step="0.05" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-bokeh-density">Densité des paillettes</label><output id="v-bokeh-density" for="c-bokeh-density">100 %</output></div>
+        <input class="rng" id="c-bokeh-density" type="range" min="0" max="3" step="0.05" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-bokeh-size">Taille des paillettes</label><output id="v-bokeh-size" for="c-bokeh-size">100 %</output></div>
+        <input class="rng" id="c-bokeh-size" type="range" min="0.25" max="2" step="0.05" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-bokeh-blur">Flou des paillettes</label><output id="v-bokeh-blur" for="c-bokeh-blur">100 %</output></div>
+        <input class="rng" id="c-bokeh-blur" type="range" min="0" max="3" step="0.05" value="1"></div>
+      <div class="ctl"><div class="ctl-top"><label for="c-bokeh-brightness">Brillance des paillettes</label><output id="v-bokeh-brightness" for="c-bokeh-brightness">100 %</output></div>
+        <input class="rng" id="c-bokeh-brightness" type="range" min="0" max="4" step="0.05" value="1"></div>
+      <p class="note">Vitesse à zéro : vagues en pause. Les réglages sont gardés dans l’adresse de la page.</p>
+    </div>
+    <div class="grp"><h2 id="h-decor">Décor</h2>
+      <p class="note" id="cloth-note" hidden>Saisissez un coin inférieur du tissu et tirez-le à la souris ou au doigt.</p>
+      <div class="cards two" id="p-decor" role="group" aria-labelledby="h-decor"></div>
+      <select id="o-decor" hidden></select></div>
     <div class="grp" id="g-decor-color" hidden><div class="l-head"><h2><label for="o-decor-color">Couleur du décor</label></h2>
       <span class="decor-color"><input class="clr" type="color" id="o-decor-color" value="#c9ab7c"><button class="btn" type="button" id="o-decor-color-reset">D'origine</button></span></div></div>
     <div class="grp"><div class="l-head"><h2 id="h-plate">Plaque</h2><span class="pick-val" id="plate-name"></span></div>
@@ -517,7 +896,7 @@
     <div class="grp">
       <div class="ctl">
         <div class="ctl-top"><label for="c-turn">Plateau tournant</label><output id="v-turn" for="c-turn">arrêté</output></div>
-        <input class="rng" id="c-turn" type="range" min="0" max="30" step="0.5" value="0">
+        <input class="rng" id="c-turn" type="range" min="0" max="10" step="0.1" value="0">
       </div>
     </div>
     <p class="note">Changer de décor recharge la scène (quelques secondes) ; la plaque change sur place.</p>
@@ -525,6 +904,10 @@
   <!-- Volet « Lumière » (bouton en haut à droite) : ambiances prêtes, puis les curseurs. -->
   <div class="side" id="light-opts" role="region" aria-label="Lumière" hidden>
     <div class="grp"><h2 id="h-mood">Ambiances</h2><div class="chips" id="p-mood" role="group" aria-labelledby="h-mood"></div></div>
+    <div class="grp">
+      <div class="chips"><button id="lightmap-compare" type="button" aria-pressed="false">Activer les lightmaps</button></div>
+      <p class="note" id="lightmap-compare-status" role="status">Comparez les rebonds à éclairage identique. Le verre et les caustiques restent actifs.</p>
+    </div>
     <div class="row2">
       <div class="ctl">
         <div class="ctl-top"><label for="c-light">Intensité</label><output id="v-light" for="c-light">1.00</output></div>
@@ -569,6 +952,15 @@
       <h2>Mise au point</h2>
       <p class="note">Clic dans l’image : mise au point sur ce point, suivie quand la caméra bouge. Double-clic : retour au centre. Glisser et molette : orbite et zoom, comme dans la vue par défaut.</p>
     </div>
+    <div class="grp">
+      <h2>Filtre polarisant</h2>
+      <label class="chk"><input type="checkbox" id="o-polar">Polariseur sur l’objectif</label>
+      <div class="ctl">
+        <div class="ctl-top"><label for="c-polar">Rotation du filtre</label><output id="v-polar" for="c-polar">0°</output></div>
+        <input class="rng" id="c-polar" type="range" min="0" max="180" step="1" value="0" disabled>
+      </div>
+      <p class="note">Tourner le filtre éteint ou renforce les reflets du verre, des vernis et des liquides ; les métaux et la lumière diffuse ne changent pas. Rendu temps réel seulement.</p>
+    </div>
     <div class="lens-adv" id="lens-adv"></div>
     </div>
   </div>
@@ -606,9 +998,32 @@
       </div>
       <div class="row2">
         <select id="l-finish" aria-label="Finition"></select>
-        <label class="chk" data-kinds="text rule barcode"><input class="clr" type="color" id="l-color" value="#ffffff">Couleur</label>
+        <label class="chk" id="l-color-wrap"><input class="clr" type="color" id="l-color" value="#ffffff">Couleur</label>
       </div>
       <div class="row2" id="l-look"></div>
+      <div class="grp" id="l-pattern" hidden>
+        <h2>Motif de finition</h2>
+        <select id="l-prism-pattern" aria-label="Réseau du prisme" hidden>
+          <option value="parallel">Réseau parallèle</option><option value="concentric">Réseau concentrique</option><option value="radial">Réseau radial</option>
+        </select>
+        <div class="row2" id="l-volume-options" hidden>
+          <select id="l-volume-mode" aria-label="Mode du sceau">
+            <option value="reflection">Réflexion</option><option value="rainbow">Arc-en-ciel</option>
+          </select>
+          <select id="l-volume-subject" aria-label="Sujet du sceau">
+            <option value="saturn">Saturne</option><option value="emblem">Emblème</option>
+          </select>
+        </div>
+        <div class="row2" id="l-pattern-sliders"></div>
+      </div>
+      <div class="row2" id="l-emboss-options" hidden>
+        <select id="l-emboss-mode" aria-label="Profil du gaufrage">
+          <option value="raised">En relief</option><option value="recessed">En creux</option>
+        </select>
+        <select id="l-emboss-metal" aria-label="Métal du gaufrage">
+          <option value="gold">Or</option><option value="silver">Argent</option><option value="custom">Couleur libre</option>
+        </select>
+      </div>
       <h2>Position sur la bouteille</h2>
       <div class="row2" id="l-place"></div>
     </div>
@@ -636,6 +1051,29 @@
   var QUIET_MS = 45000, QUIET_AFTER_ERROR_MS = 10000;
   var status = document.getElementById('status');
   var step = status.textContent, errors = [], context = {};
+  // Progression : trois étapes connues (WebGPU, scène, shaders), chacune pondérée par sa durée à la visite précédente
+  // (localStorage), avancée en douceur vers 95 % de l'étape tant qu'elle dure, pleine à la fin. Pas de fausse précision :
+  // seule la durée estimée est inventée, l'ordre et la fin des étapes sont réels.
+  var BOOT_KEY = 'studio.demarrage.durees', phase = 0, phaseAt = performance.now(), took = [];
+  var est = [1500, 2500, 6000];
+  try { var saved = JSON.parse(localStorage.getItem(BOOT_KEY) || 'null'); if (saved && saved.length === 3) est = saved.map(function (v, i) { return v > 0 && v < 120000 ? v : est[i]; }); } catch (e) { /* stockage indisponible */ }
+  var bar = document.createElement('span'), fill = document.createElement('i');
+  bar.className = 'boot-bar'; bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Chargement');
+  bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100'); bar.appendChild(fill);
+  function progress() {
+    var total = est[0] + est[1] + est[2], done = 0;
+    for (var i = 0; i < phase && i < 3; i++) done += est[i];
+    var k = phase < 3 ? Math.min(0.95, 1 - Math.exp(-(performance.now() - phaseAt) / est[phase])) : 0;
+    var pct = ready ? 100 : Math.round(100 * (done + (phase < 3 ? k * est[phase] : 0)) / total);
+    fill.style.width = pct + '%'; bar.setAttribute('aria-valuenow', String(pct));
+  }
+  function nextPhase() {
+    var now = performance.now();
+    if (phase < 3) took[phase] = now - phaseAt;
+    phase++; phaseAt = now; progress();
+  }
+  function setText(text) { status.textContent = text; status.appendChild(bar); }
+  setText(step); progress();
   var idle = 0, last = performance.now(), ready = false, leaving = false, shown = null, waited = false;
 
   function remember(message) {
@@ -668,7 +1106,7 @@
     shown = null;
     status.classList.remove('problem');
     status.removeAttribute('role');
-    status.textContent = step;
+    setText(step);
     status.hidden = ready;
   }
   // `fatal` : la page ne repartira pas seule. Sinon le travail continue, et le visiteur peut patienter.
@@ -720,6 +1158,7 @@
     var now = performance.now(), delta = Math.min(now - last, 1000);
     last = now;
     if (ready) return clearInterval(watch);
+    progress();
     if (document.hidden) return;
     idle += delta;
     if (!shown && !waited && idle >= (errors.length ? QUIET_AFTER_ERROR_MS : QUIET_MS)) {
@@ -734,11 +1173,15 @@
     setGPU: function (gpu) { context.gpu = gpu; },
     step: function (label) {
       step = label; idle = 0; waited = false;
+      nextPhase();
       if (shown && !shown.fatal) hide();
-      if (!shown) { status.textContent = label; status.hidden = false; }
+      if (!shown) { setText(label); status.hidden = false; }
     },
     ready: function () {
-      ready = true;
+      nextPhase(); while (phase < 3) nextPhase();
+      ready = true; progress();
+      // Durées de cette visite : estimation de la prochaine (onglet resté visible seulement, sinon le chrono ment).
+      if (!document.hidden && [0, 1, 2].every(function (i) { return took[i] > 0; })) try { localStorage.setItem(BOOT_KEY, JSON.stringify(took.map(Math.round))); } catch (e) { /* stockage indisponible */ }
       // La page a fini de démarrer : une erreur annexe survenue entre-temps ne doit pas rester à l'écran.
       if (shown && shown.code !== 'R05') hide();
       if (!shown) status.hidden = true;

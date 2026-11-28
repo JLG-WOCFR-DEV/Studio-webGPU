@@ -17,8 +17,12 @@
 // Loupe (catégorie « Objets du lab ») : lentille biconvexe en verre (le verre de la scène), monture et manche opaques (le
 // capot). Elle n'est pas posée : elle se tourne vers le soleil et se place pour que son foyer tombe sur le socle (`aim`),
 // où elle concentre le soleil en un point (démonstration des caustiques).
+//
+// Prisme (catégorie « Objets du lab ») : prisme équilatéral en verre (le verre de la scène) sur une table ronde (le capot),
+// traversé par le faisceau d'une lampe sur pied qui s'ouvre en spectre sur le socle (src/studio/prismBeam.ts).
 import { BufferAttribute, BufferGeometry, Color, LatheGeometry, SphereGeometry, TorusKnotGeometry, Vector2, type MeshPhysicalNodeMaterial } from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { LiquidType } from './liquidType.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadDragon, DRAGON_CREDIT } from '../lab/dragon.js';
 import { createCan, createIceTray, type Can, type CanFinish, type IceTray } from './can.js';
@@ -28,14 +32,15 @@ import {
   perfumeJewelsGeometry,
 } from './perfume.js';
 import { engraveLadyTable, ladyButtonGeometry, ladyCapParts, ladyGlassGeometry, ladyInterior, type LadyInterior } from './lady.js';
-import { EYEWEAR, createEyewear, type EyewearId } from './eyewear.js';
+import { EYEWEAR, createEyewear, prepareEyewearMarks, type EyewearId } from './eyewear.js';
 import { FRUIT_OBJECTS, createFruitScene, type FruitScene, type StudioFruitId } from './fruits.js';
+import { PRISM, PrismBeam, prismGeometry, prismRiserGeometry } from './prismBeam.js';
 
 export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | 'biere-rousse' | 'biere-brune';
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
 export type StudioPerfumeId = 'parfum-for-her' | 'parfum-for-her-edp' | 'parfum-for-her-diamonds';
 export type StudioLadyId = 'lady-million' | 'lady-million-royal';
-export type StudioObjectId = 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId;
+export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId;
 export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'lunettes' | 'fruits';
 
 /** Objets proposés, par catégorie, dans l'ordre des menus. */
@@ -45,6 +50,8 @@ export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; categ
   { id: 'dragon', label: 'Dragon', category: 'objets' }, { id: 'boule', label: 'Boule', category: 'objets' },
   { id: 'cube', label: 'Cube', category: 'objets' }, { id: 'noeud', label: 'Nœud', category: 'objets' },
   { id: 'loupe', label: 'Loupe', category: 'objets' },
+  { id: 'prisme', label: 'Prisme', category: 'objets' },
+  { id: 'typographie', label: 'Typographie liquide', category: 'objets' },
   { id: 'biere-blonde', label: 'Blonde', category: 'bieres' }, { id: 'biere-blanche', label: 'Blanche', category: 'bieres' },
   { id: 'biere-ambree', label: 'Ambrée', category: 'bieres' }, { id: 'biere-rousse', label: 'Rousse', category: 'bieres' },
   { id: 'biere-brune', label: 'Brune', category: 'bieres' },
@@ -127,6 +134,9 @@ export interface StudioAim {
 }
 
 export interface StudioObject {
+  readonly lettering?: LiquidType;
+  /** Prisme : faisceau de la lampe et spectre, tracés sur le verre de la scène. */
+  readonly prism?: PrismBeam;
   readonly eyewear?: { readonly bronze: boolean; readonly lens?: 'blue' | 'bronze' | 'lava' };
   /** Fruits (diffusion sous la surface) : le verre de la scène est caché, `geometry` n'est qu'un repère. */
   readonly fruit?: FruitScene;
@@ -332,7 +342,11 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
     };
   }
   switch (id) {
+    case 'typographie':
+      return { id, lettering: new LiquidType(), geometry: new SphereGeometry(0.001, 4, 3),
+        y: 0, rotationY: 0, height: 0.55, orbit: 2.45, wrapU: false, credit: null, background: '#493b43' };
     case 'maui-hookipa-ultra-g': case 'maui-puali': case 'maui-hookipa': case 'maui-mavericks':
+      await prepareEyewearMarks();
       return createEyewear(id);
     case 'dragon': {
       // Longueur 1,1 : à peu près la place de la bouteille vue de face, pattes sur le socle.
@@ -358,6 +372,15 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
         aim: { focal: loupeFocus(), focus: [0.3, 0.25], radius: LOUPE_RIM.outer, reach }, plate: 'laque-blanche',
       };
     }
+    case 'prisme':
+      // Prisme de 12,5 cm de côté sur une table de 6 cm : place sous le faisceau pour la lampe, spectre sur le socle à droite.
+      // Fond sombre (le faisceau se voit dans la brume), plaque de béton : assez claire pour recevoir le spectre.
+      return {
+        id, geometry: prismGeometry(), y: PRISM.riser, rotationY: 0, wrapU: false, credit: null, orbit: 2.3, height: 0.75,
+        background: '#1b1d22', plate: 'beton', prism: new PrismBeam(),
+        cap: { geometry: prismRiserGeometry(), color: '#17181b', metalness: 0.4, roughness: 0.45 },
+        caustics: { extent: 1.1, centerY: 0.3, grid: 512 },
+      };
     case 'canette-glacons': case 'canette': case 'canette-alu': case 'canette-alu-glacons': {
       // Canette de 33 cl (11,6 cm → 0,46 unité) ; dans le bac, posée sur son fond intérieur. Fond bleu froid du bac à
       // glaçons (photo de référence), rose du studio sinon.

@@ -1,27 +1,84 @@
-# glass-lab — banc de verre WebGPU (three 0.187.0, TSL)
+# glass-lab — banc de verre WebGPU (three r188dev, TSL)
+
+> Depuis le 10 novembre 2026, les pages chargent three **r188dev** (commit épinglé, `npm run three:dev`) ; `npm run build:stable`
+> revient à 0.187.0. Voir [docs/THREE-R188.md](docs/THREE-R188.md). Résolution de rendu par suréchantillonnage temporel et mode
+> Auto : [docs/RESOLUTION-TAAU.md](docs/RESOLUTION-TAAU.md). Les mesures et captures plus bas datent de r186 et r187.
 
 Implémentation du plan v2.1 : un module verre TypeScript strict, sans React, et un banc de comparaison
 natif / custom. Ce dépôt contient le code, la suite de validation et ses résultats.
 
-Dans **Studio → Manipuler**, saisir l’objet pour le soulever, puis **Maj + glisser** pour l’incliner.
-Le bouton **Geste : incliner** permet le même geste au tactile. Relâcher repose l’objet en douceur ;
-**Réinitialiser** remet la pose et le contenu d’origine et efface les gouttes. Échap quitte ce mode et réinitialise la scène.
-Les liquides ballottent ; les verres ouverts et les bouteilles ouvertes avec **Ouvrir le récipient** se vident en étant inclinés.
+Dans le **Studio**, un clic sur l’objet le prend en main, sans bouton à maintenir : il flotte sur place, seuls les mouvements
+vifs de la souris le secouent, et un déplacement lent laisse le curseur libre. Le clic suivant le pose : sur le socle, à
+l’endroit cliqué ; sur la capsule, sur place en le débouchant ; ailleurs, sur place. Presser et glisser le déplace, et il reste
+là où on le relâche. **Maj + glisser** l’incline, et le bouton **Geste : incliner** permet le même geste au tactile.
+Le rétroéclairage suit l’objet ; une flaque laissée derrière lui sèche, puis la suivante naît à son pied. Sur le piédestal d’un
+décor, la place manque : l’objet n’y bouge que de quelques centimètres. Une canette dans son bac y retourne toujours.
+**Réinitialiser**, qui n’apparaît qu’après un geste, remet la scène d’origine. Échap repose ce qui est en main, puis fait de même.
+Cliquer sur la capsule débouche la bouteille. Secouer la bouteille fermée fait monter la pression : la mousse et les bulles
+gagnent le col, la pression retombe lentement une fois la bouteille posée (constante de 30 s), et le jet au débouchage suit cette pression.
+Les coulures d’une bouteille soulevée s’en détachent et tombent en gouttes d’eau claire au lieu de nourrir la flaque.
+Les liquides ballottent ; les verres et les bouteilles ouverts se vident en étant inclinés.
 Les flacons fermés restent étanches. Les canettes se manipulent comme des objets fermés ; leur bac à glaçons reste posé.
-Cette interaction fonctionne dans le moteur temps réel ; le passage à Mutracer réinitialise la manipulation.
+Ces gestes fonctionnent dans le moteur temps réel, hors caméra libre, mode appareil photo et tiroir d’étiquette ; le passage à Mutracer réinitialise la manipulation.
 
-Le modèle de liquide est une approximation visuelle : plan libre sous la gravité avec oscillations amorties,
-volume estimé par échantillonnage du profil, jet de gouttes balistiques et traces temporaires au sol.
-Ce n’est pas une simulation complète des fluides ; les flacons sans profil utilisent un volume approché,
-et les bulles de CO₂ sont masquées pendant l’inclinaison. Test dédié : `npm run test:manipulation`.
+Le liquide utilise un pas fixe de 1/120 s, une gravité convertie depuis les mètres (4 unités de scène par mètre),
+l’accélération du récipient et ses rotations. Trois modes de vagues amorties déforment la surface ; le shader et
+le calcul de volume partagent les mêmes fonctions de surface. Le débit dépend de la surface immergée de l’ouverture
+et de la hauteur de liquide, avec un filet continu qui se fragmente en gouttes. Le volume passe du récipient aux
+gouttes puis aux flaques, qui fusionnent, s’étalent et persistent jusqu’à la réinitialisation. Au bord du socle,
+le surplus s’écoule vers le sol. Le rattrapage d’une interruption est limité à 0,25 s pour éviter les grands sauts.
+
+Les bouteilles ouvertes font maintenant **glouglou** quand le liquide bouche le goulot : la dépression freine le jet,
+puis une bulle d’air entre et le débit repart. **Son : activé** ajoute une brève résonance à chaque entrée d’air
+(désactivée par défaut). Une ouverture qui laisse passer l’air garde un écoulement continu.
+Les fortes secousses accentuent les crêtes et en détachent de petits éventails de liquide, puis des gouttes et de la mousse.
+Les gouttes heurtent les parois, retombent dans le liquide ou sortent par l’ouverture ; une bouteille fermée reste étanche.
+Le volume des gouttes intérieures est inclus dans le pourcentage restant. Les effets se dissipent au repos.
+
+C’est un modèle visuel réduit, pas un solveur de fluide 3D : volume intérieur estimé par échantillonnage du profil,
+volume approché pour les flacons sans profil, déferlement représenté par des crêtes et particules,
+air du goulot représenté par un modèle réduit de pression et de bulles. Il ne résout pas les tourbillons ni toutes les interfaces air/liquide.
+Les bulles de CO₂ sont masquées pendant l’inclinaison. Les collisions du liquide versé couvrent le socle et le sol,
+pas les autres objets du décor. Tests : `npm run test:gestes`, `npm run test:manipulation` et `npm run test:fluids` (conservation,
+inertie de rotation, amortissement, débit, flaques, 15/30/60/144 Hz et accord de la surface CPU/WebGPU).
+`npm run test:fluid-effects` vérifie aussi le glouglou, les crêtes détachées, les collisions internes, le son, le retour au repos et le rendu.
+Voir [le modèle et les vérifications des nouveaux effets](docs/FLUID-EFFECTS.md).
 
 Ajouts disponibles et variante expérimentale : [Nouveautés r187 / r188 intégrées](docs/THREE-FEATURES-2026-11-01.md).
+Rayons de lumière, poussière en suspension et cache du soleil (Graphismes → Moteur ; décor d'essai `?decor=atelier`) : [modèle, coût et limites](docs/RAYONS-LUMIERE.md).
+Nouveaux reflets dans le Studio complet, avec gouttes et givre : [comparaison et mode facultatif](docs/REFLECTIONS-COMPARISON-2026-11-01.md).
+Planche locale après build et comparaison : `http://localhost:5173/dist/reflections-comparison.html`.
+Flaque corrigée, seuils conservés et **87/87 tests réussis** : [diagnostic et validation](docs/PUDDLE-SHARPNESS-2026-11-01.md).
 Historique de migration et étude initiale : [Three.js r187 / veille r188](docs/THREE-R187-R188.md).
 Les résultats historiques ci-dessous gardent leur contexte de version ; consulter cette note pour la validation r187.
 
-## Moteur Lightmap — test
+## Lightmap dans le Studio
 
-Depuis **Studio → Graphismes → Moteur de rendu → Lightmap — test**, ouvrir le banc dans un nouvel onglet.
+**Studio → Graphismes → Moteur de rendu → Lightmap** applique les rebonds diffus au décor de la scène actuelle.
+Accès direct : `dist/studio.html?renderer=lightmap` ; le choix est conservé lors d'un changement d'objet ou de décor.
+Le verre custom, les reflets, les captures de réfraction, la flaque et les caustiques gardent leur pipeline.
+Le moteur ne modifie ni les matériaux ni les UV du verre. Les nœuds émissifs des caustiques restent dynamiques.
+Le retour à « Temps réel » restaure les géométries et les lightmaps d'origine du décor ; Mutracer désactive aussi ce mode.
+
+Le module `src/studio/lightmap.ts` calcule sur une copie figée des surfaces opaques visibles du décor.
+Les atlas séparés réservent une résolution utile au socle malgré les 60 m du cyclorama. Le volume VXGI est limité
+autour du produit. Le soleil et le rétroéclairage ponctuel fournissent les rebonds ; les RectAreaLight et
+l'environnement PMREM restent calculés comme auparavant et ne sont pas enregistrés dans les lightmaps.
+Les couleurs/maps de base servent d'albédo au volume : les graphes procéduraux détaillés ne sont pas reproduits
+dans ce calcul. Les objets transparents ou animés ne sont pas des obstacles de GI ; leurs ombres et caustiques
+continuent dans le pipeline existant. C'est un mode hybride expérimental, pas un remplacement du lancer de rayons.
+
+La lumière, la teinte du décor ou les transformations des surfaces fixes invalident les rebonds après 250 ms
+de stabilité. Un résultat devenu obsolète pendant le calcul est rejeté. Aucun calcul de GI ne tourne au repos.
+Les réglages proposent trois qualités, une intensité 0–2, la progression, la durée et un recalcul manuel.
+
+Validation dédiée : `npm run test:studio-lightmap`. Elle mesure les contributions de GI, de verre et de caustiques
+dans le Studio et le décor à la chaux, puis vérifie le recalcul, le repos, les qualités, la restauration,
+l'annulation et le lien direct. Rapport : `shots/studio-lightmap-results.json`.
+
+## Banc Lightmap séparé
+
+Depuis **Studio → Graphismes → Moteur de rendu → Ouvrir le banc Lightmap**, ouvrir le banc dans un nouvel onglet.
 La scène du Studio reste dans son onglet ; le banc utilise une petite pièce opaque dédiée, pas la bouteille.
 Accès direct après `npm run build` et `npm run serve` : `http://localhost:5173/dist/lightmap.html`.
 
@@ -93,7 +150,7 @@ npm run test:gi:19           # T19 seul, en qualité nominale (sondes 0,5 m, 96 
 
 `npm test` et `npm run test:gi` passent par `tools/run-tests.mjs` (Node pur, portable sous Windows).
 `dist/studio.html` reste en r187 avec deux addons r188 déjà fusionnés. `dist/preview.html` contient les trois PR
-encore ouvertes dans un moteur isolé ; lien depuis **Graphismes → Essais de rendu**. Le build normal est hors réseau.
+encore ouvertes dans un moteur isolé. **Graphismes → Moteur → Reflets avancés** dans le Studio et **Vue → Moteur de rendu** dans le Lab sélectionnent ce moteur. La navigation reste **Lab | Studio**. Le build normal est hors réseau.
 Tous les scripts qui lancent Chromium prennent leurs options dans `launchOptions()` (`tools/harness.mjs`) :
 
 | Variable | Effet |
@@ -831,6 +888,25 @@ le texte devient flou ; les petits caractères ne se lisent qu'en gros plan. La 
 grise (Y ≈ 0,15 linéaire) : le blanc de la référence est plus franc. Le repli de police change selon la machine (Segoe Script
 sous Windows). Décalque limité à la scène « bouteille ».
 
+## Banc Cornell Box 2026 (`src/cornell/`)
+
+Scène de Jakub Boksanský (CC0, [article](https://boksajak.github.io/blog/CornellBox2026)) avec ses images de référence à 2 millions d'échantillons : un juge extérieur pour Mutracer et Three GPU. Page à part du Studio, dont les moteurs sont liés à la bouteille.
+
+```bash
+npm run fetch:cornell      # assets/cornell-box-2026/, hors dépôt (97 Mo)
+npm run build:cornell      # dist/cornell.html
+node tools/serve.mjs . 5370
+```
+
+Page : `http://localhost:5370/dist/cornell.html`, avec moteur, caméra, lampe et volet de comparaison à la référence. Paramètres d'URL : `moteur`, `camera`, `lampe`, `hauteur`, `spp`, `rebonds`, `tons`, `expo`, `coupe`, `reference`.
+
+Comparaison chiffrée : `npm run compare:cornell` (GPU réel : `PW_GPU=1`, `PW_CHROMIUM`), puis `python tools/score-cornell.py 2048`, qui écrit `shots/cornell/scores.json` et les planches `compare-<caméra>.png`.
+
+- L'environnement est vu en miroir dans les références, décalé de 11 texels : la page le recale.
+- La courbe de tons des références n'est pas publiée : le score applique aux deux moteurs une même courbe ajustée. Il juge la structure de l'image, pas l'énergie absolue.
+- Three GPU n'échantillonne pas le cube émissif : six sources rectangulaires le remplacent, à la même géométrie et à la même luminance.
+- `filterGlossyFactor` de Three GPU vaut 0 ici : à sa valeur par défaut, les caustiques disparaissent.
+
 ## Page Studio (C18, `src/studio/`)
 
 Page plein cadre de la bouteille givrée : décor, verre, liquide, givre, étiquette, bulles, flaque et pipeline d'image
@@ -1291,3 +1367,5 @@ coupes droites ; chaque fenêtre est une carte plane à 8 × 8 mailles. Peu de g
 - **Limites.** Pas de réflexions d'écran dans cette page (le texte n'a pas de métal, et FXC refuse le shader SSR). Pas d'ombres.
   Le texte est rendu une fois par séquence (4096 px au plus). Les vues de mise au point sont celles du panneau (couleur par
   carte, normales, fil de fer). Les tests T73 mesurent le miroir CPU de la trajectoire, pas les sommets lus sur le GPU.
+
+Choix Temps réel / Reflets avancés et FPS mesurés : [moteurs de rendu](docs/RENDER-MODES-2026-11-01.md).

@@ -1,36 +1,59 @@
 import { PhysicalLightingModel, type Node, type NodeBuilder } from 'three/webgpu';
-import { diffuseColor, float, mix, transmission } from 'three/tsl';
+import { cross, diffuseColor, dot, float, length, max, mix, normalize, positionView, transmission } from 'three/tsl';
 
-/**
- * Couche épinglée three@0.187.0 (src/nodes/functions/PhysicalLightingModel.js:557–587, branche transmission de
- * start() ; structure de composition conservée depuis r185).
- *
- * - Le flag `transmission` du parent est FORCÉ à false : la branche native (getIBLVolumeRefraction,
- *   viewportOpaqueMipTexture/viewportMipTexture, alpha natif) n'est jamais construite.
- * - On reproduit exactement sa structure avec un autre nœud de lecture : context.backdrop (vec4),
- *   context.backdropAlpha = transmission, diffuseColor.a *= mix(1, backdrop.a, transmission).
- * - La composition reste celle de LightsNode (mix(totalDiffuse, backdrop, backdropAlpha) + spéculaire) :
- *   une seule pondération Fresnel, une seule absorption, une seule teinte, un seul alpha.
- * - super.start() est appelé en dernier : en r186 il prépare aussi le DFG partagé et la compensation
- *   multi-diffusion du spéculaire direct (Turquin), dont hérite le verre comme le natif.
- */
-export class GlassLightingModel extends PhysicalLightingModel {
-  private readonly buildBackdrop: () => Node<'vec4'>;
+/** Radiance diffractée pour une source. La couleur inclut déjà son atténuation et son ombre. */
+export type FoilDirect = (direction: Node<'vec3'>, radiance: Node<'vec3'>, angularRadius: Node<'float'>) => Node<'vec3'>;
 
+/** Spéculaire PBR et diffraction directe pour le verre imprimé et les objets opaques. */
+export class FoilLightingModel extends PhysicalLightingModel {
   constructor(
     clearcoat: boolean,
     sheen: boolean,
     iridescence: boolean,
     anisotropy: boolean,
-    buildBackdrop: () => Node<'vec4'>,
+    private readonly foilDirect: FoilDirect | null = null,
   ) {
     super(clearcoat, sheen, iridescence, anisotropy, /* transmission */ false, /* dispersion */ false);
-    this.buildBackdrop = buildBackdrop;
+  }
+
+  override direct(data: Parameters<PhysicalLightingModel['direct']>[0], builder: NodeBuilder): void {
+    super.direct(data, builder);
+    if (this.foilDirect) {
+      (data.reflectedLight.directSpecular as Node<'vec3'>).addAssign(this.foilDirect(data.lightDirection as Node<'vec3'>, data.lightColor as Node<'vec3'>, float(0)));
+    }
+  }
+
+  override directRectArea(data: Parameters<PhysicalLightingModel['directRectArea']>[0], builder: NodeBuilder): void {
+    super.directRectArea(data, builder);
+    if (!this.foilDirect) return;
+    const ray = (data.lightPosition as Node<'vec3'>).sub(positionView);
+    const distance = max(length(ray), 1e-5);
+    const direction = ray.div(distance);
+    const panel = cross(data.halfWidth as Node<'vec3'>, data.halfHeight as Node<'vec3'>);
+    // Le panneau émet vers -Z local. Son aire projetée détermine l'angle solide et la largeur des bandes.
+    const projected = max(dot(panel, direction), 0).mul(4);
+    const solidAngle = projected.div(distance.mul(distance)).min(2 * Math.PI);
+    const radius = solidAngle.div(Math.PI).sqrt().atan();
+    (data.reflectedLight.directSpecular as Node<'vec3'>).addAssign(this.foilDirect(normalize(direction), (data.lightColor as Node<'vec3'>).mul(solidAngle), radius));
+  }
+}
+
+/**
+ * Remplace la transmission native de Three par le fond réfracté du Studio.
+ * LightsNode combine ensuite le fond transmis et le spéculaire avec les mêmes conventions d'alpha.
+ */
+export class GlassLightingModel extends FoilLightingModel {
+  constructor(clearcoat: boolean, sheen: boolean, iridescence: boolean, anisotropy: boolean,
+    private readonly buildBackdrop: () => Node<'vec4'>, foilDirect: FoilDirect | null = null) {
+    super(clearcoat, sheen, iridescence, anisotropy, foilDirect);
   }
 
   override start(builder: NodeBuilder): void {
-    const backdrop = this.buildBackdrop();
-    const context = builder.context as { backdrop: Node | null; backdropAlpha: Node | null };
+    const context = builder.context as { backdrop: Node | null; backdropAlpha: Node | null;
+      glassBackdropOutput?: Node<'vec4'>; resolveGlassBackdrop?: (value: Node<'vec4'>) => Node<'vec4'> };
+    const computed = this.buildBackdrop();
+    const backdrop = context.resolveGlassBackdrop ? context.resolveGlassBackdrop(computed) : computed;
+    context.glassBackdropOutput?.assign(backdrop);
     context.backdrop = backdrop;
     context.backdropAlpha = transmission;
     diffuseColor.a.mulAssign(mix(float(1.0), backdrop.a, transmission));

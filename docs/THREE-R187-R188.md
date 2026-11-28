@@ -78,3 +78,6 @@ Les journaux et sauvegardes de cette migration sont dans `../upgrade-r187-2026-1
 Limites : pas de publication distante, de validation sur téléphone, de matrice WebGL/FXC, de débruitage Mutracer ni de benchmark au repos. Les différences de durée de suite ne sont pas un gain de performances du moteur.
 
 Écart visuel T78 observé pendant la suite r187 : référence C18 **137 → 261** détails nets entre r186 et r187, flaque actuelle **239 → 212**, rayons inchangés (0,2248 et 0,147). Le critère « flaque actuelle ≥ 1,4 × référence C18 » n'est plus satisfait. Les changements de PMREM sont une explication plausible, non isolée par une expérience dédiée. Le seuil et les matériaux n'ont pas été modifiés pour faire passer ce test ; une recalibration visuelle reste à faire. Les tests T80 (reflet sur le socle) et T81 (reflets du verre) passent.
+
+Suivi du 1 novembre : cet écart est désormais [corrigé dans le rendu](PUDDLE-SHARPNESS-2026-11-01.md), avec
+424 contre 261 pixels nets et les mêmes assertions. La suite enrichie passe à **87/87**, sans erreur de page.

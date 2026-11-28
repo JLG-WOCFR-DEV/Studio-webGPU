@@ -166,9 +166,9 @@ export class DDGIVolume {
       const tx = (i % g) * tile, ty = Math.floor(i / g) * tile;
       info.set([tx, ty, tile, (f.unlit ? FLAG_UNLIT : 0) | (f.doubleSided ? FLAG_DOUBLE : 0), 1, 1, 1, 0], i * 8);
     });
-    this.nodesBuf = storage(new StorageBufferAttribute(this.bvh.nodes, 4), 'vec4', this.bvh.nodes.length / 4).toReadOnly();
-    this.trisBuf = storage(new StorageBufferAttribute(this.bvh.tris, 4), 'vec4', this.bvh.tris.length / 4).toReadOnly();
-    this.meshBuf = storage(new StorageBufferAttribute(info, 4), 'vec4', info.length / 4).toReadOnly();
+    this.nodesBuf = storage(new StorageBufferAttribute(this.bvh.nodes, 4), 'vec4').toReadOnly();
+    this.trisBuf = storage(new StorageBufferAttribute(this.bvh.tris, 4), 'vec4').toReadOnly();
+    this.meshBuf = storage(new StorageBufferAttribute(info, 4), 'vec4').toReadOnly();
     this.bakeAlbedo(infos, g);
     this.passes = [];
     this.frame = 0;
@@ -548,16 +548,20 @@ export class DDGIVolume {
 class GIEnvironmentNode extends EnvironmentNode {
   constructor(envNode: unknown, readonly gi: DDGIVolume) { super(envNode as never); }
   override setup(builder: T): T {
-    if (this.envNode) super.setup(builder);
     const ctx = builder.context;
+    // r188 (three #35570) : l'environnement rejoint `irradiance` avec les autres sources ; r187 le tient à part.
+    const separate = ctx.iblIrradiance !== undefined;
+    const before = separate ? null : ctx.irradiance.toVar();
+    if (this.envNode) super.setup(builder);
     const E = (this.gi as unknown as { irradianceNode(): T }).irradianceNode().toVar();
-    const env = ctx.iblIrradiance;
+    const env = separate ? ctx.iblIrradiance : ctx.irradiance.sub(before).toVar();
     const lum = (c: T) => dot(c, vec3(0.2126, 0.7152, 0.0722));
     const occ = clamp(lum(E).div(max(lum(env), 1e-4)), 0, 1);
     // select et non mix : GI coupée, l'atlas peut contenir n'importe quoi (NaN × 0 = NaN avec mix).
     const on = this.gi.enabledU.greaterThan(0.5);
     ctx.radiance.mulAssign(select(on.and(this.gi.specOccU.greaterThan(0.5)), occ, float(1)));
-    ctx.iblIrradiance.assign(select(on, E, env));
+    if (separate) ctx.iblIrradiance.assign(select(on, E, env));
+    else ctx.irradiance.assign(before.add(select(on, E, env)));
     return null;
   }
 }

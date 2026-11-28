@@ -1,11 +1,11 @@
 // Moteur « Three GPU » du Studio (src/studio/threeGpuTracer.ts) : sélection depuis le panneau, relais avec Mutracer et le
 // temps réel, réactions aux réglages, export, nettoyage de la scène. Exige un vrai GPU :
-//   PW_GPU=1 PW_CHROMIUM=<chrome.exe> PORT=5360 node tools/tests-three-gpu.mjs     (page : PAGE=studio-pt par défaut)
+//   PW_GPU=1 PW_CHROMIUM=<chrome.exe> PORT=5360 node tools/tests-three-gpu.mjs     (page : PAGE=studio par défaut)
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { launchOptions } from './harness.mjs';
 
-const PORT = process.env.PORT ?? '5360', PAGE = process.env.PAGE ?? 'studio-pt';
+const PORT = process.env.PORT ?? '5360', PAGE = process.env.PAGE ?? 'studio';
 const browser = await chromium.launch(launchOptions());
 const page = await browser.newPage({ viewport: { width: 960, height: 544 } });
 const errors = [];

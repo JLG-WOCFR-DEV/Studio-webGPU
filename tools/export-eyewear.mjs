@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const out='sources/maui-jim-v4';fs.mkdirSync(out,{recursive:true});
 await build({entryPoints:['src/studio/eyewear.ts'],bundle:true,platform:'node',format:'esm',packages:'external',outfile:`${out}/geometry.mjs`});
-const {EYEWEAR,eyewearMeshes}=await import(`../${out}/geometry.mjs`);
+const {EYEWEAR,eyewearMeshes,provideEyewearMarks}=await import(`../${out}/geometry.mjs`);
+provideEyewearMarks((await import('../src/studio/eyewear-marks.generated.ts')).EYEWEAR_MARKS);
 await build({entryPoints:['src/studio/eyewear-materials.ts'],bundle:true,platform:'node',format:'esm',packages:'external',outfile:`${out}/materials.mjs`});
 const {EYEWEAR_LENS_LOOK}=await import(`../${out}/materials.mjs`);
 function data(g){

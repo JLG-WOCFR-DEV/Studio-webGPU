@@ -19,6 +19,7 @@ import {
   dot, float, materialClearcoat, materialClearcoatRoughness, materialColor, materialMetalness, materialRoughness, mix, mrt,
   normalView, normalWorld, output, positionView, positionWorld, reflector, smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl';
+import { polarizedReflection } from '../render/polarizer.js';
 
 /** Calque des objets rendus dans le miroir (libre : 28 poussière, 29 captures et caustiques, 30 arrière-plan seul). */
 export const MIRROR_LAYER = 27;
@@ -62,7 +63,8 @@ export class PedestalMirror {
     const cosV = dot(normalView, positionView.normalize().negate()).clamp(0, 1);
     const grazing = float(1).sub(cosV).pow(5);
     const f0 = mix(vec3(0.04), materialColor.rgb, materialMetalness);
-    const fresnel = f0.add(vec3(1).sub(f0).mul(grazing)).add(coat.mul(float(0.04).add(float(0.96).mul(grazing)))).min(1);
+    const fresnel = f0.add(vec3(1).sub(f0).mul(grazing)).add(coat.mul(float(0.04).add(float(0.96).mul(grazing)))).min(1)
+      .mul(mix(polarizedReflection(normalView), 1, materialMetalness.mul(coat.oneMinus())));   // filtre polarisant de l'objectif
     // Cible sans fond : couleur déjà multipliée par la couverture (noir et alpha 0 hors de l'objet, mipmaps compris).
     const cover = seen.a.mul(top);
     const composite = vec4(output.rgb.mul(vec3(1).sub(fresnel.mul(cover))).add(seen.rgb.mul(fresnel).mul(top)), output.a);

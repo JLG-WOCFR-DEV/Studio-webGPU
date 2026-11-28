@@ -92,13 +92,14 @@ export const subsurfaceOutput = (profile: number, hash: T): T => vec4(sssDiffuse
  * `indirect` passe après toutes les lumières et avant que three additionne le diffus et le spéculaire.
  */
 class SubsurfaceLightingModel extends PhysicalLightingModel {
-  constructor(private readonly extra: T, ...flags: boolean[]) {
+  constructor(private readonly extra: T, private readonly indirectDiffuseScale: T, ...flags: boolean[]) {
     super(...(flags as []));
   }
 
   override indirect(builder: NodeBuilder): void {
     super.indirect(builder);
     const reflected = (builder as unknown as { context: { reflectedLight: T } }).context.reflectedLight;
+    if (this.indirectDiffuseScale) reflected.indirectDiffuse.mulAssign(this.indirectDiffuseScale);
     if (this.extra) reflected.directDiffuse.addAssign(this.extra);
     sssDiffuse.assign(reflected.directDiffuse.add(reflected.indirectDiffuse));
   }
@@ -108,10 +109,11 @@ class SubsurfaceLightingModel extends PhysicalLightingModel {
 export class SubsurfaceMaterial extends MeshPhysicalNodeMaterial {
   static override get type(): string { return 'SubsurfaceMaterial'; }
   extraDiffuseNode: Node<'vec3'> | null = null;
+  indirectDiffuseScaleNode: Node<'vec3'> | null = null;
 
   override setupLightingModel(): T {
     const m = this as unknown as Record<string, boolean>;
-    return new SubsurfaceLightingModel(this.extraDiffuseNode, m.useClearcoat!, m.useSheen!, m.useIridescence!, m.useAnisotropy!, m.useTransmission!,
+    return new SubsurfaceLightingModel(this.extraDiffuseNode, this.indirectDiffuseScaleNode, m.useClearcoat!, m.useSheen!, m.useIridescence!, m.useAnisotropy!, m.useTransmission!,
       m.useDispersion!, m.useRetroreflection ?? false, m.useDiffuseRoughness ?? false);
   }
 }
@@ -144,6 +146,12 @@ export class SubsurfaceStage {
       const a = i * 2.39996323;
       this.table.push(new Vector4(burleyInverseCdf((i + 0.5) / SUBSURFACE_SAMPLES), Math.cos(a), Math.sin(a), 0));
     }
+  }
+
+  /** Pose ou remplace un profil : uniformes seulement. */
+  setProfile(id: number, p: SubsurfaceProfile): void {
+    const d = [0, 1, 2].map((c) => burleyD(p.mfp[c]!, p.albedo[c]!) * this.unitsPerMm);
+    this.values[id]!.set(d[0]!, d[1]!, d[2]!, Math.max(...d));
   }
 
   /** Échelle d (unités de scène) d'un profil, par canal : la transmission lit la même que le flou. */

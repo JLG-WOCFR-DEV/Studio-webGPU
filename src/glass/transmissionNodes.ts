@@ -8,6 +8,7 @@ import {
 } from 'three/tsl';
 import { SCATTER_STEPS, type GlassUniforms } from './uniforms.js';
 import { liquidCoordinate } from './liquidSurface.js';
+import { applyPhotoelastic } from '../render/photoelastic.js';
 
 // Propriétés internes de three (r185, r186) non ré-exportées par three/tsl (présentes dans le namespace TSL).
 const { diffuseContribution, specularColorBlended } = TSL;
@@ -367,13 +368,13 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
         const dens = wTop ? u.medium.foamDensity.mul(mix(float(1.0), u.medium.foamTopDensity, wTop)) : u.medium.foamDensity;
         const alphaF = float(1.0).sub(exp(dens.negate().mul(Lfoam))).toVar('glassFoamA');
         const lumBg = dot(acc, vec3(0.2126, 0.7152, 0.0722));
-        const glowSide = u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient)).mul(F.oneMinus());
+        const glowSide = u.medium.foamColor.mul(lumBg.add(u.medium.foamAmbient.mul(u.medium.ambientLight))).mul(F.oneMinus());
         // Vue de dessus, la mousse est un diffuseur mat éclairé d'en haut (surface horizontale, normale +y) : lumière
         // principale enveloppante plus l'ambiant, PAS le fond traversé (rétroéclairage sous la bouteille : disque orange).
         // Sans source (lumière principale sous l'horizon, ambiant nul), elle reste sombre ; foamTopGain : intensité.
         const glow = wTop
           ? mix(glowSide, u.medium.foamLightColor.mul(clamp(u.medium.foamLightDir.y.add(0.6).div(1.6), 0.0, 1.0))
-            .add(u.medium.foamAmbient).mul(u.medium.foamTopColor as unknown as Node<'vec3'>)
+            .add(u.medium.foamAmbient.mul(u.medium.ambientLight)).mul(u.medium.foamTopColor as unknown as Node<'vec3'>)
             .mul(u.medium.foamTopGain).mul(F.oneMinus()), wTop)
           : glowSide;
         let alpha: Node<'float'> = alphaF;
@@ -403,9 +404,10 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
           alpha = alphaF.mul(mix(float(1.0), fadeIn.mul(mix(float(1.0), float(0.9).add(film.mul(0.1)), vis)), k));
           // Lumière : diffusion enveloppante de la lumière principale (normale de la paroi), plus la lumière du studio
           // venue de partout (0,6 : la mousse, très diffusante, renvoie presque tout) ; la lueur venue du fond traversé ne
-          // compte plus que pour un tiers (la mousse ne s'allume plus comme un abat-jour).
+          // compte plus que pour un tiers (la mousse ne s'allume plus comme un abat-jour). Ambiant et lueur propre suivent la
+          // lumière ambiante de la scène (ambientLight) : dans le noir, la mousse s'éteint.
           const wrapD = clamp(dot(n, md.foamLightDir).add(0.6).div(1.6), 0.0, 1.0);
-          const lit = md.foamLightColor.mul(wrapD).mul(0.85).add(lumBg.mul(0.35)).add(md.foamAmbient).add(0.6);
+          const lit = md.foamLightColor.mul(wrapD).mul(0.85).add(lumBg.mul(0.35)).add(md.foamAmbient.add(0.6).mul(md.ambientLight));
           const glowD = lit.mul(md.foamColor as unknown as Node<'vec3'>).mul(shade).mul(F.oneMinus());
           glowOut = mix(glow, glowD, k);
         }
@@ -455,6 +457,9 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       out.assign(vec4(out.rgb.add(sTop ? S.mul(F.oneMinus()).mul(sTop) : S.mul(F.oneMinus())), out.a));
       If(u.debugView.equal(8), () => { out.assign(vec4(S, 1.0)); });
     }
+
+    // --- Photoélasticité (filtre polarisant + contraintes, render/photoelastic.ts) : faces avant seulement ----------
+    if (backDepth) applyPhotoelastic(out, thickS, thickUniformS, n, v);
 
     // --- Vues de debug (lab) ---------------------------------------------------------------
     If(u.debugView.equal(1), () => { out.assign(vec4(abs(uvG.sub(screenUVTrue)).mul(50.0), 0.0, 1.0)); });

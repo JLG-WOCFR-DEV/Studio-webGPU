@@ -9,7 +9,7 @@ import {
 import {
   buildDecalNodes, buildLayerNodes, type DecalFinishKinds, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
 } from './surface.js';
-import { GlassLightingModel } from './GlassLightingModel.js';
+import { GlassLightingModel, type FoilDirect } from './GlassLightingModel.js';
 import { liquidCoordinate } from './liquidSurface.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassMedium, type GlassParams, type GlassUniforms } from './uniforms.js';
@@ -59,6 +59,9 @@ export interface GlassDecalOptions {
    * de l'encre. Absente : encre mate (graphe d'avant les finitions).
    */
   finish?: Texture | null;
+  finishCenters?: Texture | null;
+  /** 'layer-style' stocke ID × 16, angle et échelle. Les textures historiques restent lisibles. */
+  finishEncoding?: 'legacy' | 'layer-style';
   /** Finitions présentes dans la texture de finitions ; changer cet ensemble recompile (une fois par combinaison). */
   finishKinds?: DecalFinishKinds;
 }
@@ -123,6 +126,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   private decalFinishKey = '';
   private decalFinishKinds: DecalFinishKinds | null = null;
   private decalNodes: DecalNodes | null = null;
+  private foilDirect: FoilDirect | null = null;
   /** Incrémenté à chaque reconstruction des nœuds du décalque (identité de la texture). */
   private decalKey = 0;
   /** Structure des couches du graphe courant (voir composeLayers). */
@@ -204,6 +208,15 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
    */
   set foamDetailGraph(on: boolean) {
     if (on !== this._foamDetailGraph) { this._foamDetailGraph = on; this.needsUpdate = true; }
+  }
+
+  /**
+   * Lumière ambiante de la scène (1 : réglage d'origine, 0 : aucune). La mousse diffuse la lumière venue de partout
+   * (`foamAmbient`, et l'ambiant de la mousse détaillée) en proportion : sans lumière, elle ne brille plus d'elle-même.
+   */
+  setAmbientLight(v: number): void {
+    assertFinite('ambientLight', v, 0);
+    this.glass.medium.ambientLight.value = v;
   }
 
   /** Lumière vue par la mousse détaillée : direction vers la lumière (monde) et couleur × intensité relative. */
@@ -309,7 +322,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       U.reliefMM.value = opts.relief ?? 0.05;
       const finish = opts.finish ?? null;
       const fk = opts.finishKinds;
-      const finishKey = finish && fk ? `${+fk.metal}${+fk.fluo}${+fk.irid}${+fk.holo}` : '';
+      const finishKey = finish ? [opts.finishEncoding ?? 'legacy', opts.finishCenters?.uuid ?? '',
+        ...[fk?.metal, fk?.fluo, fk?.irid, fk?.holo, fk?.emboss, fk?.nebula, fk?.sparkle, fk?.shatter, fk?.vortex, fk?.volume].map(Number)].join('|') : '';
       if (texture !== this.decalTex || finish !== this.decalFinishTex || finishKey !== this.decalFinishKey) {
         this.decalTex = texture; this.decalFinishTex = finish; this.decalFinishKey = finishKey;
         this.decalFinishKinds = fk ?? null; this.decalNodes = null; this.decalKey++;
@@ -379,6 +393,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         tex: this.decalTex, u0: U.u0, v0: U.v0, du: U.du, dv: U.dv, wm: U.wm, hm: U.hm,
         enabled: U.enabled, inkColor: U.inkColor, reliefMM: U.reliefMM, finishTex: this.decalFinishTex,
         finishKinds: this.decalFinishKinds ?? undefined,
+        finishCenters: this.decalIn!.opts.finishCenters, layerStyle: this.decalIn!.opts.finishEncoding === 'layer-style',
       });
     }
     const dec = wantDecal ? this.decalNodes : null;
@@ -388,6 +403,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     const changed = key !== this.composedKey;
     this.composedKey = key;
     if (!s && !dec) {
+      this.foilDirect = null;
       this.surfaceNodes = null;
       this.normalNode = null;
       this.roughnessNode = null;
@@ -435,7 +451,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     if (dec && ink) {
       const base: ColorNode = col ?? materialColor;
       // Holographique : la teinte de diffraction remplace celle de l'encre (feuille métallique arc-en-ciel).
-      const inkBase = F?.holo ? mix(vec3(dec.color), F.holo.color, F.holo.w) : vec3(dec.color);
+      const inkBase = F?.foil ? mix(vec3(dec.color), F.foil.base, F.foil.weight) : vec3(dec.color);
       const inkCol = inkBase.mul(ln.dark.mul(0.75).oneMinus());
       col = mix(base, inkCol, ink);
     }
@@ -446,14 +462,13 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     this.colorNode = col;
     // Finitions : métal (métal et holographique), couche irisée, lueur du fluo et reflets de diffraction.
     let emissive = s ? ln.glint : null;
-    if (F && ink && (F.fluo || F.holo)) {
-      let glow = F.fluo ? vec3(dec!.color).mul(F.fluo.mul(0.8)) : vec3(0.0);
-      if (F.holo) glow = glow.add(F.holo.color.mul(F.holo.w.mul(0.12))).add(vec3(F.holo.sparkle.mul(F.holo.w).mul(2.5)));
-      glow = glow.mul(ink);
+    if (F?.fluo && ink) {
+      const glow = vec3(dec!.color).mul(F.fluo.mul(0.8)).mul(ink);
       emissive = emissive ? emissive.add(glow) : glow;
     }
     this.emissiveNode = emissive;
-    const metal = F?.metal && F.holo ? F.metal.add(F.holo.w) : F?.metal ?? F?.holo?.w ?? null;
+    this.foilDirect = F?.foil && ink ? F.foil.lighting(ln.normalView, ln.tangent, ln.bitangent, ink) : null;
+    const metal = F?.metal && F.foil ? F.metal.add(F.foil.weight) : F?.metal ?? F?.foil?.weight ?? null;
     this.metalnessNode = metal && ink ? mix(materialMetalness, float(1.0), ink.mul(metal)) : null;
     this.iridescenceNode = F?.irid && ink ? ink.mul(F.irid) : null;
     this.iridescenceThicknessNode = F?.irid && ink ? F.iridThickness : null;
@@ -504,6 +519,7 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         foamTop: this.role === 'front' && this._foamTopGraph,
         foamDetail: this.role === 'front' && this._foamDetailGraph,
       }),
+      this.foilDirect,
     );
   }
 }

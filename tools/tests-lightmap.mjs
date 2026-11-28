@@ -106,7 +106,7 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 180000 });
   await page.getByRole('button', { name: 'Graphismes', exact: true }).click();
   const opened = page.context().waitForEvent('page');
-  await page.getByRole('radio', { name: 'Lightmap — test', exact: true }).click();
+  await page.getByRole('button', { name: 'Ouvrir le banc Lightmap', exact: true }).click();
   const lightmapPage = await opened;
   await lightmapPage.waitForFunction(() => document.documentElement.dataset.ready || document.documentElement.dataset.error, null, { timeout: 180000 });
   assert.equal(await lightmapPage.evaluate(() => document.documentElement.dataset.error), undefined);

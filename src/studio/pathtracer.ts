@@ -16,16 +16,20 @@
 // Bulles, gouttes et buée sont des effets d'écran : absentes, la buée devient une rugosité du verre.
 import {
   ACESFilmicToneMapping, AgXToneMapping, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, LatheGeometry, Mesh,
-  MeshBasicMaterial, RectAreaLight, Vector2, Vector3, type CircleGeometry, type Light, type Material, type Object3D,
+  MeshBasicMaterial, RectAreaLight, Vector2, Vector3, type CircleGeometry, type Light, type Material, type MeshPhysicalMaterial, type Object3D,
   type PerspectiveCamera, type Scene, type Texture, type WebGPURenderer,
 } from 'three/webgpu';
 import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER } from '../glass/index.js';
 import type { DecalLayout } from '../glass/surface.js';
+import { FOIL_MATERIAL_TAG, TraceLabelMaps } from './traceLabelMaps.js';
+import { ObjectFoilMaterial } from './objectFoil.js';
+import { scatterLook, type GltfScatter } from './gltfPhysical.js';
 import type { BottleScene } from './assemble.js';
 import { plateLook, type PlateId } from './plates.js';
 import { LIGHT_BOXES, PLATE_NORMAL_SCALE, type EnvBox, type PlateLook } from './stage.js';
 
-export type MT = typeof import('@meimu/mutracer');
+import { loadMutracer, type MT } from './loadMutracer.js';
+export type { MT };
 export type OpenPBR = InstanceType<MT['OpenPBRMaterial']>;
 type MTTexture = InstanceType<MT['Texture']>;
 type RGB = [number, number, number];
@@ -208,10 +212,11 @@ function sliceProfile(inner: readonly Vector2[], y0: number, y1: number): Vector
  * texture d'encre (0..1 sur le rectangle). Le rectangle est replié modulo 1 en u (layers.ts) : chaque triangle prend le
  * repli le plus proche du centre de l'étiquette.
  */
-function inkSleeve(src: BufferGeometry, L: DecalLayout): BufferGeometry {
+function inkSleeve(src: BufferGeometry, L: DecalLayout, foil: boolean): BufferGeometry {
   const pos = src.getAttribute('position'), nor = src.getAttribute('normal'), uv = src.getAttribute('uv');
   const index = src.getIndex();
-  const P: number[] = [], N: number[] = [], T: number[] = [];
+  const P: number[] = [], N: number[] = [], T: number[] = [], tangents: number[] = [];
+  const a = new Vector3(), b = new Vector3(), c = new Vector3(), u = new Vector3(), w = new Vector3(), n = new Vector3();
   const tris = (index ? index.count : pos.count) / 3;
   const uc = L.u0 + L.du / 2;
   for (let t = 0; t < tris; t++) {
@@ -220,17 +225,35 @@ function inkSleeve(src: BufferGeometry, L: DecalLayout): BufferGeometry {
     const k = Math.round(um - uc);
     const s = ids.map((i) => (uv.getX(i) - L.u0 - k) / L.du), v = ids.map((i) => (uv.getY(i) - L.v0) / L.dv);
     if (Math.max(...s) < 0 || Math.min(...s) > 1 || Math.max(...v) < 0 || Math.min(...v) > 1) continue;
+    const det = (s[1]! - s[0]!) * (v[2]! - v[0]!) - (s[2]! - s[0]!) * (v[1]! - v[0]!);
+    if (foil && Math.abs(det) > 1e-12) {
+      a.fromBufferAttribute(pos, ids[0]!);
+      b.fromBufferAttribute(pos, ids[1]!).sub(a);
+      c.fromBufferAttribute(pos, ids[2]!).sub(a);
+      u.copy(b).multiplyScalar(v[2]! - v[0]!).addScaledVector(c, v[0]! - v[1]!).multiplyScalar(1 / det).normalize();
+      w.copy(c).multiplyScalar(s[1]! - s[0]!).addScaledVector(b, s[0]! - s[2]!).multiplyScalar(1 / det).normalize();
+    }
     ids.forEach((i, j) => {
       const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
       P.push(pos.getX(i) + nx * INK_LIFT, pos.getY(i) + ny * INK_LIFT, pos.getZ(i) + nz * INK_LIFT);
       N.push(nx, ny, nz);
       T.push(s[j]!, v[j]!);
+      if (foil) {
+        if (Math.abs(det) <= 1e-12) {
+          tangents.push(0, 0, 0, 0);
+        } else {
+          n.set(nx, ny, nz);
+          a.copy(u).addScaledVector(n, -u.dot(n)).normalize();
+          tangents.push(a.x, a.y, a.z, n.cross(a).dot(w) < 0 ? -1 : 1);
+        }
+      }
     });
   }
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(P, 3));
   g.setAttribute('normal', new Float32BufferAttribute(N, 3));
   g.setAttribute('uv', new Float32BufferAttribute(T, 2));
+  if (foil) g.setAttribute('tangent', new Float32BufferAttribute(tangents, 4));
   return g;
 }
 
@@ -302,7 +325,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
     const converted = new Map<Material, OpenPBR>();
     const textures = new Map<Texture, { tex: MTTexture; version: number }>();
     /** Texture mutracer d'une texture three (image ou canvas) : relue quand three la marque à jour. */
-    const texOf = (t: Texture, srgb: boolean, repeat = 1): MTTexture => {
+    const texOf = (t: Texture, srgb: boolean, repeat = 1, repeatY = repeat): MTTexture => {
       let e = textures.get(t);
       if (!e) { e = { tex: new M.Texture(t.image as HTMLCanvasElement), version: t.version }; textures.set(t, e); }
       else if (e.version !== t.version) { e.version = t.version; e.tex.image = t.image as HTMLCanvasElement; e.tex.markUpdated(); }
@@ -311,7 +334,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       const tex = e.tex;
       if (tex.flipY !== t.flipY) tex.flipY = t.flipY;
       if (tex.colorSpace !== (srgb ? 'srgb' : 'linear')) tex.colorSpace = srgb ? 'srgb' : 'linear';
-      if (tex.uvScale[0] !== repeat || tex.uvScale[1] !== repeat) tex.uvScale = [repeat, repeat];
+      if (tex.uvScale[0] !== repeat || tex.uvScale[1] !== repeatY) tex.uvScale = [repeat, repeatY];
       return tex;
     };
 
@@ -337,6 +360,18 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
 
     // Matériau node générique : valeurs scalaires du matériau (les nœuds TSL ne sont pas lisibles ici).
     const fromNode = (src: Material) => (m: OpenPBR): void => {
+      // Carte holographique : la feuille équivalente porte le réseau que le graphe TSL cache.
+      const foil = src.userData.traceFoil as ((m: OpenPBR, tex: (t: Texture, srgb: boolean) => MTTexture) => void) | undefined;
+      if (foil) {
+        m.doubleSided = src.side === DoubleSide;
+        foil(m, texOf);
+        return;
+      }
+      if (src instanceof ObjectFoilMaterial) {
+        m.doubleSided = src.side === DoubleSide;
+        src.trace(m, texOf);
+        return;
+      }
       const s = src as Material & Partial<{
         color: Color; roughness: number; metalness: number; emissive: Color; emissiveIntensity: number; clearcoat: number;
         clearcoatRoughness: number; transmission: number; ior: number; specularIntensity: number; sheen: number;
@@ -407,7 +442,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
       for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.layers.mask === 1 << CLEAN_CAPTURE_LAYER || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
+        if (mesh.layers.mask === 1 << BACKDROP_ONLY_LAYER || mesh.layers.mask === 1 << CLEAN_CAPTURE_LAYER || mesh.userData.realtimeOnly || mesh.name === 'bulles-co2' || mesh.name === 'bouffee-co2') skip.add(mat);
         else if (mat === glass) { if (bottleMode) skip.add(mat); else roles.set(mat, (m) => glassLook(m, glass.roughness)); }
         else if (mat.userData.subsurfaceLook) roles.set(mat, (m) => {   // fruits : profil de diffusion, mêmes paramètres que le temps réel
           fromNode(mat)(m);
@@ -437,6 +472,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
     };
     let liquid: Mesh | null = null, foam: Mesh | null = null, liquidKey = '';
     let ink: Mesh | null = null, inkKey = '';
+    let foilMaps: TraceLabelMaps | undefined;
     const shellLook = (m: OpenPBR): void => {
       const W = bs.wet.params;
       glassLook(m, Math.max(glass.roughness, ctx.fog() * W.fogRoughness));
@@ -502,18 +538,41 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
     const updateInk = (): void => {
       if (!bottleMode) return;
       const L = bs.label, on = L !== null && (D.enabled.value as number) > 0.5;
-      const key = on && L ? `${L.u0}|${L.v0}|${L.du}|${L.dv}` : '';
+      const label = bs.labelLayers;
+      const foil = [...label.used].some(f => f !== 'mat' && f !== 'brillant' && f !== 'fluo' && f !== 'irise' && f !== 'metal');
+      const key = on && L ? `${L.u0}|${L.v0}|${L.du}|${L.dv}|${foil}` : '';
       if (key === inkKey) return;
       inkKey = key;
       if (ink) { ink.geometry.dispose(); ink.removeFromParent(); added.splice(added.indexOf(ink), 1); ink = null; }
       if (!on || !L) return;
-      ink = proxy('encre', inkSleeve(bs.bottle.glass, L), (m) => {
-        const tex = texOf(bs.labelLayers.ink, true);
-        tex.wrapS = tex.wrapT = 'clamp-to-edge';
+      ink = proxy('encre', inkSleeve(bs.bottle.glass, L, foil), (m) => {
+        const atlas = (t: Texture, srgb = false): MTTexture => {
+          const tex = texOf(t, srgb);
+          tex.wrapS = tex.wrapT = 'clamp-to-edge';
+          return tex;
+        };
         const c = D.inkColor.value as Color;
-        m.map = tex; m.mapAlphaUsage = 'alpha'; m.alphaMode = 'blend';
+        m.mapAlphaUsage = 'alpha'; m.alphaMode = 'blend';
         m.baseColor = [Math.min(1, c.r), Math.min(1, c.g), Math.min(1, c.b)];
+        m.map = atlas(label.ink, true);
         m.specularRoughness = 0.35;
+        if (foil || label.used.has('metal')) {
+          foilMaps ??= new TraceLabelMaps();
+          foilMaps.update(label, L);
+          m.metallicRoughnessMap = atlas(foilMaps.material);
+          m.baseMetalness = m.specularRoughness = 1;
+        } else {
+          m.metallicRoughnessMap = undefined;
+          m.baseMetalness = 0;
+        }
+        if (foil && foilMaps) {
+          const w = L.widthM * 0.25, h = L.heightM * 0.25;
+          m.map = atlas(foilMaps.color, true);
+          m.specularColor = [w / (1 + w), h / (1 + h), FOIL_MATERIAL_TAG];
+          m.specularColorMap = atlas(label.finish);
+          m.specularWeightMap = atlas(foilMaps.center(label));
+          m.normalMap = label.used.has('emboss') ? atlas(foilMaps.normal) : undefined;
+        }
       });
     };
     updateLiquid();
@@ -534,12 +593,35 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       boxes.push({ light: l, base });
     }
 
+    /** GLB : milieu diffusant (KHR_materials_scatter), lu à la conversion pour suivre un changement de variante. */
+    const scatterRole = (src: Material) => (m: OpenPBR): void => {
+      const s = src as MeshPhysicalMaterial;
+      fromNode(src)(m);
+      Object.assign(m, scatterLook(src.userData.gltfScatter as GltfScatter));
+      if (s.map) m.map = texOf(s.map, true);
+      if (s.roughnessMap) m.roughnessMap = texOf(s.roughnessMap, false);
+      if (s.normalMap) { m.normalMap = texOf(s.normalMap, false); m.normalScale = [s.normalScale.x, s.normalScale.y]; }
+    };
     const convertMaterial = (src: Material): OpenPBR | null | undefined => {
       if (skip.has(src)) return null;
-      const role = roles.get(src) ?? ((src as { isNodeMaterial?: boolean }).isNodeMaterial ? fromNode(src) : null);
+      const role = roles.get(src) ?? (src.userData.gltfScatter ? scatterRole(src) : null) ?? ((src as { isNodeMaterial?: boolean }).isNodeMaterial ? fromNode(src) : null);
       if (!role) return undefined;   // matériau three classique (objets GLB) : conversion de mutracer
       let m = converted.get(src);
-      if (!m) { m = new M.OpenPBRMaterial(); converted.set(src, m); roles.set(src, role); role(m); }
+      if (!m) {
+        m = new M.OpenPBRMaterial();
+        const reliefOf = src.userData.holoRelief as (() => { normal: Texture; repeat: [number, number]; foil: boolean } | null) | undefined;
+        const update = reliefOf ? (out: OpenPBR) => {
+          role(out);
+          const relief = reliefOf();
+          const physical = src as MeshPhysicalMaterial;
+          out.coatWeight = physical.clearcoat;
+          out.coatRoughness = physical.clearcoatRoughness;
+          const normal = relief ? texOf(relief.normal, false, ...relief.repeat) : undefined;
+          out.normalMap = relief?.foil ? normal : undefined;
+          out.coatNormalMap = normal;
+        } : role;
+        converted.set(src, m); roles.set(src, update); update(m);
+      }
       return m;
     };
     const convertLight = (l: Light): null | undefined => (l === spot ? null : undefined);
@@ -550,6 +632,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       for (const b of boxes) b.light.intensity = b.base * scene.environmentIntensity;
     };
     const dispose = (): void => {
+      foilMaps?.dispose();
       for (const o of added) {
         o.removeFromParent();
         const mesh = o as Mesh;
@@ -685,7 +768,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       error = null;
       setStatus('loading');
       try {
-        MT ??= await import('@meimu/mutracer');
+        MT ??= await loadMutracer();
         // Coupé pendant le chargement, ou coupé puis rallumé : la demande la plus récente démarre seule la session.
         if (req !== request) return;
         start(MT);

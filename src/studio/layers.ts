@@ -9,7 +9,7 @@
 // sur une forme très courbée se déforme comme une sérigraphie.
 //
 // Une seconde texture (finitions, filtrage au plus proche, sans mip) porte l'identifiant de finition de chaque texel
-// dans le canal R (id × 40 / 255) : le matériau du verre en tire rugosité, métal, irisation et émission (surface.ts).
+// dans le canal R ((id × 16 + variante) / 255), ainsi que l'orientation et l'échelle du motif dans G et B (surface.ts).
 import { CanvasTexture, NearestFilter, NoColorSpace, SRGBColorSpace, Vector2, Vector3 } from 'three/webgpu';
 import type { DecalLayout } from '../glass/surface.js';
 import { LABEL_TEXT } from './label.js';
@@ -18,9 +18,13 @@ import { LABEL_TEXT } from './label.js';
 export type LayerKind = 'text' | 'image' | 'rule' | 'barcode';
 export type LayerAlign = 'left' | 'center' | 'right';
 
-/** Finitions de l'encre, dans l'ordre de leur identifiant (canal R de la texture de finitions). */
-export const FINISHES = ['mat', 'brillant', 'fluo', 'metal', 'irise', 'holo'] as const;
-export type Finish = (typeof FINISHES)[number];
+import { FINISHES, type Finish } from '../glass/printFinish.js';
+export { FINISHES, type Finish };
+export const PATTERN_SCALE_RANGE = { min: 0.25, max: 4 } as const;
+export const PRISM_PATTERNS = ['parallel', 'concentric', 'radial'] as const;
+export const EMBOSS_MODES = ['raised', 'recessed'] as const;
+export const VOLUME_MODES = ['reflection', 'rainbow'] as const;
+export const VOLUME_SUBJECTS = ['saturn', 'emblem'] as const;
 
 export interface Layer {
   id: string;
@@ -34,9 +38,17 @@ export interface Layer {
   size: number;
   /** Largeur (m) : filet et code-barres (textes et images : déduite du contenu). */
   width: number;
-  /** Couleur de l'encre (#rrggbb) ; teinte du métal pour la finition « metal ». Sans effet sur une image. */
+  /** Couleur de l'encre (#rrggbb), ou teinte de la feuille pour une image gaufrée. */
   color: string;
   finish: Finish;
+  /** Orientation du motif par rapport au calque (degrés, sens trigonométrique). */
+  patternAngle: number;
+  /** Taille du motif par rapport à celle de la finition d'origine. */
+  patternScale: number;
+  prismPattern: (typeof PRISM_PATTERNS)[number];
+  embossMode: (typeof EMBOSS_MODES)[number];
+  volumeMode: (typeof VOLUME_MODES)[number];
+  volumeSubject: (typeof VOLUME_SUBJECTS)[number];
   hidden: boolean;
   /** Texte : lignes séparées par \n. */
   text: string;
@@ -67,7 +79,9 @@ export function layerId(): string { return `c${Date.now().toString(36)}${(nextId
 export function newLayer(kind: LayerKind, patch: Partial<Layer> = {}): Layer {
   const base: Layer = {
     id: layerId(), kind, turn: 0, y: 0.5, rot: 0, size: kind === 'text' ? 0.03 : kind === 'rule' ? 0.003 : 0.06,
-    width: kind === 'rule' ? 0.2 : kind === 'barcode' ? 0.06 : 0, color: '#ffffff', finish: 'mat', hidden: false,
+    width: kind === 'rule' ? 0.2 : kind === 'barcode' ? 0.06 : 0, color: '#ffffff', finish: 'mat',
+    patternAngle: 0, patternScale: 1, hidden: false,
+    prismPattern: 'parallel', embossMode: 'raised', volumeMode: 'reflection', volumeSubject: 'saturn',
     text: kind === 'text' ? 'Texte' : '', font: 'segoe-ui', weight: 700, italic: false, spacing: 0, outline: 0, align: 'center', arc: 0,
     image: '',
   };
@@ -88,6 +102,12 @@ export function sanitizeLayer(o: unknown): Layer | null {
     size: num(r.size, d.size, 0.0005, 2), width: num(r.width, d.width, 0, 5),
     color: /^#[0-9a-f]{6}$/i.test(s(r.color, '')) ? s(r.color, '').toLowerCase() : d.color,
     finish: FINISHES.includes(r.finish as Finish) ? r.finish as Finish : 'mat', hidden: r.hidden === true,
+    patternAngle: num(r.patternAngle, d.patternAngle, -180, 180),
+    patternScale: num(r.patternScale, d.patternScale, PATTERN_SCALE_RANGE.min, PATTERN_SCALE_RANGE.max),
+    prismPattern: r.prismPattern === 'concentric' || r.prismPattern === 'radial' ? r.prismPattern : 'parallel',
+    embossMode: r.embossMode === 'recessed' ? 'recessed' : 'raised',
+    volumeMode: r.volumeMode === 'rainbow' ? 'rainbow' : 'reflection',
+    volumeSubject: r.volumeSubject === 'emblem' ? 'emblem' : 'saturn',
     text: s(r.text, d.text).slice(0, 400), font: s(r.font, d.font), weight: num(r.weight, d.weight, 100, 900),
     italic: r.italic === true, spacing: num(r.spacing, 0, -0.2, 1), outline: num(r.outline, 0, 0, 0.3),
     align: r.align === 'left' || r.align === 'right' ? r.align : 'center', arc: num(r.arc, 0, -300, 300), image: s(r.image, ''),
@@ -247,14 +267,50 @@ function drawArcLine(ctx: CanvasRenderingContext2D, line: string, sp: number, ar
 type Extent = { w: number; h: number };
 
 /** Surface de dessin : encre et finitions, chacune avec sa taille. */
-interface Target { ctx: CanvasRenderingContext2D; W: number; H: number; finish: boolean }
+interface Target { ctx: CanvasRenderingContext2D; W: number; H: number; kind: 'ink' | 'finish' | 'centers' }
+
+function hasFinishCenter(l: Layer): boolean {
+  return l.finish === 'vortex' || l.finish === 'volume' || (l.finish === 'holo' && l.prismPattern !== 'parallel');
+}
+
+/** Centre du calque sur 10 bits par coordonnée UV, plus taille en mètres sur 4 bits logarithmiques. */
+function finishCenterColor(u: number, v: number, e: Extent): string {
+  const x = Math.round(Math.max(0, Math.min(1, u)) * 1023);
+  const y = Math.round(Math.max(0, Math.min(1, v)) * 1023);
+  const size = Math.max(0, Math.min(15, Math.round(2 * Math.log2(Math.min(e.w, e.h) / 0.001))));
+  return `rgb(${x >> 2},${y >> 2},${((x & 3) << 6) | ((y & 3) << 4) | size})`;
+}
+
+function finishColor(l: Layer): string {
+  let variant = 0;
+  if (l.finish === 'holo') variant = PRISM_PATTERNS.indexOf(l.prismPattern);
+  if (l.finish === 'emboss') variant = EMBOSS_MODES.indexOf(l.embossMode);
+  if (l.finish === 'volume') variant = VOLUME_MODES.indexOf(l.volumeMode) + 2 * VOLUME_SUBJECTS.indexOf(l.volumeSubject);
+  const id = FINISHES.indexOf(l.finish) * 16 + variant;
+  const angle = Math.round((l.rot + l.patternAngle) * (256 / 360)) & 255;
+  const scale = Math.round(Math.log2(l.patternScale) * 63) + 128;
+  return `rgb(${id},${angle},${scale})`;
+}
+
+function makeFinishTexture(w: number, h: number, name: string): CanvasTexture {
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const tex = new CanvasTexture(c);
+  tex.name = name;
+  tex.colorSpace = NoColorSpace;
+  tex.minFilter = NearestFilter;
+  tex.magFilter = NearestFilter;
+  tex.generateMipmaps = false;
+  return tex;
+}
 
 /** Étiquette en calques : textures d'encre et de finitions, encombrement et sélection des calques. */
 export class LayerLabel {
   /** Texture d'encre (RGB sRGB = couleur, alpha = couverture), mip-mappée (le relief lit un niveau flou). */
   readonly ink: CanvasTexture;
-  /** Texture de finitions (R = identifiant × 40 / 255), au plus proche. */
+  /** Texture de finitions (R = identifiant, G = orientation, B = échelle), au plus proche. */
   readonly finish: CanvasTexture;
+  /** Centres des calques en UV de l'atlas, présents avec les motifs spirale, volume et prisme non parallèle. */
+  get finishCenters(): CanvasTexture | null { return this.centers; }
   /** Images des calques (identifiant → image décodée). */
   readonly images = new Map<string, CanvasImageSource>();
   /** Appelé quand une police vient d'être chargée : l'étiquette doit être redessinée. */
@@ -265,19 +321,20 @@ export class LayerLabel {
   used: ReadonlySet<Finish> = new Set();
   private readonly measure: CanvasRenderingContext2D;
   private readonly extents = new Map<string, Extent>();
-  private readonly masks = new Map<string, HTMLCanvasElement>();
+  private readonly masks = new Map<string, { canvas: HTMLCanvasElement; image: CanvasImageSource; draw: number }>();
+  private drawNumber = 0;
+  private centers: CanvasTexture | null = null;
 
   constructor(readonly frame: BottleFrame, opts: { width?: number; height?: number } = {}) {
     const mk = (w: number, h: number): HTMLCanvasElement => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
     this.ink = new CanvasTexture(mk(opts.width ?? 4096, opts.height ?? 2048));
     this.ink.name = 'label.layers.ink';
     this.ink.colorSpace = SRGBColorSpace;
-    this.finish = new CanvasTexture(mk((opts.width ?? 4096) / 2, (opts.height ?? 2048) / 2));
-    this.finish.name = 'label.layers.finish';
-    this.finish.colorSpace = NoColorSpace;
-    this.finish.minFilter = NearestFilter;
-    this.finish.magFilter = NearestFilter;
-    this.finish.generateMipmaps = false;
+    // Le canevas couvre le rectangle des calques, quelles que soient ses proportions : une étiquette haute et étroite
+    // (CEDEA : 14 × 40 cm sur 4096 × 2048) a six fois plus de texels en largeur qu'en hauteur. Sans filtrage anisotrope,
+    // le mip suit la largeur et la hauteur tombe à quelques dizaines de texels : bords du logo en escalier.
+    this.ink.anisotropy = 16;
+    this.finish = makeFinishTexture((opts.width ?? 4096) / 2, (opts.height ?? 2048) / 2, 'label.layers.finish');
     this.measure = mk(8, 8).getContext('2d')!;
   }
 
@@ -322,6 +379,7 @@ export class LayerLabel {
    * `onFontLoaded` est appelé à leur arrivée.
    */
   draw(layers: readonly Layer[]): DecalLayout | null {
+    this.drawNumber++;
     const F = this.frame, mpv = F.metersPerV;
     const vis = layers.filter((l) => !l.hidden);
     for (const l of vis) if (l.kind === 'text') ensureFont(l)?.then((fresh) => { if (fresh) this.onFontLoaded?.(); });
@@ -348,7 +406,13 @@ export class LayerLabel {
     fc.setTransform(1, 0, 0, 1, 0, 0); fc.clearRect(0, 0, fin.width, fin.height);
     this.ink.needsUpdate = true; this.finish.needsUpdate = true;
     this.used = new Set(items.map((i) => i.l.finish));
-    if (!items.length) { this.layout = null; return null; }
+    if (items.some(({ l }) => hasFinishCenter(l))) {
+      this.centers ??= makeFinishTexture(fin.width, fin.height, 'label.layers.finishCenters');
+    } else if (this.centers) {
+      this.centers.dispose();
+      this.centers = null;
+    }
+    if (!items.length) { this.layout = null; this.masks.clear(); return null; }
     // Tour complet au plus (la couverture est repliée modulo 1 en u ; du < 1 pour le test d'appartenance).
     if (t1 - t0 > 359.5) { const m = (t0 + t1) / 2; t0 = m - 179.75; t1 = m + 179.75; }
     v0 = Math.max(0, v0); v1 = Math.min(1, v1);
@@ -356,31 +420,40 @@ export class LayerLabel {
     const u0 = F.frontU + t0 / 360;
     const rMid = profileAt(F, (v0 + v1) / 2).r;
     this.layout = { u0, v0, du, dv, widthM: Math.max(du * 2 * Math.PI * Math.max(rMid, MIN_RADIUS), 1e-3), heightM: dv * mpv };
-    const targets: Target[] = [{ ctx: ic, W: ink.width, H: ink.height, finish: false }, { ctx: fc, W: fin.width, H: fin.height, finish: true }];
+    const targets: Target[] = [{ ctx: ic, W: ink.width, H: ink.height, kind: 'ink' }, { ctx: fc, W: fin.width, H: fin.height, kind: 'finish' }];
+    if (this.centers) {
+      const c = this.centers.image as HTMLCanvasElement, ctx = c.getContext('2d')!;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, c.width, c.height);
+      targets.push({ ctx, W: c.width, H: c.height, kind: 'centers' });
+      this.centers.needsUpdate = true;
+    }
     for (const { l, e, vC, r } of items) {
+      const u = (l.turn - t0) / 360 / du, v = (vC - v0) / dv;
+      const finish = finishColor(l);
       for (const T of targets) {
-        const cx = ((l.turn - t0) / 360 / du) * T.W;
-        const cy = (1 - (vC - v0) / dv) * T.H;
+        if (T.kind === 'centers' && !hasFinishCenter(l)) continue;
+        const cx = u * T.W, cy = (1 - v) * T.H;
         const sy = T.H / (dv * mpv);                        // px par mètre, le long du profil
         const sx = T.W / (du * 2 * Math.PI * r);            // px par mètre, autour de l'axe (rayon au centre)
         T.ctx.setTransform(1, 0, 0, 1, cx, cy);
         T.ctx.scale(sx / sy, 1);
         T.ctx.rotate((-l.rot * Math.PI) / 180);
-        this.paint(T, l, e, sy);
+        const maskColor = T.kind === 'ink' ? undefined : T.kind === 'finish' ? finish : finishCenterColor(u, v, e);
+        this.paint(T, l, e, sy, maskColor);
       }
     }
+    for (const [key, mask] of this.masks) if (mask.draw !== this.drawNumber) this.masks.delete(key);
     return this.layout;
   }
 
   /** Dessin d'un calque dans le repère local (origine au centre, 1 m = `k` px, y vers le bas). */
-  private paint(T: Target, l: Layer, e: Extent, k: number): void {
+  private paint(T: Target, l: Layer, e: Extent, k: number, maskColor?: string): void {
     const ctx = T.ctx;
-    const code = FINISHES.indexOf(l.finish) * 40;
-    const fill = T.finish ? `rgb(${code},0,0)` : l.color;
+    const fill = maskColor ?? l.color;
     ctx.fillStyle = fill;
     ctx.strokeStyle = fill;
     // Finitions : tracé élargi de ~1,5 texel, pour que les bords lissés de l'encre lisent la finition de leur calque.
-    const grow = T.finish ? 3 : 0;
+    const grow = maskColor ? 3 : 0;
     if (l.kind === 'rule') {
       ctx.fillRect((-e.w / 2) * k - grow / 2, (-e.h / 2) * k - grow / 2, e.w * k + grow, e.h * k + grow);
       return;
@@ -400,7 +473,8 @@ export class LayerLabel {
       const img = this.images.get(l.image);
       if (!img) return;
       const w = e.w * k, h = e.h * k;
-      ctx.drawImage(T.finish ? this.maskOf(l.image, img, code) : img, -w / 2, -h / 2, w, h);
+      const tint = maskColor ?? (l.finish === 'emboss' ? l.color : undefined);
+      ctx.drawImage(tint ? this.maskOf(l.image, img, tint) : img, -w / 2, -h / 2, w, h);
       return;
     }
     // Texte
@@ -430,19 +504,19 @@ export class LayerLabel {
   }
 
   /** Masque d'une image pour la texture de finitions : sa couverture, remplie du code de finition. */
-  private maskOf(id: string, img: CanvasImageSource, code: number): HTMLCanvasElement {
-    const key = `${id}:${code}`;
+  private maskOf(id: string, img: CanvasImageSource, color: string): HTMLCanvasElement {
+    const key = `${id}:${color}`;
     const hit = this.masks.get(key);
-    if (hit) return hit;
+    if (hit?.image === img) { hit.draw = this.drawNumber; return hit.canvas; }
     const s = imageSize(img);
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.min(1024, s.w)); c.height = Math.max(1, Math.round((c.width * s.h) / Math.max(1, s.w)));
     const g = c.getContext('2d')!;
     g.drawImage(img, 0, 0, c.width, c.height);
     g.globalCompositeOperation = 'source-in';
-    g.fillStyle = `rgb(${code},0,0)`;
+    g.fillStyle = color;
     g.fillRect(0, 0, c.width, c.height);
-    this.masks.set(key, c);
+    this.masks.set(key, { canvas: c, image: img, draw: this.drawNumber });
     return c;
   }
 
@@ -515,5 +589,5 @@ export class LayerLabel {
     ];
   }
 
-  dispose(): void { this.ink.dispose(); this.finish.dispose(); }
+  dispose(): void { this.ink.dispose(); this.finish.dispose(); this.centers?.dispose(); }
 }

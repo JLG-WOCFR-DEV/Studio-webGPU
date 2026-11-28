@@ -1,5 +1,5 @@
 import {
-  OrthographicCamera, RenderTarget, HalfFloatType, FloatType, RGBAFormat, NearestFilter, LinearFilter, Scene, Mesh,
+  OrthographicCamera, RenderTarget, Vector2, HalfFloatType, FloatType, RGBAFormat, NearestFilter, LinearFilter, Scene, Mesh,
   InstancedBufferGeometry, BufferAttribute, StorageBufferAttribute, MeshBasicNodeMaterial, QuadMesh, NoBlending, AdditiveBlending,
   BackSide, FrontSide, DoubleSide, Color, Vector3, Matrix4, TSL,
   type WebGPURenderer, type DirectionalLight, type Object3D, type Material, type Node, type Texture, type ComputeNode,
@@ -33,9 +33,26 @@ export interface CausticsOptions {
   softness: number;
   /** Accumulation temporelle de la carte E (une direction du cône par update). Sans effet si softness = 0. */
   accumulate: boolean;
+  /**
+   * Spectre continu : à chaque update accumulé, les trois tracés tirent leur longueur d'onde dans leur tiers du spectre
+   * au lieu de trois indices fixes (rouge, moyen, bleu). Les franges deviennent un dégradé (rouge, jaune, blanc, cyan,
+   * bleu) au lieu de trois images décalées, pour le même nombre de tracés. Sans effet hors accumulation.
+   */
+  spectrum: boolean;
+  /** Facteur sur l'écart d'indice des caustiques (1 = celui du verre) ; > 1 : franges exagérées. [artistique] */
+  dispersionScale: number;
 }
 
-const DEFAULTS: CausticsOptions = { mapSize: 1024, gridSize: 384, extent: 2.5, center: new Vector3(0, 0.6, 0), maxRatio: 4000, dispersion: true, softness: 0.25, accumulate: true };
+const DEFAULTS: CausticsOptions = { mapSize: 1024, gridSize: 384, extent: 2.5, center: new Vector3(0, 0.6, 0), maxRatio: 4000, dispersion: true, softness: 0.25, accumulate: true, spectrum: false, dispersionScale: 1 };
+/** Tracés de la grille : (canal écrit rgb, indice k) ; les trois premiers sont rouge, moyen, bleu, le dernier sans dispersion. */
+const BANDS: readonly (readonly [number, number, number, number])[] = [[1, 0, 0, -1], [0, 1, 0, 0], [0, 0, 1, 1], [1, 1, 1, 0]];
+/** Nombre d'or conjugué : tirage de la longueur d'onde, indépendant des suites du cône et du décalage de grille. */
+const PHI = 0.6180339887498949;
+/**
+ * Poids rgb de la position κ ∈ [−1, 1] du spectre (−1 rouge, +1 bleu) : rouge et bleu en rampes sur leur moitié, vert en
+ * chapeau. Barycentres en κ : −2/3, 0, +2/3 ; d'où le facteur 1,5 sur l'indice, qui garde l'écart rouge-bleu des tracés fixes.
+ */
+const spectrumRGB = (q: number): [number, number, number] => [Math.max(-q, 0), 0.5 * (1 - Math.abs(q)), Math.max(q, 0)];
 
 /** Âge au-delà duquel la carte accumulée est considérée convergée. */
 const CONVERGED_AGE = 32;
@@ -121,6 +138,14 @@ export class CausticsManager {
   private readonly attDist = uniform(1).setGroup(renderGroup);
   private readonly attOn = uniform(0).setGroup(renderGroup);
   private readonly maxRatioU = uniform(40).setGroup(renderGroup);
+  /** Par tracé : indice k (−1 rouge … +1 bleu, hors de ces bornes en spectre continu) et poids rgb écrit dans la carte E. */
+  private readonly bandK = BANDS.map((b) => uniform(b[3]).setGroup(renderGroup));
+  private readonly bandRGB = BANDS.map((b) => uniform(new Vector3(b[0], b[1], b[2])).setGroup(renderGroup));
+  /**
+   * Décalage de la grille de rayons, en cases. Sans lui, le bord de l'ombre du verre suit les cases de la grille et forme
+   * des marches fixes ; décalé à chaque passe accumulée, il donne un bord lisse pour le même nombre de rayons.
+   */
+  private readonly gridShift = uniform(new Vector2()).setGroup(renderGroup);
   /** Rayons de la grille, partagés par les tracés successifs : (xy arrivée, xy départ) dans le repère de la lumière ; poids rgb. */
   private readonly rayPos: StorageBufferAttribute;
   private readonly rayW: StorageBufferAttribute;
@@ -209,20 +234,29 @@ export class CausticsManager {
       const clip = this.lightVP.mul(vec4(positionWorld, 1.0));
       const ndc = clip.xy;
       const tuv = vec2(ndc.x.mul(0.5).add(0.5), ndc.y.mul(0.5).add(0.5).oneMinus());
-      const inside = abs(ndc.x).lessThan(1.0).and(abs(ndc.y).lessThan(1.0));
+      // Une case de marge : la grille décalée (gridShift) laisse au bord de la carte une bande sans rayons.
+      const limit = float(1 - 2 / (this.options.gridSize - 1));
+      const inside = abs(ndc.x).lessThan(limit).and(abs(ndc.y).lessThan(limit));
       const eNode = texture(this.cur.texture, tuv);
       this.eTexNodes.push(eNode);
       const E = eNode.rgb;
-      const R = texture(this.receivers.texture, tuv);
-      // Le point doit être celui que la lumière voit en premier (sinon : pas de caustique, pas d'ombre ajoutée).
-      const visible = R.w.greaterThan(0.5).and(length(R.xyz.sub(positionWorld)).lessThan(this.extentU.mul(0.02)));
-      const on = inside.and(visible).and(this.enabledU.greaterThan(0.5));
+      // Le point doit être celui que la lumière voit en premier (sinon : pas de caustique, pas d'ombre ajoutée). Test moyenné
+      // sur 9 points : un seul, tout ou rien, laissait au bord les marches de la carte, étirées sur un sol à lumière rasante.
+      const receivers = texture(this.receivers.texture);
+      const step = 2 / this.options.mapSize;
+      const seenAt = (x: number, y: number): Node<'float'> => {
+        const R = receivers.sample(tuv.add(vec2(x * step, y * step)));
+        return select(R.w.greaterThan(0.5).and(length(R.xyz.sub(positionWorld)).lessThan(this.extentU.mul(0.02))), float(1), float(0));
+      };
+      const seen = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]
+        .reduce<Node<'float'>>((sum, [x, y]) => sum.add(seenAt(x!, y!)), float(0)).div(9);
+      const on = inside.and(this.enabledU.greaterThan(0.5));
       // Calculé HORS de la branche : normalWorld/normalView sont des variables partagées, initialisées à leur
       // premier usage. Lues d'abord dans le if, elles restaient nulles dans le else → éclairage noir.
       const dotNL = max(dot(normalWorld, this.lightDir.negate()), 0.0).toVar();
       // Même forme que le diffus direct de PhysicalLightingModel : irradiance × BRDF_Lambert (diffuse / π).
       const add = diffuseContribution.mul(this.lightColor).mul(dotNL).div(PI).mul(E.sub(1.0)).toVar();
-      return select(on, add, vec3(0.0));
+      return select(on, add.mul(seen), vec3(0.0));
     })();
   }
 
@@ -232,10 +266,9 @@ export class CausticsManager {
     const geo = new InstancedBufferGeometry();
     geo.setAttribute('position', new BufferAttribute(new Float32Array(18), 3));
     geo.instanceCount = (n - 1) * (n - 1);
-    const chans: [number, number, number, number][] = [[1, 0, 0, -1], [0, 1, 0, 0], [0, 0, 1, 1], [1, 1, 1, 0]];
-    for (const [r, g, b, k] of chans) {
-      this.rayPasses.push(this.rayPass(k));
-      const m = new Mesh(geo, this.splatMaterial(new Vector3(r, g, b)));
+    for (let i = 0; i < BANDS.length; i++) {
+      this.rayPasses.push(this.rayPass(this.bandK[i]!));
+      const m = new Mesh(geo, this.splatMaterial(this.bandRGB[i]!));
       m.frustumCulled = false;
       this.splatMeshes.push(m);
       this.splatScene.add(m);
@@ -244,9 +277,9 @@ export class CausticsManager {
 
   /**
    * Compute d'un tracé de grille, un rayon par sommet : entrée, sortie, récepteur, transmission → rayPos / rayW.
-   * k = −1/0/+1 : indice rouge/moyen/bleu (convention Khronos).
+   * k = −1/0/+1 : indice rouge/moyen/bleu (convention Khronos) ; uniforme du tracé, déplacé en spectre continu.
    */
-  private rayPass(k: number): ComputeNode {
+  private rayPass(k: Node<'float'>): ComputeNode {
     const n = this.options.gridSize;
     const L = this.lightDir;                                       // axe de la caméra de lumière (profondeur, cartes)
     const Li = this.lightInc;                                      // direction d'incidence des rayons (cône)
@@ -265,7 +298,7 @@ export class CausticsManager {
     const geo = (t: Texture, p: Node<'vec2'>): Node<'vec3'> => { const v = tex(t, p); return v.xyz.div(max(v.w, 1e-4)); };
     return Fn(() => {
       const id = instanceIndex;
-      const g = vec2(float(id.mod(n)), float(id.div(n))).div(n - 1).toVar();
+      const g = vec2(float(id.mod(n)), float(id.div(n))).add(this.gridShift).div(n - 1).toVar();
       const gt = vec2(g.x, g.y.oneMinus());                       // uv texture (lignes vers le bas)
       const oldXY = g.sub(0.5).mul(this.extentU.mul(2.0)).toVar();
       const F = tex(this.frontPos.texture, gt);
@@ -327,7 +360,7 @@ export class CausticsManager {
    * Matériau d'un tracé de grille (chan = canal écrit) : chaque sommet lit les trois rayons de son triangle, d'où un
    * rapport d'aires exact par triangle (aire de départ / aire d'arrivée) et l'élargissement des triangles trop petits.
    */
-  private splatMaterial(chan: Vector3): MeshBasicNodeMaterial {
+  private splatMaterial(chan: Node<'vec3'>): MeshBasicNodeMaterial {
     const n = this.options.gridSize;
     const pos = storage(this.rayPos, 'vec4', n * n).toReadOnly();
     const wts = storage(this.rayW, 'vec4', n * n).toReadOnly();
@@ -392,7 +425,7 @@ export class CausticsManager {
       return vec4(out.div(this.extentU), 0.5, 1.0);
     })();
 
-    m.colorNode = vW.mul(vRatio).mul(vec3(chan.x, chan.y, chan.z));
+    m.colorNode = vW.mul(vRatio).mul(chan);
     return m;
   }
 
@@ -427,11 +460,11 @@ export class CausticsManager {
     (this.attColor.value as Color).copy(u.attenuationColor.value as Color);
     this.attDist.value = u.attenuationDistance.value as number;
     this.attOn.value = u.attenuationEnabled.value as number;
-    this.dispersionU.value = o.dispersion ? (u.dispersion.value as number) : 0;
+    this.dispersionU.value = o.dispersion ? (u.dispersion.value as number) * o.dispersionScale : 0;
 
     // --- invalidation de l'accumulation -------------------------------------------------------------
     const sig: number[] = [dir.x, dir.y, dir.z, this.lightColor.value.r, this.lightColor.value.g, this.lightColor.value.b,
-      o.dispersion ? 1 : 0, o.softness, o.extent, o.center.x, o.center.y, o.center.z, o.maxRatio,
+      o.dispersion ? 1 : 0, o.spectrum ? 1 : 0, o.softness, o.extent, o.center.x, o.center.y, o.center.z, o.maxRatio,
       this.attColor.value.r, this.attColor.value.g, this.attColor.value.b, this.attDist.value as number, this.attOn.value as number, this.dispersionU.value as number];
     for (const m of this.sources) {
       m.updateWorldMatrix(true, false);
@@ -452,6 +485,17 @@ export class CausticsManager {
       const up = Math.abs(dir.y) > 0.99 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0);
       const tu = new Vector3().crossVectors(dir, up).normalize(), tv = new Vector3().crossVectors(dir, tu);
       inc.addScaledVector(tu, rad * Math.cos(phi)).addScaledVector(tv, rad * Math.sin(phi)).normalize();
+    }
+    // Même suite, axes croisés : la position dans la case ne dépend pas de la direction tirée dans le cône.
+    if (acc) { const n = this._age + 1; (this.gridShift.value as Vector2).set((0.25 + R2_B * n) % 1 - 0.5, (0.25 + R2_A * n) % 1 - 0.5); }
+    else (this.gridShift.value as Vector2).set(0, 0);
+    // Spectre : indices fixes, ou une position par tiers du spectre et par update (même décalage dans les trois tiers).
+    // Poids divisés par leur somme : les trois tracés d'une image font exactement (1, 1, 1), donc E = 1 hors du verre.
+    const q = [0, 1, 2].map((i) => (acc && o.spectrum ? -1 + (i + (0.5 + PHI * (this._age + 1)) % 1) * 2 / 3 : i - 1));
+    const rgb = q.map((v) => (acc && o.spectrum ? spectrumRGB(v) : BANDS[Math.round(v) + 1]!));
+    for (let i = 0; i < 3; i++) {
+      this.bandK[i]!.value = acc && o.spectrum ? 1.5 * q[i]! : q[i]!;
+      (this.bandRGB[i]!.value as Vector3).set(rgb[i]![0] / (rgb[0]![0] + rgb[1]![0] + rgb[2]![0]), rgb[i]![1] / (rgb[0]![1] + rgb[1]![1] + rgb[2]![1]), rgb[i]![2] / (rgb[0]![2] + rgb[1]![2] + rgb[2]![2]));
     }
 
     const prevTarget = r.getRenderTarget();

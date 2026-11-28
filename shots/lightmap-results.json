@@ -4,15 +4,15 @@
       "bakes": 1,
       "volumeUpdates": 1,
       "sampleUpdates": 8,
-      "totalMs": 625.4000000003725,
-      "unwrapMs": 23.5,
+      "totalMs": 1148,
+      "unwrapMs": 22.799999997019768,
       "backend": true,
       "meshes": 8,
       "uv": true
     },
     "comparison": {
-      "meanDelta": 0.010069936889016794,
-      "changed": 43573,
+      "meanDelta": 0.010378940012564676,
+      "changed": 44364,
       "bad": 0
     },
     "idle": {
@@ -20,30 +20,30 @@
         "bakes": 1,
         "volumeUpdates": 1,
         "sampleUpdates": 8,
-        "totalMs": 625.4000000003725,
-        "unwrapMs": 23.5
+        "totalMs": 1148,
+        "unwrapMs": 22.799999997019768
       },
       "after": {
         "bakes": 1,
         "volumeUpdates": 1,
         "sampleUpdates": 8,
-        "totalMs": 625.4000000003725,
-        "unwrapMs": 23.5
+        "totalMs": 1148,
+        "unwrapMs": 22.799999997019768
       }
     },
     "wall": {
       "bakes": 2,
       "volumeUpdates": 2,
       "sampleUpdates": 16,
-      "totalMs": 87.40000000037253,
-      "unwrapMs": 23.5
+      "totalMs": 95.60000000149012,
+      "unwrapMs": 22.799999997019768
     },
     "light": {
       "bakes": 3,
       "volumeUpdates": 3,
       "sampleUpdates": 24,
-      "totalMs": 66.90000000037253,
-      "unwrapMs": 23.5,
+      "totalMs": 53.899999998509884,
+      "unwrapMs": 22.799999997019768,
       "quality": "quick",
       "label": "Rapide",
       "resolution": 256,
@@ -54,8 +54,8 @@
       "bakes": 4,
       "volumeUpdates": 4,
       "sampleUpdates": 48,
-      "totalMs": 482.19999999925494,
-      "unwrapMs": 11,
+      "totalMs": 793.8000000044703,
+      "unwrapMs": 12.899999998509884,
       "quality": "balanced",
       "label": "Équilibré",
       "resolution": 512,
@@ -66,8 +66,8 @@
       "bakes": 5,
       "volumeUpdates": 5,
       "sampleUpdates": 96,
-      "totalMs": 682.2999999988824,
-      "unwrapMs": 10.800000000745058,
+      "totalMs": 1143,
+      "unwrapMs": 11.5,
       "quality": "fine",
       "label": "Fin",
       "resolution": 1024,
@@ -86,5 +86,7 @@
     "studioEntry": true
   },
   "errors": [],
-  "warnings": []
+  "warnings": [
+    "THREE.MeshPhysicalMaterial: The \"iridescenceThicknessRange\" property has been replaced by \"iridescenceThicknessMinimum\" and \"iridescenceThicknessMaximum\"."
+  ]
 }

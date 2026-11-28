@@ -8,8 +8,10 @@ const UP = new Vector3(0, 1, 0);
 const FOAM_EXPANSION = 1;
 /** Impacts faster than ~1.2 m/s (4.8 units/s) splash; at most this share of the packet leaves as a crown of droplets. */
 const SPLASH_SPEED = 4.8, SPLASH_SHARE = 0.05, MAX_SPLASHES = 160;
+/** Water drops in flight at most, and volume (units³) from which a landing one throws a crown of droplets. */
+const MAX_WATER = 200, CROWN_VOLUME = 2e-6;
 export type VolumeCell = { p: Vector3; weight: number };
-export type LiquidParcel = { p: Vector3; velocity: Vector3; volume: number; age: number; run: number };
+export type LiquidParcel = { p: Vector3; velocity: Vector3; volume: number; age: number; run: number; water?: boolean };
 export type AirSlug = { p: Vector3; radius: number; age: number };
 export type CrestParcel = LiquidParcel & { tangent: Vector3 };
 export type FoamPatch = { p: Vector3; age: number; radius: number };
@@ -17,6 +19,8 @@ export interface LiquidShape {
   cells: VolumeCell[]; mouth: Vector3; mouthRadius: number; bottom: number; top: number; radius: number;
   /** Scene geometry uses four units per metre in Studio, independent of photographic lens settings. */
   metersPerUnit: number; floorY: number; plinthRadius: number;
+  /** Floor around the plinth (default 0): a pedestal stands on a floor lower than the studio one. */
+  groundY?: number;
   bottle?: boolean;
   walls?: { y: number; radius: number }[];
 }
@@ -52,6 +56,10 @@ export class LiquidDynamics {
   glugs = 0;
   breaks = 0;
   pressureHead = 0;
+  /** Condensation in flight from the outside of the vessel: never part of the initial volume. */
+  condensed = 0;
+  /** A water drop reached the table or the floor. It stops being simulated there. */
+  onWaterLanded: ((at: Vector3, volume: number) => void) | null = null;
   /** Foam produced by an impact on the table: 0 (perfume, water) to ~1 (beer). */
   foaminess = 0;
   /** Time constant (s) of the foam draining on the table: ~20 s for a beer, a few seconds for a soda. */
@@ -76,7 +84,7 @@ export class LiquidDynamics {
     this.films = [
       new LiquidFilm({ y: shape.floorY, half: rim, n: 128, metersPerUnit: mpu, radius: rim, spills: true,
         edge: (x, z) => rim - 0.002 - Math.hypot(x, z) }),
-      new LiquidFilm({ y: 0, half: rim + 0.75, n: 192, metersPerUnit: mpu, radius: rim, spills: false,
+      new LiquidFilm({ y: shape.groundY ?? 0, half: rim + 0.75, n: 192, metersPerUnit: mpu, radius: rim, spills: false,
         edge: (x, z) => Math.hypot(x, z) - rim - 0.002 }),
     ];
     for (const c of shape.cells) this.origin.addScaledVector(c.p, c.weight / Math.max(this.capacity, 1e-12));
@@ -101,13 +109,25 @@ export class LiquidDynamics {
     for (const film of this.films) film.clear();
     this.spray.length = this.air.length = this.foam.length = 0;
     this.glugs = this.breaks = this.pressureHead = this.airTime = this.breakCooldown = this.splashCount = this.filmTicks = 0;
+    this.condensed = 0;
+  }
+  /** Drop of clear water leaving the outside of the vessel; it does not foam on impact. */
+  addDrip(p: Vector3, velocity: Vector3, volume: number): void {
+    if (this.splashes.length >= MAX_WATER) return;
+    this.splashes.push({ p, velocity, volume, age: 0, run: -1, water: true });
+    this.condensed += volume;
+  }
+  /** Level imposed from outside (a gush of foam emptied part of the bottle): the books start again from it. */
+  setLevel(fill: number): void {
+    const band = this.fillBand, volume = this.shape.cells.reduce((s, c) => s + c.weight * clamp((fill - c.p.y) / (2 * band) + 0.5, 0, 1), 0);
+    this.initialVolume += volume - this.volume; this.volume = volume; this.fill = fill;
   }
   get containedVolume(): number { return this.volume + this.spray.reduce((s, p) => s + p.volume, 0); }
   get ledger() {
     const airborne = this.parcels.reduce((s, p) => s + p.volume, 0) + this.splashes.reduce((s, p) => s + p.volume, 0);
     const deposited = this.films.reduce((s, f) => s + f.volume, 0);
     return { initial: this.initialVolume, inside: this.containedVolume, airborne, deposited,
-      error: this.containedVolume + airborne + deposited - this.initialVolume };
+      error: this.containedVolume + airborne + deposited - this.initialVolume - this.condensed };
   }
 
   wallRadius(y: number): number {
@@ -345,6 +365,18 @@ export class LiquidDynamics {
     }
   }
 
+  /** A water drop ends on the table: no shallow-water film for a few drops, only its small crown. */
+  private landWater(at: Vector3, p: LiquidParcel): void {
+    this.condensed -= p.volume;
+    this.onWaterLanded?.(at, p.volume);
+    if (p.volume < CROWN_VOLUME) return;
+    for (let i = 0; i < 3; i++) {
+      const h = (k: number) => { const x = Math.sin(++this.splashCount * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+      const a = h(1) * 2 * Math.PI, out = 0.5 + 0.7 * h(2);
+      this.addDrip(at.clone().setY(at.y + 0.002), new Vector3(Math.cos(a) * out, 0.7 + 0.8 * h(3), Math.sin(a) * out), p.volume * 0.03);
+    }
+  }
+
   private deposit(p: Vector3, volume: number, velocity: Vector3): void {
     // A drop landing on the very rim of the plinth runs onto its top, not past its edge.
     const radial = Math.hypot(p.x, p.z), rim = this.shape.plinthRadius - 0.02, onPlinth = p.y === this.shape.floorY;
@@ -382,16 +414,21 @@ export class LiquidDynamics {
       p.age += dt; p.p.addScaledVector(p.velocity, dt); p.p.y -= 0.5 * this.gravity * dt * dt; p.velocity.y -= this.gravity * dt;
       // Swept crossing of the plinth top; fast droplets cannot tunnel through the display surface.
       let impact: Vector3 | null = null;
-      for (const y of [this.shape.floorY, 0]) {
+      const ground = this.shape.groundY ?? 0;
+      for (const y of [this.shape.floorY, ground]) {
         if (before.y >= y && p.p.y <= y) {
           const t = (before.y - y) / Math.max(1e-12, before.y - p.p.y);
           const hit = before.clone().lerp(p.p, t); hit.y = y;
-          if (y === 0 || Math.hypot(hit.x, hit.z) <= this.shape.plinthRadius) { impact = hit; break; }
+          if (y === ground || Math.hypot(hit.x, hit.z) <= this.shape.plinthRadius) { impact = hit; break; }
         }
       }
       if (impact) {
-        if (splashing) this.splash(impact, p);
-        this.deposit(impact, p.volume, p.velocity); list.splice(i, 1);
+        if (p.water) this.landWater(impact, p);
+        else {
+          if (splashing) this.splash(impact, p);
+          this.deposit(impact, p.volume, p.velocity);
+        }
+        list.splice(i, 1);
       }
     }
   }

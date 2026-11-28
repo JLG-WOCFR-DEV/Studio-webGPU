@@ -29,10 +29,10 @@ try {
   }
   await page.goto(url);
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 120000 });
-  await page.click('#manipulate-btn');
-  assert.equal(await page.getAttribute('#manipulate-sound', 'aria-pressed'), 'false');
-  await page.click('#manipulate-sound');
-  assert.equal(await page.getAttribute('#manipulate-sound', 'aria-pressed'), 'true');
+  await page.evaluate(() => __studio.setHandling(true));
+  assert.equal(await page.evaluate(() => __studio.manipulation.soundEnabled), false);
+  await page.evaluate(() => __studio.manipulation.toggleSound());
+  assert.equal(await page.evaluate(() => __studio.manipulation.soundEnabled), true);
   result.audio = await page.evaluate(async () => {
     const { scheduleGlug } = await import('/shots/fluid-v3/audio.mjs');
     const ctx = new OfflineAudioContext(1, 24000, 48000); scheduleGlug(ctx, 0.008);
@@ -105,15 +105,16 @@ try {
     return { state: m.state, spray: m.interior.spray.count, foam: m.interior.foam.count, crests: m.interior.crestGeometry.drawRange.count };
   });
   assert.equal(result.settled.spray + result.settled.foam + result.settled.crests, 0); assert.equal(result.settled.state.remaining, 1);
-  await page.click('#manipulate-reset');
+  await page.evaluate(() => __studio.manipulation.reset());
   const reset = await page.evaluate(() => {
     const m = __studio.manipulation;
     return { state: m.state, instances: m.interior.air.count + m.interior.spray.count + m.interior.foam.count + m.interior.crestGeometry.drawRange.count, voices: m.audio.voices.size };
   });
   assert.equal(reset.instances + reset.voices + reset.state.glugs + reset.state.breaks, 0);
-  await page.click('#manipulate-sound');
-  assert.equal(await page.getAttribute('#manipulate-sound', 'aria-pressed'), 'false');
+  await page.evaluate(() => __studio.manipulation.toggleSound());
+  assert.equal(await page.evaluate(() => __studio.manipulation.soundEnabled), false);
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForFunction(() => __studio.renderer.domElement.getBoundingClientRect().width <= innerWidth);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: 'shots/fluid-v3/mobile.png' });
   await page.keyboard.press('Escape');

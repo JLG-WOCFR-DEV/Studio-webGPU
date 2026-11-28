@@ -1,23 +1,14 @@
 // Atelier isolé : la scène et le verre viennent de l'app ; le graphe de réflexion utilise les trois PR épinglées.
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, velocity, metalness, roughness, diffuseColor, screenUV, sample,
-  packNormalToRGB, unpackRGBToNormal, vec3, vec4, Fn, uniform, context, cameraWorldMatrix,
-  indirectSpecular, environmentSpecular, pmremTexture, reference } from 'three/tsl';
+import { screenUV, vec3, vec4 } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ReflectionProbe, ReflectionProbes } from 'three/addons/lighting/ReflectionProbes.js';
-import { reflectionProbesSpecular } from 'three/addons/tsl/lighting/ReflectionProbesNode.js';
-import { ssr } from 'three/addons/tsl/display/SSRNode.js';
-import { hiZ } from 'three/addons/tsl/display/HiZNode.js';
-import { screenSpaceGBuffer } from 'three/addons/tsl/display/ScreenSpaceGBufferNode.js';
-import { coverageDenoise } from 'three/addons/tsl/display/CoverageDenoiseNode.js';
-import { jointBilateralUpsample } from 'three/addons/tsl/display/JointBilateralUpsample.js';
-import { resolveSSRHitDistance } from 'three/addons/tsl/utils/SpecularHelpers.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { computeHaltonOffsets } from 'three/addons/tsl/utils/TAAUtils.js';
 import { buildBottleScene, STUDIO_DEFAULTS } from '../studio/assemble.js';
 import { IMAGE_FLAGS_OFF } from '../render/pipeline.js';
 import { glassJitterUV } from '../glass/uniforms.js';
 import { Panel } from '../lab/ui.js';
+import { createAdvancedReflections } from './reflections.js';
 
 const status = document.getElementById('status');
 try { await start(); } catch (error) {
@@ -58,7 +49,10 @@ async function start() {
   controls.target.set(0, 0.5, 0); controls.enableDamping = true; controls.update();
   const bs = buildBottleScene(renderer, scene, camera, { ssr: false,
     settings: { ...STUDIO_DEFAULTS, image: { ...IMAGE_FLAGS_OFF } } });
-  bs.setFrost(0); bs.setFog(0); bs.setShow(false, false);
+  const requestedFrost = Number(query.get('givre') ?? STUDIO_DEFAULTS.frost);
+  const surface = { frost: Number.isFinite(requestedFrost) ? Math.max(0, Math.min(1, requestedFrost)) : STUDIO_DEFAULTS.frost,
+    fog: query.get('buee') !== '0', drops: query.get('gouttes') !== '0', animate: true, time: 0 };
+  bs.setFrost(surface.frost); bs.setFog(STUDIO_DEFAULTS.fog); bs.setShow(surface.fog, surface.drops);
   bs.setLabelLayers(bs.classicLayers());
   // Deux surfaces témoins rendent lisible la différence entre reflets d'écran et décor capturé.
   const witnesses = new THREE.Group(); scene.add(witnesses);
@@ -67,74 +61,11 @@ async function start() {
       new THREE.MeshStandardNodeMaterial({ color, metalness: 1, roughness: level }));
     ball.position.set(x, bs.stage.socleTop + 0.22, 0); witnesses.add(ball);
   }
-  let surfaceId = 1;
-  scene.traverse(object => { if (object.isMesh) { object.userData.ssrSurfaceId = surfaceId++; object.userData.ssrReactive = 0; } });
   bs.simulate(0, camera, host.clientHeight);
   await bs.prepare();
-  const probes = new ReflectionProbes();
-  const probe = new ReflectionProbe(6, 4, 6);
-  probe.position.set(0, 1, 0); probe.blendDistance = 0.65;
-  probes.add(probe); scene.add(probes);
-  let busy = false, bakeCount = 0;
-  function bake() {
-    // Le verre dépend de captures écran : il ne doit pas être figé dans la cubemap du décor.
-    const visible = bs.root.visible, spheresVisible = witnesses.visible;
-    bs.root.visible = false; witnesses.visible = false;
-    try { probes.bake(renderer, scene, { resolution: 256 }); bakeCount++; }
-    finally { bs.root.visible = visible; witnesses.visible = spheresVisible; }
-  }
-  status.textContent = 'Capture des sondes locales…'; bake();
-  const enabled = uniform(1), localEnabled = uniform(1), denoiseEnabled = uniform(1);
-  // Le verre possède un environnement spécifique avec une boîte frontale : garder ce choix artistique.
-  const capture = q => Fn(builder => environmentSpecular(
-    pmremTexture(builder.material.envMap ?? scene.environment)
-  )(q))();
-  const localCapture = reflectionProbesSpecular(probes);
-  const local = q => Fn(builder => {
-    if (builder.material.envMap) return vec4(0);
-    const c = localCapture(q); return vec4(c.rgb, c.a.mul(localEnabled));
-  })();
-  const fallback = [local, capture];
-  const geometry = pass(scene, camera);
-  geometry.contextNode = context({ indirectSpecularNode: indirectSpecular([]) });
-  geometry.setMRT(mrt({ output: vec4(packNormalToRGB(normalView), roughness),
-    albedo: vec4(diffuseColor.rgb, metalness),
-    velocity: vec4(velocity, reference('userData.ssrSurfaceId', 'float'), reference('userData.ssrReactive', 'float')) }));
-  geometry.getTexture('albedo').type = THREE.UnsignedByteType;
-  const nr = geometry.getTextureNode(), albedo = geometry.getTextureNode('albedo');
-  const depth = geometry.getTextureNode('depth'), motion = geometry.getTextureNode('velocity');
-  const normal = sample(uv => unpackRGBToNormal(nr.sample(uv).rgb).normalize());
-  const source = pass(scene, camera);
-  source.contextNode = context({ indirectSpecularNode: indirectSpecular(fallback) });
-  source.setMRT(mrt({ output: vec4(output.rgb, 1) }));
-  const guides = screenSpaceGBuffer(depth, nr, albedo); guides.resolutionScale = 0.5;
-  const effectDepth = guides.getTextureNode(), effectNR = guides.getTextureNode('normal');
-  const effectNormal = guides.getViewNormalNode(), effectMotion = guides.resample(motion);
-  const hierarchy = hiZ(effectDepth);
-  const reflections = ssr(guides.resample(source.getTextureNode()), effectDepth, effectNormal, {
-    camera, stochastic: true, outputCoverage: true, hiZ: hierarchy, hiZTraversal: 'adaptive',
-    traceMaskNode: effectNR.a.lessThan(0.8), roughnessNode: effectNR.a,
-  });
-  reflections.maxDistance.value = 5; reflections.thickness.value = 0.03;
-  const denoiser = coverageDenoise(reflections.getTextureNode(), camera, {
-    depth: effectDepth, normal: effectNR, velocity: effectMotion,
-    surfaceId: sample(uv => effectMotion.sample(uv).z),
-    hitDistance: sample(uv => resolveSSRHitDistance(reflections.getHitNode().sample(uv).r, reflections.getTextureNode().sample(uv).a)),
-  });
-  const filtered = jointBilateralUpsample(denoiser.getTextureNode(), effectDepth, effectNormal, depth, normal, camera);
-  const screenReflection = ({ normal: queryNormal, viewDirection, direction, roughness: level }) => Fn(() => {
-    // Ne pas appliquer le lobe de la base au clearcoat, ni la géométrie d'un autre pixel (transparence).
-    const baseNormal = normal.sample(screenUV).transformDirection(cameraWorldMatrix);
-    const baseLevel = nr.sample(screenUV).a;
-    const baseDirection = baseLevel.pow4().mix(viewDirection.negate().reflect(baseNormal), baseNormal).normalize();
-    const matches = level.sub(baseLevel).abs().lessThan(0.01).and(queryNormal.dot(baseNormal).greaterThan(0.999))
-      .and(direction.dot(baseDirection).greaterThan(0.999));
-    const value = denoiseEnabled.mix(reflections.getTextureNode().sample(screenUV), filtered.sample(screenUV));
-    const fade = baseLevel.smoothstep(0.7, 0.8).oneMinus();
-    return vec4(value.rgb, value.a.mul(matches).mul(enabled).mul(fade));
-  })();
-  const beauty = pass(scene, camera);
-  beauty.contextNode = context({ indirectSpecularNode: indirectSpecular([screenReflection, ...fallback]) });
+  const advanced = createAdvancedReflections({ renderer, scene, camera, exclude: [bs.root, witnesses] });
+  const { probes, beauty, depth, motion, reflections, denoiser, filtered, enabled, localEnabled, denoiseEnabled } = advanced;
+  let busy = false;
   const temporal = traa(beauty, depth, motion, camera); temporal.useSubpixelCorrection = false;
   const pipeline = new THREE.RenderPipeline(renderer, temporal);
   let outputMode = 'image';
@@ -146,6 +77,13 @@ async function start() {
     temporal._historyRenderTarget.setSize(1, 1);
   }
   const panel = new Panel(document.getElementById('panel'));
+  const wetSec = panel.section('Surface du verre', 'Givre, buée et gouttes utilisent la même simulation que le Studio.');
+  panel.slider(wetSec, 'Givre', 0, 1, 0.01, () => surface.frost, v => { surface.frost = v; bs.setFrost(v); resetHistory(); }, v => `${Math.round(v * 100)} %`);
+  panel.toggle(wetSec, 'Buée et givre visibles', () => surface.fog, v => { surface.fog = v; bs.setShow(v, surface.drops); resetHistory(); });
+  panel.toggle(wetSec, 'Gouttes visibles', () => surface.drops, v => { surface.drops = v; bs.setShow(surface.fog, v); resetHistory(); });
+  panel.toggle(wetSec, 'Animer la condensation', () => surface.animate, v => { surface.animate = v; });
+  panel.button(wetSec, 'Avancer de 10 secondes', () => { advance(10); resetHistory(); });
+  panel.readout(wetSec, 'Temps simulé', () => `${surface.time.toFixed(1)} s`);
   const sec = panel.section('Reflets', 'les zones sans reflet d’écran utilisent les sondes, puis l’environnement global');
   panel.toggle(sec, 'Reflets d’écran avancés', () => !!enabled.value, v => { enabled.value = +v; resetHistory(); });
   panel.toggle(sec, 'Débruitage temporel et spatial', () => !!denoiseEnabled.value, v => { denoiseEnabled.value = +v; resetHistory(); });
@@ -163,18 +101,26 @@ async function start() {
   async function rebake() {
     if (busy) return;
     busy = true; panel.refreshAll();
-    try { bake(); resetHistory(); await renderer.backend.device.queue.onSubmittedWorkDone(); }
+    try { advanced.rebake(); resetHistory(); await renderer.backend.device.queue.onSubmittedWorkDone(); }
     finally { busy = false; panel.refreshAll(); }
   }
   panel.button(envSec, 'Recalculer la sonde', () => { void rebake().catch(e => { status.hidden = false; status.textContent = e.message; }); }, () => busy);
-  panel.readout(envSec, 'Captures', () => String(bakeCount));
+  panel.readout(envSec, 'Captures', () => String(advanced.bakeCount));
   panel.readout(envSec, 'Filtrage PMREM', () => 'Compute · actif');
   panel.refreshAll();
   const offsets = computeHaltonOffsets(32), size = new THREE.Vector2();
   let frameId = -1, disposed = false;
+  function advance(seconds) {
+    for (let remaining = Math.max(0, seconds); remaining > 1e-8;) {
+      const dt = Math.min(1 / 60, remaining);
+      bs.simulate(dt, camera, renderer.getDrawingBufferSize(size).y);
+      surface.time += dt; remaining -= dt;
+    }
+    panel.refreshAll();
+  }
   function render() {
     if (busy || disposed) return;
-    controls.update(); bs.simulate(0, camera, renderer.getDrawingBufferSize(size).y);
+    advanced.beforeRender(); controls.update(); bs.simulate(0, camera, renderer.getDrawingBufferSize(size).y);
     bs.scheduler.run(); bs.manager.capture(scene, camera);
     const frame = renderer._nodes.nodeFrame;
     if (frame.frameId === frameId) frame.frameId++;
@@ -184,7 +130,7 @@ async function start() {
       const offset = offsets[temporal._jitterIndex % offsets.length];
       glassJitterUV.value.set((0.5 - offset[0]) / size.x, (0.5 - offset[1]) / size.y);
     } else glassJitterUV.value.set(0, 0);
-    pipeline.render();
+    advanced.render(() => pipeline.render());
   }
   function resize() {
     if (disposed) return;
@@ -198,16 +144,22 @@ async function start() {
   for (let i = 0; i < 8; i++) { render(); await renderer.backend.device.queue.onSubmittedWorkDone(); }
   if (gpuErrors.length) throw new Error(gpuErrors[0]);
   status.hidden = true; document.documentElement.dataset.ready = '1';
-  if (!query.has('noloop')) renderer.setAnimationLoop(render);
+  let lastTime = performance.now();
+  if (!query.has('noloop')) renderer.setAnimationLoop(() => {
+    const now = performance.now(), dt = Math.min(0.05, (now - lastTime) / 1000); lastTime = now;
+    if (surface.animate && !busy && !document.hidden) advance(dt);
+    render();
+  });
   function dispose() {
     if (disposed) return; disposed = true;
     renderer.setAnimationLoop(null); window.removeEventListener('resize', resize); controls.dispose();
-    for (const n of [temporal, denoiser, reflections, hierarchy, guides, beauty, source, geometry, pipeline, probes]) n.dispose();
+    for (const n of [temporal, pipeline]) n.dispose();
+    advanced.dispose();
     for (const m of witnesses.children) { m.geometry.dispose(); m.material.dispose(); }
     bs.dispose(); renderer.dispose();
     THREE.PMREMGenerator.prototype._applyPMREMCompute = originalCompute;
   }
   window.addEventListener('pagehide', dispose, { once: true });
   window.__preview = { renderer, scene, camera, bs, probes, pmremStats, gpuErrors, reflections, denoiser, pipeline,
-    enabled, localEnabled, denoiseEnabled, temporal, render, rebake, setView, dispose };
+    enabled, localEnabled, denoiseEnabled, temporal, render, rebake, setView, dispose, advance, surface, controls, witnesses };
 }

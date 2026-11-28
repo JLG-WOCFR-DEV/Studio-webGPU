@@ -1,5 +1,5 @@
 import {
-  BufferAttribute, BufferGeometry, Color, CustomBlending, DstColorFactor, DynamicDrawUsage, Float32BufferAttribute,
+  BufferAttribute, BufferGeometry, Color, CustomBlending, DstColorFactor, Float32BufferAttribute,
   InstancedBufferAttribute, InstancedMesh, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, Object3D, OneFactor,
   Quaternion, SphereGeometry, SrcAlphaFactor, Vector3, ZeroFactor, type Material, type Scene, type Texture,
 } from 'three/webgpu';
@@ -107,8 +107,10 @@ class LiquidSheet {
     }
     for (const [name, array, size] of [['position', this.positions, 3], ['normal', this.normals, 3],
       ['spill', this.data, 4], ['spillShape', this.shape, 3]] as const)
-      this.geometry.setAttribute(name, new BufferAttribute(array, size).setUsage(DynamicDrawUsage));
-    this.geometry.setIndex(new BufferAttribute(this.index, 1).setUsage(DynamicDrawUsage));
+      this.geometry.setAttribute(name, new BufferAttribute(array, size));
+    // Pas de DynamicDrawUsage : le WebGPURenderer de three renvoie alors l'attribut entier au GPU à chaque rendu de scène,
+    // modifié ou non (mesuré : 80 Mo par image pour les deux grilles, flaques vides). needsUpdate suffit, avec ses plages.
+    this.geometry.setIndex(new BufferAttribute(this.index, 1));
     this.geometry.setDrawRange(0, 0);
   }
 
@@ -222,12 +224,13 @@ class LiquidSheet {
 export class LiquidSpill {
   private drops: InstancedMesh;
   private dropsLit: InstancedMesh;
-  private dropThickness = new InstancedBufferAttribute(new Float32Array(480), 1).setUsage(DynamicDrawUsage);
+  private dropThickness = new InstancedBufferAttribute(new Float32Array(480), 1);
   private tubePositions = new Float32Array(480 * 24 * 3);
   private tubeNormals = new Float32Array(480 * 24 * 3);
   private tubeThickness = new Float32Array(480 * 24);
   private tubeGeometry = new BufferGeometry();
   private sheets: LiquidSheet[] = [];
+  private meshes: Mesh[] = [];
   private poolFilter: Material;
   private poolLit: Material;
   private dummy = new Object3D();
@@ -309,9 +312,9 @@ export class LiquidSpill {
     this.drops = new InstancedMesh(sphere, jetFilter, 480);
     this.dropsLit = new InstancedMesh(sphere, jetLit, 480);
     this.dropsLit.instanceMatrix = this.drops.instanceMatrix;
-    this.tubeGeometry.setAttribute('position', new Float32BufferAttribute(this.tubePositions, 3).setUsage(DynamicDrawUsage));
-    this.tubeGeometry.setAttribute('normal', new Float32BufferAttribute(this.tubeNormals, 3).setUsage(DynamicDrawUsage));
-    this.tubeGeometry.setAttribute('thick', new Float32BufferAttribute(this.tubeThickness, 1).setUsage(DynamicDrawUsage));
+    this.tubeGeometry.setAttribute('position', new Float32BufferAttribute(this.tubePositions, 3));
+    this.tubeGeometry.setAttribute('normal', new Float32BufferAttribute(this.tubeNormals, 3));
+    this.tubeGeometry.setAttribute('thick', new Float32BufferAttribute(this.tubeThickness, 1));
     const indices: number[] = [];
     for (let i = 0; i < 480; i++) for (let j = 0; j < 12; j++) {
       const a = i * 24 + j, b = i * 24 + (j + 1) % 12;
@@ -326,7 +329,13 @@ export class LiquidSpill {
   }
   private add(mesh: Mesh): void {
     if (mesh instanceof InstancedMesh) mesh.count = 0;
+    mesh.visible = false;
+    this.meshes.push(mesh);
     mesh.frustumCulled = false; mesh.name = 'liquid-spill'; this.scene.add(mesh);
+  }
+  /** Mutracer can see the preallocated triangles even when the raster draw range is empty. */
+  private updateVisibility(): void {
+    for (const mesh of this.meshes) mesh.visible = mesh instanceof InstancedMesh ? mesh.count > 0 : mesh.geometry.drawRange.count > 0;
   }
   /** Plinth top and the floor around it, refined twice, created with the first pool. */
   private makeSheets(fluid: LiquidDynamics): void {
@@ -337,6 +346,7 @@ export class LiquidSpill {
     this.drops.count = this.dropsLit.count = 0;
     this.tubeGeometry.setDrawRange(0, 0);
     for (const sheet of this.sheets) sheet.clear();
+    this.updateVisibility();
   }
   /** `color`: transmittance after `distance` (units) of liquid, as for the medium in the glass. */
   update(fluid: LiquidDynamics, color: Color, distance: number, foamColor: Color): void {
@@ -408,5 +418,6 @@ export class LiquidSpill {
     this.dropThickness.needsUpdate = true;
     if (!this.sheets.length && fluid.films.some(f => f.active)) this.makeSheets(fluid);
     for (const sheet of this.sheets) sheet.update();
+    this.updateVisibility();
   }
 }

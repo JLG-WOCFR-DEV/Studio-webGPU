@@ -239,16 +239,28 @@ export class BackdropManager {
 
   dispose(): void { for (const g of [...this.groups]) this.removeGroup(g); }
 
+  /**
+   * Échelle de rendu de la passe qui lit les captures (1 = taille du canevas). Sous suréchantillonnage temporel, la scène
+   * est rendue plus petite que le canevas : les captures suivent, leurs échelles propres s'y multiplient. La taille de
+   * référence des flous (`backdropRefSize`) reste celle du canevas : l'aspect du verre ne dépend pas de cette échelle.
+   */
+  setRenderScale(scale: number): void {
+    if (scale === this.renderScale) return;
+    this.renderScale = scale;
+    this.size.set(0, 0);
+  }
+  private renderScale = 1;
+
   private ensureSizes(): void {
     const s = this.renderer.getDrawingBufferSize(this.tmp);
     if (s.x === this.size.x && s.y === this.size.y) return;
     this.size.copy(s);
-    const maxMip = this.options.maxMipLevels;
+    const maxMip = this.options.maxMipLevels, k = this.renderScale;
     for (const c of this.cleans.values()) {
-      c.levels = sizeTarget(c.target, Math.max(1, Math.round(s.x * c.scale)), Math.max(1, Math.round(s.y * c.scale)), maxMip);
+      c.levels = sizeTarget(c.target, Math.max(1, Math.round(s.x * c.scale * k)), Math.max(1, Math.round(s.y * c.scale * k)), maxMip);
     }
     for (const g of this.groups) {
-      const sb = g.options.backsideResolutionScale;
+      const sb = g.options.backsideResolutionScale * k;
       g.backsideLevels = sizeTarget(g.backsideTarget, Math.max(1, Math.round(s.x * sb)), Math.max(1, Math.round(s.y * sb)), maxMip);
       g.bindTextures(s);
     }

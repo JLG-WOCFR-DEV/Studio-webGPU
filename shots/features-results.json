@@ -1,7 +1,8 @@
 {
+  "page": "studio.html",
   "dirt": {
     "neutral": 0,
-    "gain": 2805.2470703125,
+    "gain": 2796.23828125,
     "alpha": 0,
     "finite": true
   },
@@ -9,24 +10,24 @@
     "values": [
       {
         "compression": "piz",
-        "size": 711376,
+        "size": 757926,
         "width": 800,
         "height": 500,
         "targetWidth": 800,
         "targetHeight": 500,
         "error": 0,
-        "peak": 2.80078125,
+        "peak": 2.8671875,
         "bad": 0
       },
       {
         "compression": "rle",
-        "size": 1083783,
+        "size": 1167131,
         "width": 800,
         "height": 500,
         "targetWidth": 800,
         "targetHeight": 500,
         "error": 0,
-        "peak": 2.80078125,
+        "peak": 2.8671875,
         "bad": 0
       }
     ],
@@ -77,19 +78,19 @@
   "traa": {
     "copies": [],
     "swaps": [
-      131,
-      130,
-      131,
-      130
+      146,
+      145,
+      146,
+      145
     ],
     "ids": [
-      130,
-      131
+      145,
+      146
     ]
   },
   "exportRace": {
     "rejected": true,
-    "peak": 2.798828125
+    "peak": 2.873046875
   },
   "errors": []
 }

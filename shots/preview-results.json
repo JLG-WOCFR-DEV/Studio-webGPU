@@ -1,8 +1,8 @@
 {
   "info": {
     "pmrem": {
-      "passes": 3,
-      "dispatches": 18
+      "passes": 4,
+      "dispatches": 24
     },
     "probes": 1,
     "cubeArray": true,
@@ -11,12 +11,12 @@
     "errors": [],
     "reflectionComparison": {
       "probes": {
-        "meanDelta": 0.014189339335790897,
+        "meanDelta": 0.00935710961223926,
         "peak": 182.75,
         "bad": 0
       },
       "ssr": {
-        "meanDelta": 0.001789071534748433,
+        "meanDelta": 0.0028600307209022155,
         "peak": 162.625,
         "bad": 0
       }

@@ -53,12 +53,14 @@ const BASE = { ior: 1.5, thickness: 0.5, dispersion: 0, transmission: 1, roughne
     const L = window.__lab; L.setMode('custom'); L.setScene('boule'); L.applyPreset('clair'); L.renderOnce();
     const c = (await L.shader(0, 'custom')).fragmentShader, n = (await L.shader(0, 'native')).fragmentShader;
     const count = (s, re) => (s.match(re) || []).length;
+    // Three's bicubic kernel uses vec4 weights. A scalar 1/6 also occurs in liquid ray integration.
+    const weights = /vec4<f32>\(\s*0\.1666/g;
     return {
-      custom: { textureDimensions: count(c, /textureDimensions/g), bicubicWeights: count(c, /0\.1666/g), glassLodSamples: count(c, /glassLod\s*\)/g), textures: count(c, /texture_2d</g) },
-      native: { textureDimensions: count(n, /textureDimensions/g), bicubicWeights: count(n, /0\.1666/g), textures: count(n, /texture_2d</g) },
+      custom: { textureDimensions: count(c, /textureDimensions/g), bicubicWeights: count(c, weights), glassLodSamples: count(c, /glassLod\s*\)/g), textures: count(c, /texture_2d</g) },
+      native: { textureDimensions: count(n, /textureDimensions/g), bicubicWeights: count(n, weights), textures: count(n, /texture_2d</g) },
     };
   });
-  rec('T1', 'WGSL custom sans chemin de transmission natif (bicubique/viewport)', r.custom.textureDimensions === 0 && r.custom.bicubicWeights === 0 && r.custom.glassLodSamples > 0 && r.native.textureDimensions > 0, r);
+  rec('T1', 'WGSL custom sans chemin de transmission natif (bicubique/viewport)', r.custom.textureDimensions === 0 && r.custom.bicubicWeights === 0 && r.custom.glassLodSamples > 0 && r.native.textureDimensions > 0 && r.native.bicubicWeights >= 4, r);
 }
 
 // ------------------------------------------------------------------ T2 copies de framebuffer
@@ -2356,7 +2358,7 @@ const canHelpers = () => {
 {
   // Capacités attendues (spécification du test, pas relue dans la page) : objets du lab et lunettes sans givre (main.ts) ;
   // eau minérale (CEDEA, capsule à vis) débouchée sans jet de mousse.
-  const SANS_GIVRE = new Set(['objets', 'lunettes', 'fruits']), SANS_MOUSSE = new Set(['eau']);
+  const SANS_GIVRE = new Set(['objets', 'lunettes']), SANS_MOUSSE = new Set(['eau']);
   const { browser, page, logs } = await open({ w: 480, h: 270, qs: C20_BASE, file: 'studio.html' });
   const { modeles, objets } = await page.evaluate(() => ({ modeles: window.__studio.models, objets: window.__studio.objects.map((o) => [o.id, o.category]) }));
   const scenes = [...modeles.map((m) => [`&modele=${m}`, 'bouteilles']), ['&decor=or', 'bouteilles'], ['&decor=salle', 'bouteilles'], ...objets.map(([id, c]) => [`&objet=${id}`, c])];
@@ -2400,7 +2402,7 @@ const canHelpers = () => {
           if (bin.charCodeAt(i) + bin.charCodeAt(i + 1) + bin.charCodeAt(i + 2) === 0) noirs++;
         }
         return { tiroirs, givre, givreCoupe, givreOk, miseAuPoint, mousse, boisson, couleurs: cols.size, noirsPct: +(100 * noirs / (bin.length / 4)).toFixed(2) };
-      // Interrupteur du givre partout sauf sur les objets du lab, les lunettes et les fruits (parfums : présent, coupé à l'ouverture).
+      // Interrupteur du givre partout sauf sur les objets du lab et les lunettes (fruits : buée de la peau ; parfums : présent, coupé à l'ouverture).
       }, !SANS_GIVRE.has(categorie));
     } catch (e) { r = { plantage: String(e.message ?? e).slice(0, 200) }; }
     const erreurs = logs.slice(n0).filter((l) => /pageerror|\[error\]/.test(l));
@@ -2410,7 +2412,7 @@ const canHelpers = () => {
   }
   await browser.close();
   const rates = parScene.filter((s) => !s.ok);
-  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab, les lunettes et les fruits (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
+  rec('S6', `Balayage Studio : ${parScene.length} scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab et les lunettes (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire`,
     rates.length === 0 && parScene.length >= 20, rates.length ? { echecs: rates, scenes: parScene.length } : { scenes: parScene.length, detail: parScene.map((s) => `${s.scene}:${s.couleurs}`) });
 }
 

@@ -222,6 +222,8 @@ export function createGlassUniforms() {
       foamColor: uniform(new Color(1.0, 0.77, 0.35)),
       foamDensity: uniform(GLASS_MEDIUM_DEFAULTS.foamDensity),
       foamAmbient: uniform(GLASS_MEDIUM_DEFAULTS.foamAmbient),
+      /** Lumière ambiante de la scène (setAmbientLight) : multiplie la lueur propre de la mousse, éteinte dans le noir. */
+      ambientLight: uniform(1),
       foamTopColor: uniform(new Color(1.0, 1.0, 1.0)),
       foamTopGain: uniform(GLASS_MEDIUM_DEFAULTS.foamTopGain),
       foamTopDensity: uniform(GLASS_MEDIUM_DEFAULTS.foamTopDensity),

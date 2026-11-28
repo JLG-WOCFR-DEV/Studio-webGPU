@@ -4,7 +4,7 @@
 //
 // 1. Recherche des bloqueurs : N taps (disque de Vogel tourné par IGN) dans un rayon = pénombre maximale ;
 //    profondeur moyenne des taps plus proches de la lumière que le récepteur.
-// 2. Filtrage PCF : N taps compare() dans le rayon de pénombre estimé (≥ 1 texel, ≤ rayon max).
+// 2. Filtrage PCF : N taps compare() dans le rayon de pénombre estimé (≥ rayon min, ≤ rayon max).
 // Les profondeurs d'une caméra orthographique sont linéaires dans [near, far] : la conversion en distance est
 // une simple multiplication par (far − near).
 import { Fn, float, vec2, ivec2, int, Loop, texture, textureLoad, reference, renderGroup, screenCoordinate, interleavedGradientNoise, uniform, If, max, min, tan, radians, select } from 'three/tsl';
@@ -20,9 +20,11 @@ export interface PCSSOptions {
   taps: number;
   /** Rayon de filtrage maximal, en texels. */
   maxRadiusTexels: number;
+  /** Rayon de filtrage minimal, en texels : en dessous, les marches de la carte restent visibles près des contacts. */
+  minRadiusTexels: number;
 }
 
-const DEFAULTS: PCSSOptions = { halfAngleDeg: 0.27, taps: 16, maxRadiusTexels: 24 };
+const DEFAULTS: PCSSOptions = { halfAngleDeg: 0.27, taps: 16, maxRadiusTexels: 24, minRadiusTexels: 2 };
 
 /** Disque de Vogel : point i de n, tourné de phi. */
 const vogel = (i: T, n: T, phi: T): T => {
@@ -78,7 +80,7 @@ export function installPCSS(light: DirectionalLight, opts: Partial<PCSSOptions> 
       const dBlocker = sum.div(cnt);
       // pénombre en texels, bornée
       const penumbraWorld = z.sub(dBlocker).mul(worldPerUnitDepth).mul(tanTheta);
-      const rTex = min(max(penumbraWorld.div(worldPerTexelX), 1.0), rMax);
+      const rTex = min(max(penumbraWorld.div(worldPerTexelX), o.minRadiusTexels), rMax);
       const r = rTex.mul(texel.x);
       // 2. PCF
       const acc = float(0).toVar();

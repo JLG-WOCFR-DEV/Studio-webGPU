@@ -51,8 +51,8 @@ export interface FoamParams {
 }
 
 /** Boissons (C22b). Le profil fixe ce que la secousse ne change pas : pression, tenue et texture de la mousse, jet ou débordement. */
-export type Drink = 'soda' | 'biere' | 'champagne';
-export const DRINK_IDS: readonly Drink[] = ['soda', 'biere', 'champagne'];
+export type Drink = 'soda' | 'biere' | 'champagne' | 'eau';
+export const DRINK_IDS: readonly Drink[] = ['soda', 'biere', 'champagne', 'eau'];
 
 /**
  * Profil d'une boisson. Valeurs rapportées (à 20 °C) :
@@ -106,6 +106,11 @@ export interface DrinkProfile {
 }
 
 export const DRINKS: Readonly<Record<Drink, DrinkProfile>> = {
+  eau: {
+    label: 'Eau minérale', bar: 2.5, corkSpeed: 0, jetShare: 0.15, tauJ: [0.1, 0.2], tauO: [0.3, 0.6], volume: 0.15, hold: 0.4,
+    filmV: 0.08, bubbleMM: 0.6, clump: [3, 9], mist: 0.15, loss: 0.05, wet: 1, color: '#ffffff', liquid: 1, liquidOpacity: 0.1,
+    plume: { color: [1, 1, 1], opacity: 0.03 },
+  },
   soda: {
     label: 'Soda', bar: 3.5, corkSpeed: 3, jetShare: 0.6, tauJ: [0.3, 0.7], tauO: [1, 2], volume: 1, hold: 2.5,
     filmV: 0.06, bubbleMM: 3, clump: [8, 30], mist: 1.3, loss: 0.4, wet: 0.85, color: '#ecd6bc', liquid: 0.6, liquidOpacity: 0.8,
@@ -258,23 +263,54 @@ function bubbleRelief(base: TslNode<'vec3'>, cellsPerUnit: TslNode<'float'>, see
 /**
  * Verre débouché. Le verre de bottle.ts est un volume plein, fermé sur l'axe au sommet : bouchon parti, on verrait un disque
  * de verre à la place de l'ouverture. Ici, même profil jusqu'à ce que le sommet passe sous le rayon de l'alésage, puis la
- * paroi intérieure du goulot (cylindre de rayon `boreR`, arêtes chanfreinées) jusqu'à `bottomY`, et un fond refermé sur
- * l'axe : en regardant dans le goulot, on voit ses parois et, au fond, le liquide (milieu composite sous ce fond).
+ * paroi intérieure (arêtes chanfreinées) et un fond refermé sur l'axe : en regardant dans le goulot, on voit ses parois et,
+ * au fond, le liquide (milieu composite sous ce fond).
+ * Paroi intérieure : l'alésage `boreR` au-dessus de `boreY` (la bague de verre reste pleine), puis le profil extérieur moins
+ * l'épaisseur `wall`, qui s'évase avec l'épaule comme dans une vraie bouteille (un cylindre droit jusqu'au liquide se voyait
+ * à travers l'épaule comme un tube planté dans le goulot). Avec `wall` > 0, la paroi descend jusqu'au fond de la bouteille et
+ * `userData.fitBottom(y)` replie les rangs sous `y` sur le fond : le fond suit la surface du liquide (jet, versement, curseur)
+ * au lieu de rester en l'air quand le niveau baisse.
  * UV : celles du verre d'origine sur la partie commune (la surface mouillée, construite sur le verre fermé, reste valable) ;
  * l'alésage reprend le v de l'arête de la lèvre.
  */
-export function openNeckGeometry(bottle: Bottle, boreR: number, bottomY: number): BufferGeometry {
+export function openNeckGeometry(bottle: Bottle, boreR: number, bottomY: number, wall = 0, boreY = Infinity): BufferGeometry {
   const prof = bottle.profile, N = prof.length, H = bottle.height, c = 0.004 * H;
   // Dernier point du profil encore hors de l'alésage (le sommet revient vers l'axe à hauteur constante).
   let k = N - 1;
   while (k > 0 && prof[k]!.x < boreR + c) k--;
   const yTop = prof[k]!.y;
+  // Plus bas fond possible : au-dessus du fond de la bouteille (piqûre comprise), qui précède le point le plus bas du profil.
+  let k0 = 0;
+  for (let j = 1; j < N; j++) if (prof[j]!.y < prof[k0]!.y) k0 = j;
+  let minY = 0.02 * H;
+  for (let j = 0; j <= k0; j++) minY = Math.max(minY, prof[j]!.y);
+  minY += 2 * c;
+  const inner: Vector2[] = [];
+  if (wall > 0) {
+    let lastY = yTop - c;
+    for (let j = k; j > k0; j--) {
+      const p = prof[j]!;
+      if (p.y >= lastY - 0.25 * c) continue;
+      if (p.y <= minY + c) break;
+      inner.push(new Vector2(p.y >= boreY ? boreR : Math.max(boreR, p.x - wall), p.y)); lastY = p.y;
+    }
+  }
+  /** Rayon de la paroi intérieure à la hauteur y (interpolé entre les rangs). */
+  const innerAt = (y: number): number => {
+    for (let j = 1; j < inner.length; j++) if (inner[j]!.y <= y) {
+      const a = inner[j]!, b = inner[j - 1]!; return a.x + (b.x - a.x) * ((y - a.y) / Math.max(b.y - a.y, 1e-9));
+    }
+    return inner.length ? inner[inner.length - 1]!.x : boreR;
+  };
+  const yLow = wall > 0 ? minY : bottomY;
+  const rLow = wall > 0 ? innerAt(yLow + c) : boreR;
+  const lip = [new Vector2(boreR + 0.3 * c, yTop - 0.2 * c), new Vector2(boreR, yTop - c)];
   const pts = [
-    ...prof.slice(0, k + 1).map((p) => p.clone()),
-    new Vector2(boreR + 0.3 * c, yTop - 0.2 * c), new Vector2(boreR, yTop - c),
-    new Vector2(boreR, bottomY + c), new Vector2(boreR - c, bottomY), new Vector2(0, bottomY),
+    ...prof.slice(0, k + 1).map((p) => p.clone()), ...lip, ...inner,
+    new Vector2(rLow, yLow + c), new Vector2(rLow - c, yLow), new Vector2(0, yLow),
   ];
   const segments = (bottle.glass as LatheGeometry).parameters?.segments ?? 128;
+  // Normales calculées sur la paroi entière (aucun rang replié) ; le repliement ne déplace que des positions.
   const geo = new LatheGeometry(pts, segments);
   geo.name = 'bouteille-verre-debouchee';
   const uv = geo.attributes.uv as BufferAttribute, n = pts.length;
@@ -283,18 +319,44 @@ export function openNeckGeometry(bottle: Bottle, boreR: number, bottomY: number)
   for (let i = 0; i <= segments; i++) for (let j = 0; j < n; j++) { uv.setY(i * n + j, Math.min(j, k) / (N - 1)); dry[i * n + j] = j <= k ? 1 : 0; }
   uv.needsUpdate = true;
   geo.setAttribute('aWet', new BufferAttribute(dry, 1));
+  if (wall > 0) {
+    const pos = geo.attributes.position as BufferAttribute, first = k + 1 + lip.length;
+    const sin = Float32Array.from({ length: segments + 1 }, (_, i) => Math.sin((i / segments) * 2 * Math.PI));
+    const cos = Float32Array.from({ length: segments + 1 }, (_, i) => Math.cos((i / segments) * 2 * Math.PI));
+    const setRow = (j: number, r: number, y: number): void => {
+      for (let i = 0; i <= segments; i++) pos.setXYZ(i * n + j, r * sin[i]!, y, r * cos[i]!);
+    };
+    let fitted = NaN;
+    geo.userData.fitBottom = (y: number): void => {
+      const b = Math.min(Math.max(y, minY), yTop - 3 * c);
+      if (Math.abs(b - fitted) < 1e-5) return;
+      fitted = b;
+      const rB = innerAt(b + c);
+      for (let j = 0; j < inner.length; j++) {
+        const p = inner[j]!;
+        if (p.y > b + c) setRow(first + j, p.x, p.y); else setRow(first + j, rB, b + c);
+      }
+      setRow(n - 3, rB, b + c); setRow(n - 2, rB - c, b); setRow(n - 1, 0, b);
+      pos.needsUpdate = true;
+    };
+    geo.userData.fitBottom(bottomY);
+  }
   return geo;
 }
 
 export class FoamGusher {
   /** Paquets, bouffée et bouchon (à ajouter à la scène, au repère du monde). */
   readonly group = new Group();
+  /** Lumière ambiante de la scène (1 : réglage d'origine, 0 : aucune), comme `GlassMaterial.setAmbientLight`. */
+  setAmbientLight(v: number): void { this.ambientU.value = Math.max(0, v); }
   readonly mesh: InstancedMesh;
   /** Liquide : gouttes, filets et flaques (matière transparente teintée par la boisson). */
   readonly liquidMesh: InstancedMesh;
   /** Couleur du liquide (uniform), mince épaisseur : voir setLiquidColor. */
   readonly liquidColor = new Color(0.6, 0.3, 0.1);
   private readonly liquidOpacityU = uniform(0.6);
+  /** Lumière ambiante de la scène (setAmbientLight) : la lueur propre des paquets et des gouttes la suit. */
+  private readonly ambientU = uniform(1);
   private readonly liqAttr: InstancedBufferAttribute;
   readonly material: MeshPhysicalNodeMaterial;
   readonly params: FoamParams = { ...FOAM_DEFAULTS };
@@ -315,8 +377,11 @@ export class FoamGusher {
   private readonly rTop: number;
   private readonly rBore: number;
   private readonly socleR: number;
+  private socleX = 0;
+  private socleZ = 0;
   private readonly azimuth: number;
-  private readonly fill0: number;
+  /** Niveau au repos (haut de la bande de mousse, m au-dessus de la base) : point de départ du jet et du rebouchage. */
+  private fill0: number;
   private readonly foam0: number;
   /** Profil extérieur tabulé : hauteurs croissantes (repère de la bouteille), rayons, v du verre (UV). */
   private readonly ys: number[] = [];
@@ -337,6 +402,7 @@ export class FoamGusher {
 
   // ---------------------------------------------------------------- débouchage
   private popped = false;
+  private shakeAtPop = 0;
   private T = 0;
   private acc = { jet: 0, over: 0, mist: 0, liq: 0 };
   private plan = { jet: 0, over: 0, mist: 0, liq: 0, tauJ: 0.5, tauO: 2, v0: 0 };
@@ -396,7 +462,7 @@ export class FoamGusher {
     const wall = 3 * MM * this.scale;
     this.rBore = Math.max(0.4 * this.rTop, this.radiusAt(this.top - 0.03 * this.H) - wall);
     // Fond de l'alésage : la surface de la mousse au repos (le liquide est dessous), au moins 2 % de H sous la lèvre.
-    this.openGlass = openNeckGeometry(bottle, this.rBore, Math.min(this.top - 0.02 * this.H, this.fill0 + 0.005 * this.H));
+    this.openGlass = openNeckGeometry(bottle, this.rBore, Math.min(this.top - 0.02 * this.H, this.fill0 + 0.005 * this.H), wall, this.top - 0.03 * this.H);
 
     // ---------------------------------------------------------------- paquets
     const max = opts.maxParticles ?? 5000;
@@ -486,7 +552,7 @@ export class FoamGusher {
     return (this.radiusAt(yb + e) - this.radiusAt(yb - e)) / (2 * e);
   }
 
-  private floorAt(x: number, z: number): number { return Math.hypot(x, z) < this.socleR ? this.baseY : 0; }
+  private floorAt(x: number, z: number): number { return Math.hypot(x + this.socleX, z + this.socleZ) < this.socleR ? this.baseY : 0; }
 
   // ================================================================ matériaux
   private buildFoamMaterial(): MeshPhysicalNodeMaterial {
@@ -510,8 +576,9 @@ export class FoamGusher {
     m.roughnessNode = mix(float(0.32), float(0.6), relief.crease).mul(mix(float(1), float(0.55), wet));
     m.normalNode = relief.normal;
     m.sheenNode = tint;
-    // Diffusion multiple dans la mousse (fausse, constante) : les creux ne tombent pas au noir.
-    m.emissiveNode = tint.mul(0.1);
+    // Diffusion multiple dans la mousse (fausse) : les creux ne tombent pas au noir. En proportion de la lumière ambiante :
+    // dans le noir, la mousse ne brille plus d'elle-même.
+    m.emissiveNode = tint.mul(0.1).mul(this.ambientU);
     // Bord doux des paquets aplatis (film, sol ; aF.w = 1) : l'axe x de la géométrie est la normale de la surface, le bord
     // est donc à |yz| → 1. Opacité tramée (alphaHash), que la TRAA moyenne en un fondu : les nappes n'ont plus de bord net.
     m.alphaHash = true;
@@ -541,7 +608,7 @@ export class FoamGusher {
     m.opacityNode = mix(this.liquidOpacityU, float(1), fres.mul(float(1).sub(aL.x.mul(0.85)))).mul(rim);
     m.specularIntensityNode = mix(float(1), float(0.35), aL.x);
     // Lumière transmise (fausse) : la goutte s'éclaire de sa couleur au lieu de virer au noir à l'ombre.
-    m.emissiveNode = tint.mul(mix(float(0.1), float(0.03), aL.x));
+    m.emissiveNode = tint.mul(mix(float(0.1), float(0.03), aL.x)).mul(this.ambientU);
     return m;
   }
 
@@ -610,18 +677,50 @@ export class FoamGusher {
     return this.popped && (!this.settled || this.mesh.count > 0 || this.corkState.flying || this.puffs.length > 0);
   }
 
+  /** Vrai pendant le jet : le niveau du liquide suit la mousse qui sort. */
+  get gushing(): boolean { return this.popped && !this.settled; }
+
+  /** Bouteille posée ailleurs sur le socle : position (x, z) de son axe, le centre du socle n'est plus sur cet axe. */
+  setBase(x: number, z: number): void { this.socleX = x; this.socleZ = z; }
+
+  /** Arrête le jet : le niveau rejoint tout de suite sa valeur finale. La mousse déjà partie finit sa course. */
+  settle(): void {
+    if (!this.gushing) return;
+    this.plan.jet = this.plan.over = this.plan.liq = 0;
+    this.updateMedium();
+  }
+
+  /** Préchauffage : une instance vide, pour que le premier débouchage ne compile rien (voir ObjectManipulation.warm). */
+  warm(on: boolean): void { this.mesh.count = this.liquidMesh.count = this.puffMesh.count = on ? 1 : 0; }
+
+  /** La bouteille est soulevée : ce qui coulait sur le verre s'en détache et retombe. */
+  releaseFilm(): void {
+    for (const p of this.pool) if (p.state === FILM) {
+      const rho = this.radiusAt(p.yb) + 0.6 * p.r;
+      p.state = AIR; p.vx = p.vy = p.vz = 0;
+      p.x = rho * Math.sin(p.phi); p.z = rho * Math.cos(p.phi); p.y = this.baseY + p.yb;
+    }
+  }
+
   /** Temps depuis le débouchage (s), −1 avant. */
   get time(): number { return this.popped ? this.T : -1; }
 
-  /** Débouche : le bouchon part, le jet commence. Sans effet si déjà débouchée. */
-  pop(): void {
+  /** Débouche : le bouchon part, le jet commence. `shake` : secousses reçues (0–1), réglage du panneau par défaut. Sans effet si déjà débouchée. */
+  /**
+   * Niveau au repos choisi par la page (curseur de remplissage) : le jet part de là, et le rebouchage y revient. Sans lui,
+   * le débouchage remontait le liquide au niveau d'origine de la bouteille. Ignoré une fois débouchée.
+   */
+  setRestFill(h: number): void { if (!this.popped && Number.isFinite(h)) this.fill0 = Math.min(this.top - 0.02 * this.H, Math.max(0.02 * this.H, h)); }
+
+  pop(shake = this.params.shake): void {
     if (this.popped) return;
+    this.shakeAtPop = shake;
     this.popped = true;
     this.settled = false;
     this.T = 0;
     this.emitted = 0;
     this.acc = { jet: 0, over: 0, mist: 0, liq: 0 };
-    const P = this.params, sh = Math.min(1, Math.max(0, P.shake)), pr = Math.min(1, Math.max(0, P.pressure));
+    const P = this.params, sh = Math.min(1, Math.max(0, shake)), pr = Math.min(1, Math.max(0, P.pressure));
     const D = this.profile, k = pr * D.volume * (0.25 + 0.75 * sh) * Math.min(8, 1 / Math.max(0.35, P.size) ** 3);
     this.plan = {
       jet: N_FOAM * D.jetShare * k, over: N_FOAM * (1 - D.jetShare) * k, mist: N_MIST * pr * D.mist,
@@ -1117,7 +1216,7 @@ export class FoamGusher {
     const liq0 = this.fill0 - this.foam0;
     // Le liquide baisse au fur et à mesure que la mousse sort (le volume sorti est du liquide moussé) : fraction `loss`
     // de la colonne de liquide au-dessus du fond, à pleine secousse et pleine pression.
-    const lost = this.profile.loss * Math.min(1, this.params.shake) * this.params.pressure * out;
+    const lost = this.profile.loss * Math.min(1, this.shakeAtPop) * this.params.pressure * out;
     const liq = liq0 - lost * Math.max(0, liq0 - 0.03 * this.H);
     const rise = smooth(0, 0.15, T);
     const gush = Math.min(1, 1.6 * Math.max(Math.exp(-T / (1.2 * P.tauO)), Math.exp(-T / P.tauJ)));

@@ -1,9 +1,13 @@
 node_modules/
 .cache/
 dist/
+# three r188dev construit par npm run three:dev (commit épinglé dans tools/three-version.mjs).
+vendor/three-r188/
 shots/dbg-*
 .claude/
 assets/references/
+# Cornell Box 2026 : 97 Mo de glTF et images de référence, récupérés par tools/fetch-cornell.mjs.
+assets/cornell-box-2026/
 # Sources Blender et exports complets : non chargés par les pages, trop lourds pour GitHub (cocktails.glb > 100 Mo).
 assets/**/*.blend
 assets/**/*.blend1

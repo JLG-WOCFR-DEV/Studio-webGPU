@@ -2,7 +2,7 @@ import http from 'node:http'; import fs from 'node:fs'; import path from 'node:p
 const root = path.resolve(process.argv[2] || '.'); const port = +(process.argv[3] || process.env.PORT || 5173);
 // Boucle locale par défaut ; HOST=0.0.0.0 pour l'ouvrir au réseau local (téléphone).
 const host = process.env.HOST || '127.0.0.1';
-const types = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.json':'application/json', '.png':'image/png', '.jpg':'image/jpeg', '.svg':'image/svg+xml', '.hdr':'application/octet-stream' };
+const types = { '.html':'text/html', '.js':'text/javascript', '.mjs':'text/javascript', '.json':'application/json', '.png':'image/png', '.jpg':'image/jpeg', '.webp':'image/webp', '.svg':'image/svg+xml', '.hdr':'application/octet-stream' };
 http.createServer((req, res) => {
   const fail = (code) => { res.writeHead(code); res.end(String(code)); };
   let p; try { p = decodeURIComponent(req.url.split('?')[0]); } catch { return fail(400); }

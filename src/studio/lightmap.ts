@@ -1,10 +1,11 @@
 import {
-  Box3, DirectionalLight, Mesh, MeshStandardNodeMaterial, PerspectiveCamera, Scene, SpotLight, Vector3,
+  Box3, DirectionalLight, Mesh, MeshStandardNodeMaterial, Scene, SpotLight, Vector3,
   type BufferGeometry, type Texture, type WebGPURenderer,
 } from 'three/webgpu';
 import { LightMapper } from 'three/addons/lighting/LightMapper.js';
 import { VXGIVolume } from 'three/addons/lighting/vxgi/VXGIVolume.js';
-import { vxgiIrradiance } from 'three/addons/lighting/vxgi/VXGIIrradiance.js';
+// Retiré de three r188 (PR #35302) : copie r187 conservée, voir vendor/r187/README.md.
+import { vxgiIrradiance } from '../../vendor/r187/VXGIIrradiance.js';
 import { unwrapUVs } from 'three/addons/utils/unwrapUVs.js';
 import type { BottleScene } from './assemble.js';
 
@@ -31,8 +32,11 @@ export class StudioLightmap {
   ready = false;
   error = '';
   quality: LightmapQuality = 'balanced';
+  /** Rien à calculer : inactif, ou cuisson faite et à jour (la page peut se mettre en veille). */
+  get settled(): boolean { return !this.active || (!this.dirty && !this.busy); }
   progress = 0;
   gain = 1;
+  enabled = true;
   stats = { bakes: 0, cancelled: 0, samples: 0, milliseconds: 0, receivers: 0 };
   private originals: Original[] = [];
   private installed: Bake | null = null;
@@ -50,7 +54,7 @@ export class StudioLightmap {
     if (!this.active) return 'Temps réel classique';
     if (this.busy) return `Calcul des rebonds · ${Math.round(this.progress * 100)} %`;
     if (this.dirty) return 'Décor modifié · recalcul en attente';
-    return this.ready ? `Prêt · ${(this.stats.milliseconds / 1000).toFixed(2)} s · ${this.stats.receivers} surfaces` : 'Préparation…';
+    return this.ready ? this.enabled ? `Prêt · ${(this.stats.milliseconds / 1000).toFixed(2)} s · ${this.stats.receivers} surfaces` : 'Comparaison · sans lightmaps' : 'Préparation…';
   }
 
   private receivers(): Receiver[] {
@@ -60,6 +64,7 @@ export class StudioLightmap {
       const material = object.material as MeshStandardNodeMaterial & { transmission?: number };
       if (!material.isMeshStandardNodeMaterial || material.transparent || (material.transmission ?? 0) > 0) return;
       if ('isInstancedMesh' in object || 'isSkinnedMesh' in object || 'isBatchedMesh' in object) return;
+      if (object.userData.dynamicLightmap) return;
       meshes.push(object as Receiver);
     });
     return meshes;
@@ -106,7 +111,7 @@ export class StudioLightmap {
     if (!active) {
       this.dirty = false; this.ready = false; this.restore(); this.changed();
       await this.job;
-      this.release(this.installed); this.installed = null; this.originals = [];
+      if (!this.active) { this.release(this.installed); this.installed = null; this.originals = []; }
       return;
     }
     this.signature = this.fingerprint(); this.dirty = true;
@@ -120,13 +125,20 @@ export class StudioLightmap {
 
   setGain(gain: number): void {
     this.gain = Math.max(0, Math.min(2, gain));
-    if (this.active && this.ready) for (const s of this.installed?.surfaces ?? []) s.original.mesh.material.lightMapIntensity = this.gain;
+    this.setEnabled(this.enabled);
+  }
+
+  /** Comparaison immédiate : conserver les atlas et l'intensité choisie. */
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (this.active && this.ready) for (const s of this.installed?.surfaces ?? []) s.original.mesh.material.lightMapIntensity = this.enabled ? this.gain : 0;
     this.changed();
   }
 
   async rebake(): Promise<void> {
     if (!this.active || this.disposed) return;
     if (this.job) { await this.job; if (this.active && this.dirty) return this.rebake(); return; }
+    this.signature = this.fingerprint();
     this.dirty = false; this.busy = true; this.progress = 0; this.error = '';
     const revision = this.revision;
     const execute = async (): Promise<void> => {
@@ -157,7 +169,7 @@ export class StudioLightmap {
           const mesh = s.original.mesh;
           mesh.geometry = s.proxy.geometry;
           mesh.material.lightMap = s.mapper.texture;
-          mesh.material.lightMapIntensity = this.gain;
+          mesh.material.lightMapIntensity = this.enabled ? this.gain : 0;
           mesh.material.needsUpdate = true;
         }
         this.ready = true; this.stats.bakes++; this.stats.receivers = this.installed.surfaces.length;

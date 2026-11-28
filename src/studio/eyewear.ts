@@ -4,7 +4,19 @@ import { BufferGeometry, Float32BufferAttribute, CatmullRomCurve3, Vector2, Vect
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { StudioObject, StudioCap } from './objects.js';
-import { EYEWEAR_MARKS } from './eyewear-marks.generated.js';
+import type { EYEWEAR_MARKS as MARKS_TYPE } from './eyewear-marks.generated.js';
+
+// Lettrages des branches (≈ 1 Mo de sommets) : hors du bundle, lus à la demande (dist/data/eyewear-marks.json, écrit par
+// tools/build.mjs depuis le module généré) avant la première paire. Les outils Node les fournissent par provideEyewearMarks.
+type Marks = typeof MARKS_TYPE;
+let EYEWEAR_MARKS: Marks | null = null;
+export async function prepareEyewearMarks(url = 'data/eyewear-marks.json'): Promise<void> {
+  if (EYEWEAR_MARKS) return;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`lunettes : lettrages introuvables (${res.status})`);
+  EYEWEAR_MARKS = await res.json() as Marks;
+}
+export function provideEyewearMarks(marks: Marks): void { EYEWEAR_MARKS = marks; }
 
 export const EYEWEAR = [
   { id: 'maui-hookipa-ultra-g', label: 'Ho’okipa Ultra G · B336-02A', sku: 'B336-02A', w: 65, h: 41, bridge: 15, temple: 130, radius: 102, frame: '#161a20', kind: 'ultra', lens: 'blue' },
@@ -95,7 +107,8 @@ function flatRim(boundary:Vector3[],cx:number,cy:number,full:boolean):BufferGeom
   for(let j=0;j<count;j++)for(let k=0;k<8;k++){const a=j*8+k,b=((j+1)%count)*8+k,c=((j+1)%count)*8+(k+1)%8,d=j*8+(k+1)%8;idx.push(a,b,c,a,c,d);}
   const g=new BufferGeometry();g.setAttribute('position',new Float32BufferAttribute(pos,3));g.setAttribute('uv',new Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
 }
-function lettering(kind:keyof typeof EYEWEAR_MARKS,width:number,map:(x:number,y:number,z:number)=>Vector3){
+function lettering(kind:keyof Marks,width:number,map:(x:number,y:number,z:number)=>Vector3){
+  if(!EYEWEAR_MARKS)throw new Error('lunettes : lettrages non chargés (prepareEyewearMarks)');
   const data=EYEWEAR_MARKS[kind],p:number[]=[];
   for(let i=0;i<data.position.length;i+=3)p.push(...map(data.position[i]!*width,data.position[i+1]!*width,data.position[i+2]!*width).toArray());
   const g=new BufferGeometry();g.setAttribute('position',new Float32BufferAttribute(p,3));g.setAttribute('uv',new Float32BufferAttribute(new Array(p.length/3*2).fill(0),2));g.setIndex(data.index);g.computeVertexNormals();return g;

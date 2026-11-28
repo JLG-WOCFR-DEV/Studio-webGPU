@@ -4,6 +4,10 @@
 // Décalque (C13) : une étiquette imprimée (encre opaque) sur la surface extérieure. Même repère UV, même repère
 // cotangent que l'eau : la relief de l'encre s'ajoute à la hauteur d'eau pour la normale (buildLayerNodes).
 import type { Texture, TextureNode } from 'three/webgpu';
+import { buildFoilOptics, type FoilStyle } from './foilOptics.js';
+import { buildFoilEmbossRelief, traceImportedHologram, traceVolumeHologram, shadeVolumeHologram } from './foilReliefVolume.js';
+import type { FoilDirect } from './GlassLightingModel.js';
+import { FINISH_ROUGHNESS } from './printFinish.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type U = any;
@@ -62,10 +66,13 @@ export interface DecalNodeInputs {
   /** Relief de l'encre (float uniform, mm) ; le relief est la couverture floutée × ce nombre. */
   reliefMM: U;
   /**
-   * Texture de finitions (même rectangle, filtrage au plus proche) : canal R = identifiant × 40 / 255 (0 mat,
-   * 1 brillant, 2 fluo, 3 métal, 4 irisé, 5 holographique ; src/studio/layers.ts). Absente : encre mate, graphe inchangé.
+   * Atlas au plus proche. Ancien format : rouge = ID × 40. Format calques : rouge = ID × 16 + variante,
+   * vert = angle du motif, bleu = échelle logarithmique. L'encre conserve sa couverture dans sa propre texture.
    */
   finishTex?: Texture | null;
+  finishCenters?: Texture | null;
+  volumeAtlas?: Texture;
+  layerStyle?: boolean;
   /** Finitions présentes dans la texture : seules celles-ci entrent dans le graphe (l'irisation coûte à chaque fragment). */
   finishKinds?: DecalFinishKinds;
 }
@@ -76,6 +83,7 @@ export interface DecalFinishKinds {
   fluo: boolean;
   irid: boolean;
   holo: boolean;
+  emboss?: boolean; nebula?: boolean; sparkle?: boolean; shatter?: boolean; vortex?: boolean; volume?: boolean;
 }
 
 /** Finitions de l'encre au fragment (poids 0/1 par finition, déduits de la texture de finitions). */
@@ -86,8 +94,8 @@ export interface DecalFinish {
   metal: U | null; fluo: U | null; irid: U | null;
   /** Épaisseur de la couche irisée (nm), en bandes. */
   iridThickness: U | null;
-  /** Holographique : poids, couleur de diffraction (vec3, varie avec l'angle de vue et la position) et paillettes (0/1). */
-  holo: { w: U; color: U; sparkle: U } | null;
+  foil: { weight: U; base: U; lighting: (normal: U, tangent: U, bitangent: U, cover: U) => FoilDirect | null } | null;
+  embossSlope?: U;
 }
 
 /** Nœuds du décalque : couverture (0 hors étiquette ou désactivée), couleur, pentes du relief (m/m). */
@@ -106,8 +114,8 @@ export interface DecalNodes {
 
 import * as TSLm from 'three/tsl';
 const {
-  uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, negateOnBackSide,
-  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture, floor, sin, sqrt, step, cos,
+  Fn, If, uv, vec2, vec3, vec4, float, normalize, cross, dFdx, dFdy, positionView, normalViewGeometry, negateOnBackSide,
+  cameraViewMatrix, select, max, length, dot, pow, clamp, smoothstep, fract, texture, floor, sin, sqrt, step, cos, mix,
 } = TSLm as U;
 
 /** Givre fin : part des cellules occupées, aspect des microgouttelettes (hauteur / rayon), amincissement du voile. */
@@ -120,7 +128,7 @@ const GRAIN_CLEAR = 0.2;
  * sur la circonférence pour la couture). Rend les pentes (m/m) et le cœur [0, 1] de la gouttelette, éteints quand une
  * cellule couvre moins de ~2 px (le voile de la buée en tient lieu).
  */
-function grainNodes(p: U, metersPerUV: U, grain: U): { su: U; sv: U; core: U } {
+function grainNodes(p: U, metersPerUV: U, grain: U, mask: U): { su: U; sv: U; core: U } {
   const cell = grain.x;
   const hash = (c: U, k: number): U => fract(sin(dot(c, vec2(127.1 + k, 311.7 - k))).mul(43758.5453));
   const Nx = max(floor(metersPerUV.x.div(cell).add(0.5)), 4.0).toVar('grainNx');
@@ -129,30 +137,45 @@ function grainNodes(p: U, metersPerUV: U, grain: U): { su: U; sv: U; core: U } {
   // empreinte : cellules par pixel ; grain plein au-delà de 4 px par cellule, nul en dessous de 2 px
   const fw = max(length(dFdx(g)), length(dFdy(g)));
   const lod = smoothstep(float(0.25), float(0.5), fw).oneMinus().mul(grain.y).toVar('grainLod');
-  const gi = floor(g).toVar('grainGi');
-  // repli sans assign (graphe construit hors de Fn) : gouttelette la plus haute parmi les 9 cellules voisines
-  let best: U = float(0.0), gsu: U = float(0.0), gsv: U = float(0.0), core: U = float(0.0);
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-    const c = gi.add(vec2(dx, dy));
-    // indice replié (couture), puis réduit modulo 289 (sin d'arguments modérés, même motif sur tous les GPU)
-    const cw0 = vec2(c.x.sub(Nx.mul(floor(c.x.div(Nx)))), c.y);
-    const cw = cw0.sub(floor(cw0.div(289.0)).mul(289.0));
-    const center = c.add(vec2(hash(cw, 0), hash(cw, 7)).mul(0.7).add(0.15));
-    const dgx = g.x.sub(center.x);
-    const rel = vec2(dgx.sub(Nx.mul(floor(dgx.div(Nx).add(0.5)))).mul(sx), g.y.sub(center.y).mul(cell));
-    const r = cell.mul(float(0.1).add(hash(cw, 13).mul(0.32)));
-    const q = float(1.0).sub(dot(rel, rel).div(r.mul(r)));
-    const present = step(hash(cw, 29), float(GRAIN_DENSITY)).mul(step(0.0, q));
-    const sq = sqrt(max(q, 0.04));
-    const h = r.mul(sqrt(max(q, 0.0))).mul(present);
-    const higher = h.greaterThan(best).toVar();
-    // calotte h = A·r·√q : pente −A·rel / (r·√q), bornée au bord (√q ≥ 0,2)
-    gsu = select(higher, rel.x.div(r.mul(sq)).mul(-GRAIN_ASPECT), gsu).toVar();
-    gsv = select(higher, rel.y.div(r.mul(sq)).mul(-GRAIN_ASPECT), gsv).toVar();
-    core = select(higher, smoothstep(float(0.0), float(0.5), q), core).toVar();
-    best = max(best, h).toVar();
-  }
-  return { su: gsu.mul(lod), sv: gsv.mul(lod), core: core.mul(lod) };
+  // Derivatives stay outside divergent control flow. Skip only an exactly zero
+  // contribution; consider the same nine neighbors with conservative bounds.
+  const packed = Fn(() => {
+    const result = vec3(0).toVar();
+    If(lod.greaterThan(0).and(mask.greaterThan(0)), () => {
+      const gi = floor(g).toVar('grainGi');
+      const best = float(0).toVar(), gsu = float(0).toVar(), gsv = float(0).toVar(), core = float(0).toVar();
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const c = gi.add(vec2(dx, dy));
+        // Centers stay inside their cell; radius <= 0.42 * cell. This larger
+        // rectangle (half a cell of padding) cannot exclude a contributing cap.
+        // Nx >= 4 also keeps these immediate neighbors inside the seam's half period.
+        const distance = g.sub(c.add(0.5)).abs();
+        const near = distance.x.lessThanEqual(float(0.5).add(cell.mul(0.5).div(sx)))
+          .and(distance.y.lessThanEqual(1.0));
+        If(near, () => {
+          const cw0 = vec2(c.x.sub(Nx.mul(floor(c.x.div(Nx)))), c.y);
+          const cw = cw0.sub(floor(cw0.div(289.0)).mul(289.0));
+          const center = c.add(vec2(hash(cw, 0), hash(cw, 7)).mul(0.7).add(0.15));
+          const dgx = g.x.sub(center.x);
+          const rel = vec2(dgx.sub(Nx.mul(floor(dgx.div(Nx).add(0.5)))).mul(sx), g.y.sub(center.y).mul(cell));
+          const r = cell.mul(float(0.1).add(hash(cw, 13).mul(0.32)));
+          const q = float(1.0).sub(dot(rel, rel).div(r.mul(r)));
+          const present = step(hash(cw, 29), float(GRAIN_DENSITY)).mul(step(0.0, q));
+          const sq = sqrt(max(q, 0.04));
+          const h = r.mul(sqrt(max(q, 0.0))).mul(present);
+          If(h.greaterThan(best), () => {
+            gsu.assign(rel.x.div(r.mul(sq)).mul(-GRAIN_ASPECT));
+            gsv.assign(rel.y.div(r.mul(sq)).mul(-GRAIN_ASPECT));
+            core.assign(smoothstep(float(0.0), float(0.5), q));
+            best.assign(h);
+          });
+        });
+      }
+      result.assign(vec3(gsu.mul(lod), gsv.mul(lod), core.mul(lod)));
+    });
+    return result;
+  })().toVar('surfaceGrain');
+  return { su: packed.x, sv: packed.y, core: packed.z };
 }
 
 /** Niveau de mip du relief : flou d'environ 8 texels (≈ 1,2 mm sur une étiquette de 30 cm, texture 2048 px). */
@@ -161,6 +184,8 @@ const RELIEF_BLUR_LEVEL = 3;
 const RELIEF_HALF_M = 0.0015;
 
 export interface SurfaceNodes {
+  tangent: U;
+  bitangent: U;
   /** Buée f ∈ [0, 1] au fragment (0 si la couche est inactive ou absente). */
   fog: U;
   /** Normale perturbée par l'eau et le relief d'encre, espace vue (normalNode du matériau). */
@@ -187,7 +212,7 @@ export function buildDecalNodes(d: DecalNodeInputs): DecalNodes {
   const inside = float(lu.lessThan(d.du)).mul(float(lv.greaterThanEqual(0.0))).mul(float(lv.lessThan(1.0))).toVar('decInside');
   const gate = inside.mul(d.enabled).toVar('decGate');
   // Canvas : y = 0 en haut, flipY : t = 1 en haut de l'étiquette.
-  const tc = vec2(lu.div(d.du), lv).toVar('decTc');
+  const tc = vec2(lu.div(max(d.du, 1e-8)), lv).toVar('decTc');
   const ink = T.sample(tc).toVar('decInk');
   const cover = ink.a.mul(gate).toVar('decCover');
   // Relief : couverture floutée, différence centrée sur ±1,5 mm (en fraction de l'étiquette : 1,5 mm / taille).
@@ -198,39 +223,96 @@ export function buildDecalNodes(d: DecalNodeInputs): DecalNodes {
   const k = d.reliefMM.div(3.0).toVar('decK');
   const slopeU = blur(vec2(sx, 0.0)).sub(blur(vec2(sx.negate(), 0.0))).mul(k).mul(gate).toVar('decSlopeU');
   const slopeV = blur(vec2(0.0, sy)).sub(blur(vec2(0.0, sy.negate()))).mul(k).mul(gate).toVar('decSlopeV');
-  // Couleur : celle de la texture (blanc : l'encre du matériau seule) × couleur d'encre du matériau.
-  return { enabled: d.enabled, cover, color: vec3(d.inkColor).mul(ink.rgb), slopeU, slopeV, finish: d.finishTex ? buildFinish(d.finishTex, tc, p, d.finishKinds ?? NO_FINISH_KINDS) : null };
+  const color = vec3(d.inkColor).mul(ink.rgb);
+  const finish = d.finishTex ? buildFinish(d, tc, p, color) : null;
+  const bevel = finish?.embossSlope?.mul(gate);
+  return { enabled: d.enabled, cover, color, slopeU: bevel ? slopeU.add(bevel.x) : slopeU,
+    slopeV: bevel ? slopeV.add(bevel.y) : slopeV, finish };
 }
 
 const NO_FINISH_KINDS: DecalFinishKinds = { metal: false, fluo: false, irid: false, holo: false };
 
-/** Rugosité de l'encre par finition : mat, brillant, fluo, métal, irisé, holographique. */
-const FINISH_ROUGH = [0.45, 0.1, 0.35, 0.16, 0.08, 0.12] as const;
-
 /**
  * Finitions au fragment : identifiant lu au plus proche (pas de mélange entre deux codes), poids 0/1 par finition.
- * Holographique : réseau de diffraction simulé, teinte arc-en-ciel qui tourne avec l'angle de vue et le long de la
- * surface, plus des paillettes qui s'allument selon l'angle. Irisé : couche mince d'épaisseur en bandes (300–700 nm).
+ * Le miroir, le relief et le film mince font partie du matériau PBR. La diffraction est évaluée par source.
  */
-function buildFinish(tex: Texture, tc: U, p: U, kinds: DecalFinishKinds): DecalFinish {
-  const id = floor(texture(tex).sample(tc).r.mul(255.0 / 40.0).add(0.5)).toVar('decFinish');
+function buildFinish(d: DecalNodeInputs, tc: U, p: U, color: U): DecalFinish {
+  const kinds = d.finishKinds ?? NO_FINISH_KINDS;
+  const map = texture(d.finishTex);
+  const pixel = map.sample(tc).toVar('decStyle');
+  const decode = (r: U) => d.layerStyle ? floor(floor(r.mul(255).add(0.5)).div(16)) : floor(r.mul(255 / 40).add(0.5));
+  const id = decode(pixel.r).toVar('decFinish');
+  const variant = d.layerStyle ? floor(pixel.r.mul(255).add(0.5)).mod(16) : float(0);
   const is = (k: number): U => step(float(k - 0.5), id).mul(step(id, float(k + 0.5)));
   let rough: U = float(0.0);
-  FINISH_ROUGH.forEach((r, k) => { rough = rough.add(is(k).mul(r)); });
-  let holo: DecalFinish['holo'] = null;
-  if (kinds.holo) {
-    const V = normalize(positionView.negate());
-    const ndv = dot(normalViewGeometry, V).toVar('decNdV');
-    const h = fract(ndv.mul(2.4).add(p.x.mul(31.0)).add(p.y.mul(17.0)));
-    const color = vec3(0.5).add(vec3(0.5).mul(cos(vec3(h).add(vec3(0.0, 0.333, 0.667)).mul(6.2832)))).toVar('decHolo');
-    const cell = floor(p.mul(vec2(1800.0, 3200.0)));
-    const grain = fract(sin(dot(cell, vec2(12.9898, 78.233))).mul(43758.5453));
-    holo = { w: is(5).toVar('decHoloW'), color, sparkle: step(0.985, fract(grain.add(ndv.mul(4.0)))) };
+  FINISH_ROUGHNESS.forEach((r, k) => { if (k < 6 || d.layerStyle) rough = rough.add(is(k).mul(r)); });
+  const styles: FoilStyle[] = [];
+  if (kinds.holo) styles.push('prism');
+  if (kinds.shatter) styles.push('shatter');
+  if (kinds.nebula) styles.push('nebula');
+  if (kinds.sparkle) styles.push('sparkle');
+  if (kinds.vortex) styles.push('vortex');
+  let foil: DecalFinish['foil'] = null, embossSlope: U;
+  if (styles.length || kinds.volume || kinds.emboss) {
+    const sceneSize = vec2(d.wm, d.hm);
+    // Le Studio agrandit une bouteille de 25 cm à une unité de hauteur.
+    const sizeM = d.layerStyle ? sceneSize.mul(0.25) : sceneSize;
+    const angle = d.layerStyle ? pixel.g.mul(255 * 2 * Math.PI / 256) : float(0);
+    const scale = d.layerStyle ? TSLm.exp2(pixel.b.mul(255).sub(128).div(63)) : float(1);
+    const emboss = kinds.emboss ? is(6) : float(0), volume = kinds.volume ? is(11) : float(0);
+    const weight = step(4.5, id).toVar();
+    const opticalWeight = weight.sub(emboss).sub(volume);
+    const style = is(9).add(is(7).mul(2)).add(is(8).mul(3)).add(is(10).mul(4));
+    const gold = is(9).add(is(10));
+    let base = mix(vec3(0.46, 0.47, 0.48), vec3(0.58, 0.34, 0.09), gold);
+    if (kinds.emboss) {
+      base = mix(base, color, emboss);
+      const ink = texture(d.tex);
+      const maskAt = (at: U) => ink.sample(at).level(2).a.mul(decode(map.sample(at).level(0).r).equal(6));
+      const height = select(variant.equal(1), float(-0.24), float(0.24));
+      const bevel = buildFoilEmbossRelief(tc, maskAt, vec2(0.00032).div(sizeM), sizeM, height);
+      embossSlope = vec2(bevel.slopeU, bevel.slopeV).mul(emboss);
+    }
+    if (kinds.volume) base = mix(base, vec3(0.018, 0.042, 0.054), volume);
+    let patternUV = tc, windowUV = tc;
+    if (d.volumeAtlas) {
+      windowUV = tc.sub(.5).mul(sizeM).div(TSLm.min(sizeM.x, sizeM.y)).add(.5);
+    } else if (d.finishCenters) {
+      const packed = floor(texture(d.finishCenters).sample(tc).rgb.mul(255).add(0.5));
+      const center = vec2(packed.r.mul(4).add(floor(packed.b.div(64))),
+        packed.g.mul(4).add(floor(packed.b.div(16)).mod(4))).div(1023);
+      const span = TSLm.exp2(packed.b.mod(16).mul(0.5)).mul(0.001);
+      patternUV = tc.sub(center).add(0.5);
+      windowUV = tc.sub(center).mul(sceneSize).div(span).add(0.5);
+    }
+    foil = { weight, base, lighting(normal, tangent, bitangent, cover) {
+      if (!styles.length && !kinds.volume) return null; // La dorure gaufrée utilise le spéculaire PBR sur son relief.
+      const c = cos(angle), s = sin(angle);
+      const rotate = (v: U) => vec2(dot(v, vec2(c, s)), dot(v, vec2(s.negate(), c)));
+      const toTS = (v: U) => normalize(vec3(rotate(vec2(dot(v, tangent), dot(v, bitangent))), dot(v, normal)));
+      const viewTS = toTS(normalize(positionView.negate()));
+      const subjectUV = rotate(windowUV.sub(.5)).div(scale).add(.5);
+      const trace = d.volumeAtlas ? traceImportedHologram(subjectUV, viewTS, volume.mul(cover), variant, d.volumeAtlas)
+        : kinds.volume ? traceVolumeHologram(subjectUV, viewTS, volume.mul(cover), float(1), variant) : null;
+      const pitch = float(1000).add(is(9).mul(50)).sub(is(7).mul(298)).add(is(10).mul(250)).mul(scale);
+      const feature = float(1).add(is(9).mul(1.5)).sub(is(7).mul(0.5)).sub(is(8).mul(0.18)).add(is(10).mul(11)).mul(scale);
+      return (direction, radiance, radius) => {
+        let reflected = styles.length ? buildFoilOptics({
+          uv: tc, sizeM, normalView: normal, style, pitchNm: pitch, orientationRad: angle,
+          featureSizeMM: feature, strength: float(1), patternUV, styles, prismPattern: variant,
+        }, direction, radiance, radius).mul(opticalWeight) : vec3(0);
+        if (trace) {
+          const replay = shadeVolumeHologram(trace, viewTS, toTS(direction));
+          reflected = reflected.add(replay.color.add(replay.sparkle).mul(radiance).mul(volume));
+        }
+        return reflected.mul(cover);
+      };
+    } };
   }
   return {
     rough: rough.toVar('decRough'), metal: kinds.metal ? is(3) : null, fluo: kinds.fluo ? is(2) : null,
     irid: kinds.irid ? is(4) : null, iridThickness: kinds.irid ? float(500.0).add(sin(p.x.mul(40.0).add(p.y.mul(90.0))).mul(200.0)) : null,
-    holo,
+    foil, embossSlope,
   };
 }
 
@@ -255,8 +337,11 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     su = h(vec2(e.x, 0.0)).sub(h(vec2(e.x.negate(), 0.0))).div(e.x.mul(2.0).mul(s.metersPerUV.x)).mul(0.001).toVar('surfSu');
     sv = h(vec2(0.0, e.y)).sub(h(vec2(0.0, e.y.negate()))).div(e.y.mul(2.0).mul(s.metersPerUV.y)).mul(0.001).toVar('surfSv');
     if (s.show) {
-      // masques d'affichage (la simulation continue) : buée et givre fin d'un côté, gouttes et traînées de l'autre
-      fog = float(fog).mul(s.show.x).toVar('surfFogS');
+      // masques d'affichage (la simulation continue) : buée et givre fin d'un côté, gouttes et traînées de l'autre.
+      // Gouttes masquées : la buée montrée est celle que les gouttes n'ont pas essuyée (canal a de l'état), sans quoi
+      // leurs traînées restaient creusées dans la buée et le givre.
+      const fogDry = select(on, float(fogTex.sample(p).a), float(0.0));
+      fog = mix(fogDry, float(fog), s.show.y).mul(s.show.x).toVar('surfFogS');
       hc = float(hc).mul(s.show.y).toVar('surfHS');
       su = float(su).mul(s.show.y).toVar('surfSuS');
       sv = float(sv).mul(s.show.y).toVar('surfSvS');
@@ -264,8 +349,8 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     if (s.grain) {
       // givre fin : sur la buée dense, hors des gouttes et des traînées ; chaque gouttelette est une fenêtre claire
       // (voile aminci) à bord sombre (pente), qui renvoie la lumière principale (reflet)
-      const gr = grainNodes(p, s.metersPerUV, s.grain);
       const gm = smoothstep(float(0.05), float(0.3), fog).mul(smoothstep(float(0.02), float(0.2), hc).oneMinus()).toVar('grainMask');
+      const gr = grainNodes(p, s.metersPerUV, s.grain, gm);
       grainCore = gr.core.mul(gm).toVar('grainCoreM');
       su = float(su).add(gr.su.mul(gm)).toVar('surfSuG');
       sv = float(sv).add(gr.sv.mul(gm)).toVar('surfSvG');
@@ -310,5 +395,5 @@ export function buildLayerNodes(s: GlassSurfaceInputs | null, dec: DecalNodes | 
     const glintK = s.glint ? float(s.glint) : float(0.0);
     glint = vec3(lobe.mul(mask).mul(glintK)).toVar('surfGlint');
   }
-  return { fog, normalView: normalViewNode, lens, dark, glint };
+  return { fog, normalView: normalViewNode, tangent: Tn, bitangent: Bn, lens, dark, glint };
 }

@@ -7,6 +7,10 @@ import { Panel } from '../lab/ui.js';
 import { GLASS_SAMPLE_VARIANTS, type GlassSamples } from '../glass/index.js';
 import type { ImageFlags } from '../render/pipeline.js';
 import type { BottleScene } from './assemble.js';
+import { GOBOS, type ShaftSettings } from './shafts.js';
+import { parallaxEnvActive, parallaxEnvCompiled, setParallaxEnv } from '../render/parallaxEnv.js';
+import { photoelastic, photoelasticCompiled, photoelasticOn, setPhotoelastic } from '../render/photoelastic.js';
+import { polarizerAxis } from '../render/polarizer.js';
 
 export interface EngineContext {
   bs: BottleScene;
@@ -15,7 +19,7 @@ export interface EngineContext {
   ssr: boolean;
   /** Appelé après chaque réglage (la page suspend la chorégraphie). */
   onChange(): void;
-  /** Niveau du liquide demandé pendant une simulation (Manipuler) : vrai si elle le prend comme volume de départ. */
+  /** Niveau du liquide demandé pendant une manipulation : vrai si elle le prend comme volume de départ. */
   setFill?(height: number): boolean;
 }
 
@@ -128,16 +132,49 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   const lightSec = panel.section('Lumière et caustiques', 'intensité, direction, teinte et ambiances : bouton « Lumière », en haut à droite');
   panel.slider(lightSec, 'Élévation du soleil', 2, 89, 1, () => bs.getLight().elevation, (v) => { bs.setLight({ elevation: v }); relight(); }, deg);
   panel.slider(lightSec, 'Douceur de l’ombre', 0, 3, 0.01, num(bs.pcss.halfAngle), setNum(bs.pcss.halfAngle), deg, () => 'demi-angle apparent du soleil');
+  panel.toggle(lightSec, 'Ombres des boîtes à lumière', () => bs.rectShadows.enabled, (v) => { bs.rectShadows.enabled = v; ctx.onChange(); });
   const C = bs.caustics;
   panel.toggle(lightSec, 'Caustiques', () => C.enabled, (v) => { C.enabled = v; relight(); });
   panel.toggle(lightSec, 'Dispersion des caustiques', () => C.options.dispersion, (v) => { C.options.dispersion = v; relight(); });
+  panel.toggle(lightSec, 'Spectre continu des caustiques', () => C.options.spectrum, (v) => { C.options.spectrum = v; relight(); });
+  panel.slider(lightSec, 'Étalement spectral des caustiques', 0, 40, 0.5, () => C.options.dispersionScale, (v) => { C.options.dispersionScale = v; relight(); }, (v) => `×${v.toFixed(1)}`);
   panel.slider(lightSec, 'Flou des caustiques', 0, 1.5, 0.01, () => C.options.softness, (v) => { C.options.softness = v; relight(); }, deg);
   panel.toggle(lightSec, 'Accumulation des caustiques', () => C.options.accumulate, (v) => { C.options.accumulate = v; relight(); });
+
+  // ------------------------------------------------------------------ rayons de lumière
+  const shaftSec = panel.section('Rayons de lumière', 'diffusion du soleil dans l’air (carte d’ombre), poussière en suspension, cache découpant les faisceaux');
+  const sh = img.shafts, SH = bs.shafts;
+  const shaftsOn = (): boolean => img.currentFlags?.godrays ?? false;
+  const offHint = (): string => (shaftsOn() ? '' : 'activer les rayons pour voir cet effet');
+  panel.toggle(shaftSec, 'Rayons de lumière', shaftsOn, (v) => {
+    const f = img.currentFlags;
+    if (!f) return;
+    img.configure({ ...f, godrays: v });
+    bs.shafts.setEnabled(v);
+    img.prepare().then(() => panel.refreshAll(), (e: unknown) => console.warn('Moteur : graphe d’image non compilé', e));
+    ctx.onChange();
+  });
+  if (sh) {
+    panel.slider(shaftSec, 'Densité de l’air', 0, 0.3, 0.002, num(sh.density), setNum(sh.density), (v) => `${f3(v)} /u`,
+      () => 'σs : part de la lumière diffusée par unité de longueur');
+    panel.slider(shaftSec, 'Intensité des rayons', 0, 4, 0.01, num(sh.intensity), setNum(sh.intensity), (v) => `×${f2(v)}`);
+    panel.slider(shaftSec, 'Diffusion vers l’avant', 0, 0.9, 0.01, num(sh.anisotropy), setNum(sh.anisotropy), f2,
+      () => 'g de Henyey-Greenstein : plus fort, rayons plus vifs en contre-jour');
+    panel.segmented(shaftSec, 'Échantillons', [16, 28, 48].map((n) => ({ value: n, label: String(n) })), num(sh.steps), setNum(sh.steps));
+  }
+  const shaftSet = <K extends keyof ShaftSettings>(k: K) => (v: ShaftSettings[K]): void => { SH.set({ [k]: v } as Partial<ShaftSettings>); ctx.onChange(); };
+  panel.segmented(shaftSec, 'Cache du soleil', GOBOS.map((o) => ({ value: o.id, label: o.label })), () => SH.get().gobo, shaftSet('gobo'));
+  panel.slider(shaftSec, 'Poussière', 0, 1, 0.01, () => SH.get().dust, shaftSet('dust'), pct, offHint);
+  panel.slider(shaftSec, 'Taille des grains', 0.3, 3, 0.01, () => SH.get().dustSize, shaftSet('dustSize'), (v) => `×${f2(v)}`);
+  panel.slider(shaftSec, 'Éclat des grains', 0, 4, 0.01, () => SH.get().dustBrightness, shaftSet('dustBrightness'), (v) => `×${f2(v)}`);
+  panel.slider(shaftSec, 'Dérive de la poussière', 0, 3, 0.01, () => SH.get().dustSpeed, shaftSet('dustSpeed'), (v) => `×${f2(v)}`);
 
   // ------------------------------------------------------------------ décor et étiquette
   const setSec = panel.section('Décor et étiquette', 'cyclorama, flaque, encre imprimée sur le verre');
   const stage = bs.stage;
   panel.color(setSec, 'Couleur du fond', () => hex(stage.materials.cyclorama.color), (v) => { stage.setBackground(v); ctx.onChange(); });
+  panel.toggle(setSec, 'Reflets à parallaxe corrigée', parallaxEnvActive, (v) => { setParallaxEnv(v); ctx.onChange(); },
+    () => !parallaxEnvCompiled);
   panel.slider(setSec, 'Flaque', 0, 12, 0.1, () => stage.puddle.volume, (v) => { stage.puddle.setVolume(v); ctx.onChange(); }, (v) => v.toFixed(1));
   const D = g.decalU;
   panel.toggle(setSec, 'Étiquette', () => (D.enabled.value as number) > 0.5, (v) => { D.enabled.value = v ? 1 : 0; ctx.onChange(); });
@@ -157,8 +194,36 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
     }, needsSSR ? () => !ctx.ssr : undefined);
   };
   stageToggle('Anticrénelage temporel (TRAA)', 'traa');
+  stageToggle('Occlusion ambiante (XeGTAO)', 'ao');
   stageToggle('Réflexions d’écran', 'ssr', true);
   stageToggle('Lumière indirecte (SSGI)', 'gi');
+  // Lumière indirecte SDF (src/gi/sdfGI.ts) : étage expérimental, désactivé par défaut et hors des préréglages de qualité ;
+  // ?sdfgi=1 l'active au chargement. L'objet posé (bs.root) a sa propre SDF, suivie par sa matrice (plateau, manipulation).
+  img.sdfgiDynamicRoots = [bs.root];
+  const sdfSet = { intensity: 1, ao: 0, rect: true };
+  const applySdf = (): void => { const s = img.sdfgi; if (s) { s.intensity.value = sdfSet.intensity; s.aoStrength.value = sdfSet.ao; s.includeRectLights = sdfSet.rect; } };
+  const setSdfGI = (v: boolean, notify = true): void => {
+    img.setSdfGI(v);
+    applySdf();
+    img.prepare().then(() => panel.refreshAll(), (e: unknown) => console.warn('Moteur : graphe d’image non compilé', e));
+    if (notify) ctx.onChange();
+  };
+  panel.toggle(imgSec, 'Lumière indirecte SDF (expérimental)', () => img.sdfgiActive, (v) => setSdfGI(v));
+  const sdfStatus = panel.readout(imgSec, 'Sondes SDF', () => {
+    const s = img.sdfgi?.stats;
+    if (!img.sdfgiActive || !s) return 'inactif';
+    if (s.state === 'erreur') return `erreur : ${s.error}`;
+    if (s.state === 'cuisson' || !s.bakes) return 'cuisson…';
+    return `${s.state} · ${s.frames} fr · cuisson ${(s.bakeMs / 1000).toFixed(2)} s · ${s.dims.join('×')} · ${s.memoryMB.toFixed(0)} Mo`;
+  });
+  panel.slider(imgSec, 'Intensité de la lumière SDF', 0, 3, 0.01, () => sdfSet.intensity, (v) => { sdfSet.intensity = v; applySdf(); ctx.onChange(); }, (v) => `×${f2(v)}`);
+  panel.slider(imgSec, 'Occlusion SDF (ambiant)', 0, 1, 0.01, () => sdfSet.ao, (v) => { sdfSet.ao = v; applySdf(); ctx.onChange(); }, pct,
+    () => 'sondes de 10 cm : occlusion d’échelle moyenne, le contact reste à XeGTAO');
+  panel.toggle(imgSec, 'Boîtes à lumière dans les rebonds (SDF)', () => sdfSet.rect, (v) => { sdfSet.rect = v; applySdf(); ctx.onChange(); });
+  panel.button(imgSec, 'Recalculer la SDF', () => { img.sdfgi?.rebake(); ctx.onChange(); }, () => !img.sdfgiActive);
+  // Statut de la cuisson et de la convergence : relu tant que le panneau est ouvert.
+  setInterval(() => { if (root.offsetParent !== null && img.sdfgiActive) sdfStatus.refresh(); }, 500);
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('sdfgi') === '1') setSdfGI(true, false);
   stageToggle('Ombres de contact', 'contactShadows');
   stageToggle('Reflet de la bouteille sur le socle', 'coatSSR', true);
   stageToggle('Profondeur de champ', 'dof');
@@ -166,6 +231,8 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   stageToggle('Aberration chromatique', 'chroma');
   stageToggle('Bloom', 'bloom');
   stageToggle('Poussières sur l’objectif', 'lensDirt');
+  stageToggle('Peinture', 'painterly');
+  panel.slider(imgSec, 'Intensité de la peinture', 0, 1, 0.01, num(img.painterlyIntensity), setNum(img.painterlyIntensity), pct);
   panel.slider(imgSec, 'Intensité des poussières', 0, 8, 0.05, num(img.lensDirtIntensity), setNum(img.lensDirtIntensity), f2,
     () => img.currentFlags?.bloom ? 'révélées par les zones lumineuses' : 'activer le bloom pour voir cet effet');
   panel.slider(imgSec, 'Ouverture (flou)', 0, 12, 0.05, num(img.dofAperture), setNum(img.dofAperture), (v) => `×${f2(v)}`, () => 'mise au point : la cible de la caméra');
@@ -202,6 +269,22 @@ export function mountLensPanel(root: HTMLElement, ctx: Pick<EngineContext, 'bs' 
     (v) => `×${v.toFixed(1)}`, () => 'mesurée : moins d’un pixel au coin');
   panel.slider(lensSec, 'Flou maximal', 0.01, 0.08, 0.005, () => L.maxBlur, (v) => { L.maxBlur = v; ctx.onChange(); },
     (v) => `${(v * 100).toFixed(1)} % de la hauteur`, () => 'borne le coût du bokeh (96 échantillons)');
+  panel.toggle(lensSec, 'Bokeh avant / arrière séparés', () => img.bokehSplit, (v) => {
+    img.setBokehSplit(v);
+    img.prepare().then(() => panel.refreshAll(), (e: unknown) => console.warn('Objectif : graphe d’image non compilé', e));
+    ctx.onChange();
+  });
+
+  // Photoélasticité (photoelastic.ts) : le filtre polarisant sert d'analyseur, croisé avec un rétroéclairage polarisé.
+  const PE = photoelastic;
+  const peSec = panel.section('Contraintes (photoélasticité)', 'franges isochromatiques du verre entre polariseur et analyseur croisés');
+  const peHint = (): string => ((polarizerAxis.strength.value as number) > 0 ? '' : 'activer le filtre polarisant');
+  panel.toggle(peSec, 'Contraintes (photoélasticité)', photoelasticOn, (v) => { setPhotoelastic(v); ctx.onChange(); }, () => !photoelasticCompiled);
+  panel.readout(peSec, 'Filtre', () => peHint() || 'analyseur : filtre polarisant de l’objectif');
+  panel.segmented(peSec, 'Polariscope', [{ value: 0, label: 'Circulaire' }, { value: 1, label: 'Plan' }] as const,
+    () => ((PE.plane.value as number) > 0.5 ? 1 : 0), (v) => { PE.plane.value = v; ctx.onChange(); });
+  panel.slider(peSec, 'Retard de référence', 100, 2000, 10, () => PE.retardNm.value as number, (v) => { PE.retardNm.value = v; ctx.onChange(); },
+    (v) => `${Math.round(v)} nm`, () => 'contrainte 1 à l’épaisseur nominale ; 550 nm : rouge du premier ordre');
 
   panel.refreshAll();
   return { panel, refresh: () => panel.refreshAll() };

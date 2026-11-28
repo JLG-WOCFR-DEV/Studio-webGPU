@@ -12,13 +12,14 @@
 
 import { BufferAttribute, BufferGeometry, LatheGeometry, Vector2 } from 'three/webgpu';
 import { SILHOUETTES } from './silhouettes.js';
+import { CEDEA_MODELS, createCedeaBottle, isCedea, type CedeaModel } from './cedea.js';
 
 /**
  * Modèles : `c9` (défaut, bouteille d'origine, tests du lab), `studio` (même corps, goulot à bague et capsule couronne
  * à 21 plis évasés), et quatre silhouettes extraites de « Wine Bottles 01 » (Poly Haven, CC0 ; capsule de surbouchage).
  */
-export type BottleModel = 'c9' | 'studio' | 'bordelaise' | 'alsacienne' | 'bourguignonne' | 'champenoise';
-export const BOTTLE_MODELS: readonly BottleModel[] = ['studio', 'c9', 'bordelaise', 'alsacienne', 'bourguignonne', 'champenoise'];
+export type BottleModel = 'c9' | 'studio' | 'bordelaise' | 'alsacienne' | 'bourguignonne' | 'champenoise' | CedeaModel;
+export const BOTTLE_MODELS: readonly BottleModel[] = ['studio', 'c9', 'bordelaise', 'alsacienne', 'bourguignonne', 'champenoise', ...CEDEA_MODELS];
 
 export interface BottleOptions {
   /** Modèle (défaut `c9`). */
@@ -49,7 +50,7 @@ export interface Bottle {
   /** Modèle construit. */
   model: BottleModel;
   /** Capsule couronne (métal) ou de surbouchage (feuille). */
-  capKind: 'couronne' | 'surbouchage';
+  capKind: 'couronne' | 'surbouchage' | 'vis';
   /** Bas de l'étiquette (m depuis la base du verre) : sur la partie droite du corps. */
   labelBottom: number;
 }
@@ -354,6 +355,7 @@ function createModel(model: Exclude<BottleModel, 'c9'>, scale: number): Bottle {
 
 export function createBottle(opts: BottleOptions = {}): Bottle {
   const model = opts.model ?? 'c9';
+  if (isCedea(model)) return createCedeaBottle(model, opts.scale ?? 4);
   if (model !== 'c9') return createModel(model, opts.scale ?? 4);
   const scale = opts.scale ?? 4;
   const teeth = opts.crimpTeeth ?? 21;

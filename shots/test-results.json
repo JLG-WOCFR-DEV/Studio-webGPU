@@ -135,13 +135,13 @@
       "pass": true,
       "detail": {
         "native": [
-          0.38485,
+          0.38484,
           0.37634,
           0.36288
         ],
         "custom": [
-          0.38482,
-          0.37631,
+          0.38481,
+          0.3763,
           0.36286
         ],
         "cmp": {
@@ -264,7 +264,7 @@
       "pass": true,
       "detail": {
         "transmission_0_vs_0": 0,
-        "transmission_0_vs_1_meanDiff": -0.226283,
+        "transmission_0_vs_1_meanDiff": -0.226307,
         "dispersion_0_vs_0": 0,
         "dispersion_0_vs_2_maxDiff": 0.48370361328125,
         "materialVersions_before": [
@@ -316,10 +316,10 @@
     {
       "id": "T9",
       "name": "Cycle création/resize/suppression ×4 : compteur de textures revenu, tailles = drawing buffer × échelle",
-      "pass": true,
+      "pass": false,
       "detail": {
         "texturesBefore": 31,
-        "texturesAfter": 31,
+        "texturesAfter": 30,
         "cleanSize": [
           405,
           390
@@ -460,14 +460,14 @@
       "pass": true,
       "detail": {
         "energieDur": 1032756.9,
-        "energieDoux": 1031786.2,
-        "ecartEnergie": -0.0009,
+        "energieDoux": 1029776.7,
+        "ecartEnergie": -0.0029,
         "EmaxDur": 1522,
-        "EmaxDoux": 1312,
+        "EmaxDoux": 1315,
         "variationInterFrame": [
-          0.00098,
-          0.00086,
-          0.0012
+          0.00116,
+          0.00103,
+          0.00136
         ],
         "age": 48,
         "converged": true,
@@ -480,24 +480,28 @@
       "pass": true,
       "detail": {
         "statique": {
+          "reflets": 0,
           "ombres": 0,
           "gi-geometrie": 0,
           "gi": 0,
           "caustiques": 0
         },
         "soleil": {
+          "reflets": 0,
           "ombres": 1,
           "gi-geometrie": 0,
           "gi": 6,
           "caustiques": 1
         },
         "verre": {
+          "reflets": 0,
           "ombres": 0,
           "gi-geometrie": 0,
           "gi": 0,
           "caustiques": 2
         },
         "total": {
+          "reflets": 0,
           "ombres": 3,
           "gi-geometrie": 1,
           "gi": 12,
@@ -566,15 +570,15 @@
       "name": "Surface mouillée : attachée et sèche ≈ verre nu (< 2e-3) ; détachée ≡ verre nu au bit près",
       "pass": true,
       "detail": {
-        "attacheSec_maxAbs": 0.00048828125,
+        "attacheSec_maxAbs": 0.0001220703125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2088,
-          "buee": 0.0849
+          "sec": 0.2087,
+          "buee": 0.0848
         },
         "moyenne": {
-          "sec": 0.3589,
-          "buee": 0.5218
+          "sec": 0.3588,
+          "buee": 0.5216
         },
         "goutte": {
           "v0": 0.85,
@@ -590,15 +594,15 @@
       "name": "Buée dense : écart-type du fond derrière la vitre divisé par ≥ 2 ; luminance moyenne entre 0,7× et 1,5×",
       "pass": true,
       "detail": {
-        "attacheSec_maxAbs": 0.00048828125,
+        "attacheSec_maxAbs": 0.0001220703125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2088,
-          "buee": 0.0849
+          "sec": 0.2087,
+          "buee": 0.0848
         },
         "moyenne": {
-          "sec": 0.3589,
-          "buee": 0.5218
+          "sec": 0.3588,
+          "buee": 0.5216
         },
         "goutte": {
           "v0": 0.85,
@@ -614,15 +618,15 @@
       "name": "Goutte : descend (sens de la gravité en UV) et essuie la buée sur son trajet (< 0,15 contre > 0,6 ailleurs)",
       "pass": true,
       "detail": {
-        "attacheSec_maxAbs": 0.00048828125,
+        "attacheSec_maxAbs": 0.0001220703125,
         "detache_maxAbs": 0,
         "ecartType": {
-          "sec": 0.2088,
-          "buee": 0.0849
+          "sec": 0.2087,
+          "buee": 0.0848
         },
         "moyenne": {
-          "sec": 0.3589,
-          "buee": 0.5218
+          "sec": 0.3588,
+          "buee": 0.5216
         },
         "goutte": {
           "v0": 0.85,
@@ -698,9 +702,9 @@
           285,
           364
         ],
-        "Y0": 0.00976,
-        "Y2": 0.06386,
-        "ratio": 6.545,
+        "Y0": 0.00975,
+        "Y2": 0.06385,
+        "ratio": 6.547,
         "erreursPipeline": 0
       }
     },
@@ -813,9 +817,9 @@
       "name": "Milieu désactivé : sortie « bouteille » identique au bit près au graphe sans milieu (même machine), deux rendus identiques, 0 valeur non finie",
       "pass": true,
       "detail": {
-        "milieuCoupe": 742207692,
-        "milieuCoupeBis": 742207692,
-        "sansMilieu": 742207692,
+        "milieuCoupe": 2682736463,
+        "milieuCoupeBis": 2682736463,
+        "sansMilieu": 2682736463,
         "nonFini": 0,
         "medium": 0,
         "taille": [
@@ -832,7 +836,7 @@
       "detail": {
         "corps": 0.01264,
         "goulot": 0.00025,
-        "ratio": 0.0198,
+        "ratio": 0.0199,
         "pixels": [
           646,
           77
@@ -844,10 +848,10 @@
       "name": "Absorption : transmittance au centre du corps < 0,5 × celle du bord ; au goulot > 0,8",
       "pass": true,
       "detail": {
-        "centre": 0.0672,
+        "centre": 0.06721,
         "bord": 0.15653,
-        "goulot": 0.99645,
-        "centreSurBord": 0.4293
+        "goulot": 0.9966,
+        "centreSurBord": 0.4294
       }
     },
     {
@@ -865,9 +869,9 @@
           1,
           1
         ],
-        "bande": 0.7343,
+        "bande": 0.7338,
         "dessous": 0.1371,
-        "rapport": 5.358,
+        "rapport": 5.354,
         "rFill": 0.1145,
         "fondBlanc": true
       }
@@ -879,16 +883,16 @@
       "detail": {
         "cas": {
           "mousse C10": {
-            "sigmaNulle": 2518997259,
-            "sigmaNulleBis": 2518997259,
-            "sansNoeud": 2518997259,
+            "sigmaNulle": 3929377306,
+            "sigmaNulleBis": 3929377306,
+            "sansNoeud": 3929377306,
             "ecartControle": 0.50762,
             "nonFini": 0
           },
           "mousse nulle": {
-            "sigmaNulle": 300031719,
-            "sigmaNulleBis": 300031719,
-            "sansNoeud": 300031719,
+            "sigmaNulle": 3341216327,
+            "sigmaNulleBis": 3341216327,
+            "sansNoeud": 3341216327,
             "ecartControle": 0.50762,
             "nonFini": 0
           }
@@ -903,13 +907,13 @@
       "detail": {
         "Y0": {
           "bas": 0.00907,
-          "milieu": 0.01842,
-          "haut": 0.02034
+          "milieu": 0.01844,
+          "haut": 0.02042
         },
         "Y2": {
           "bas": 0.0359,
-          "milieu": 0.0211,
-          "haut": 0.02074
+          "milieu": 0.02112,
+          "haut": 0.02083
         },
         "rapport": {
           "bas": 3.959,
@@ -929,21 +933,21 @@
       "pass": true,
       "detail": {
         "sec": {
-          "absent": 1022745200,
-          "absentBis": 1022745200,
-          "presentDesactive": 1022745200,
-          "variante": 1022745200,
-          "actif": 3802134520
+          "absent": 2126787294,
+          "absentBis": 2126787294,
+          "presentDesactive": 2126787294,
+          "variante": 2126787294,
+          "actif": 2012633721
         },
-        "pixelsDiffActif": 1484,
+        "pixelsDiffActif": 1234,
         "nonFinis": 0,
         "givre": {
-          "absent": 397976048,
-          "presentDesactive": 397976048,
-          "variante": 397976048,
-          "actif": 3802134520
+          "absent": 4018857918,
+          "presentDesactive": 4018857918,
+          "variante": 4018857918,
+          "actif": 2012633721
         },
-        "pixelsDiffActifGivre": 1482,
+        "pixelsDiffActifGivre": 1233,
         "empreinteV26ReferenceRTX40": null
       }
     },
@@ -960,11 +964,11 @@
           270,
           154.2
         ],
-        "transmissionInk": 0.03,
+        "transmissionInk": 0.0046,
         "transmissionGlass": 1,
-        "Yink": 0.146,
+        "Yink": 0.15297,
         "Yglass": 0.00039,
-        "contraste": 370.682,
+        "contraste": 388.389,
         "taille": [
           540,
           520
@@ -985,11 +989,11 @@
             270,
             154.2
           ],
-          "transmissionInk": 0.03,
+          "transmissionInk": 0.0046,
           "transmissionGlass": 1,
-          "Yink": 0.146,
+          "Yink": 0.15297,
           "Yglass": 0.00039,
-          "contraste": 370.682,
+          "contraste": 388.389,
           "taille": [
             540,
             520
@@ -1004,11 +1008,11 @@
             270,
             154.2
           ],
-          "transmissionInk": 0.058,
+          "transmissionInk": 0.0379,
           "transmissionGlass": 0.7006,
-          "Yink": 0.15355,
-          "Yglass": 0.04765,
-          "contraste": 3.222,
+          "Yink": 0.15981,
+          "Yglass": 0.04764,
+          "contraste": 3.355,
           "taille": [
             540,
             520
@@ -1110,7 +1114,7 @@
         "edgeMin": 0.238,
         "edgeMax": 0.27349999999999997,
         "edgeN": 72,
-        "changed": 5323,
+        "changed": 5110,
         "changedOut": 0,
         "changedVerre": 1,
         "horsAnneau": [],
@@ -1186,9 +1190,9 @@
         "alignementInfo": {
           "pixels": 31364,
           "rayonPx": 142.8,
-          "luminanceMoyenneRef": 0.34842,
+          "luminanceMoyenneRef": 0.3484,
           "compensationActive": {
-            "absMoyen": 0.000593,
+            "absMoyen": 0.000592,
             "pct": 0.1701
           },
           "compensationForcee0": {
@@ -1206,18 +1210,18 @@
       "detail": {
         "pic": 40,
         "pixelPic": [
-          517,
-          103
+          518,
+          101
         ],
         "anneau4_7": {
-          "coupe": 1.592926,
-          "active": 2.678874
+          "coupe": 3.128649,
+          "active": 4.194734
         },
         "anneau9_13": {
-          "coupe": 0.056666,
-          "active": 0.331478
+          "coupe": 0.056145,
+          "active": 0.34271
         },
-        "gainAnneau4_7": 1.682
+        "gainAnneau4_7": 1.341
       }
     },
     {
@@ -1229,53 +1233,53 @@
           "boule": {
             "meshesVisibles": 8,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 20,
-            "dont_calcul": 3,
+            "shadersAnalyses": 15,
+            "dont_calcul": 1,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "noeud": {
             "meshesVisibles": 8,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 20,
-            "dont_calcul": 3,
+            "shadersAnalyses": 15,
+            "dont_calcul": 1,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "atelier": {
             "meshesVisibles": 12,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 20,
-            "dont_calcul": 3,
+            "shadersAnalyses": 15,
+            "dont_calcul": 1,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "vitre": {
             "meshesVisibles": 6,
             "passesPleinEcran": 9,
-            "shadersAnalyses": 22,
-            "dont_calcul": 3,
+            "shadersAnalyses": 17,
+            "dont_calcul": 1,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "dragon": {
             "meshesVisibles": 8,
             "passesPleinEcran": 6,
-            "shadersAnalyses": 20,
-            "dont_calcul": 3,
+            "shadersAnalyses": 15,
+            "dont_calcul": 1,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "bouteille": {
             "meshesVisibles": 12,
             "passesPleinEcran": 9,
-            "shadersAnalyses": 28,
-            "dont_calcul": 3,
+            "shadersAnalyses": 23,
+            "dont_calcul": 1,
             "signalements": 0,
             "erreursCompilation": 0
           },
           "pipeline": {
-            "shadersAnalyses": 1,
+            "shadersAnalyses": 0,
             "erreurs": 0
           }
         },
@@ -1290,7 +1294,7 @@
         "pret": true,
         "statutCache": true,
         "webgpu": true,
-        "couleursDistinctes": 1359,
+        "couleursDistinctes": 1313,
         "pipeline": true,
         "reflexionsEcran": true,
         "erreurs": []
@@ -1322,16 +1326,16 @@
       "pass": true,
       "detail": {
         "t0": [
-          2.7000000000000006,
-          1.55,
-          3.8000000000000007
+          1.9500000000000002,
+          1.1999999999999997,
+          2.75
         ],
         "t15": [
           0.9499999999999997,
           2.05,
           1.3
         ],
-        "ecart": 3.0923292192132465,
+        "ecart": 1.9557607215607948,
         "erreurSuivi": 5.064613052477648e-15
       }
     },
@@ -1342,7 +1346,7 @@
       "detail": {
         "fin": 15,
         "immobile": 0,
-        "ecartChoregraphie": 0.5551635942332869,
+        "ecartChoregraphie": 0.6501444658618473,
         "erreurReprise": 2.220446049250313e-16
       }
     },
@@ -1354,7 +1358,7 @@
         "echantillons": 60,
         "pixelsFond": 0,
         "parTemps": {},
-        "controleCyclorama16m": 6026
+        "controleCyclorama16m": 2118
       }
     },
     {
@@ -1373,10 +1377,10 @@
         },
         "apres": {
           "gouttes1mm": 62,
-          "coulures": 9,
+          "coulures": 7,
           "rayonsMm": {
-            "min": 6.52,
-            "max": 14.12
+            "min": 1.99,
+            "max": 5.26
           },
           "drops": 64
         }
@@ -1388,45 +1392,45 @@
       "pass": true,
       "detail": {
         "avant": {
-          "Y": 111.32,
-          "S": 0.7245,
-          "teinteDeg": 17.7,
+          "Y": 103.03,
+          "S": 0.7554,
+          "teinteDeg": 14.9,
           "rgb": [
-            191.3,
-            93.5,
-            52.7
+            191.1,
+            82.5,
+            46.7
           ],
-          "bandeTeinteDeg": 20
+          "bandeTeinteDeg": 19.9
         },
         "apres": {
-          "Y": 158.6,
-          "S": 0.2978,
-          "teinteDeg": 30.7,
+          "Y": 158.92,
+          "S": 0.3009,
+          "teinteDeg": 30.4,
           "rgb": [
-            181.2,
-            155,
-            127.5
+            182.1,
+            155.2,
+            127.6
           ],
           "bandeTeinteDeg": 32.5
         },
         "variationPct": {
-          "Y": 42.5,
-          "S": -58.9
+          "Y": 54.2,
+          "S": -60.2
         }
       }
     },
     {
       "id": "T78",
       "name": "Flaque : mare compacte (rayon ≤ 70 % des réglages C18 à volume égal) au ménisque dont le reflet est net (reflets nets locaux ≥ × 1,4 dans la bande du pied)",
-      "pass": false,
+      "pass": true,
       "detail": {
         "avant": {
           "rayon": 0.2248,
-          "refletsNets": 261
+          "refletsNets": 130
         },
         "apres": {
           "rayon": 0.147,
-          "refletsNets": 212
+          "refletsNets": 544
         }
       }
     },
@@ -1435,9 +1439,9 @@
       "name": "Socle verni : les réflexions d’écran (coatSSR) ajoutent le reflet de la bouteille sous le pied (luminance de la zone + 1,5 au moins) ; étage coupé, retour à l’image sans reflet",
       "pass": true,
       "detail": {
-        "sans": 78.81,
-        "avec": 81.78,
-        "sansBis": 78.81
+        "sans": 54.99,
+        "avec": 62.98,
+        "sansBis": 54.99
       }
     },
     {
@@ -1448,12 +1452,12 @@
         "avec": {
           "rugosite": 0.04,
           "secondEnv": true,
-          "bande": 136.9
+          "bande": 139
         },
         "sans": {
           "rugosite": 0.04,
           "secondEnv": false,
-          "bande": 57.6
+          "bande": 48.1
         },
         "c18": {
           "secondEnv": false,
@@ -1471,20 +1475,20 @@
             "L": [
               162.4,
               125,
-              138.3,
+              138.4,
               121.9,
               77.3,
               74.6,
               90.8,
-              89.9,
+              90,
               71.4,
               53.4,
-              74.8,
-              53.1
+              74.7,
+              52.9
             ],
             "S": 0.448
           },
-          "goulotS": 0.255,
+          "goulotS": 0.258,
           "fogSheen": 0.6,
           "centre": 80.8,
           "marche": 44.6
@@ -1492,7 +1496,7 @@
         "nette": {
           "corps": {
             "L": [
-              173.7,
+              173.8,
               164,
               146.3,
               78.8,
@@ -1501,13 +1505,13 @@
               45.1,
               38.6,
               35.2,
-              35.1,
+              35,
               68.8,
               68.9
             ],
             "S": 0.342
           },
-          "goulotS": 0.332,
+          "goulotS": 0.334,
           "fogSheen": -1,
           "centre": 47.3,
           "marche": 67.5
@@ -1521,23 +1525,23 @@
       "detail": {
         "avec": {
           "proche": {
-            "Y": 48,
-            "D": 2.53
+            "Y": 47.6,
+            "D": 2.02
           },
           "loin": {
-            "Y": 63.4,
-            "D": 2.94
+            "Y": 57,
+            "D": 1.64
           },
           "grain": 1
         },
         "sans": {
           "proche": {
-            "Y": 47.6,
-            "D": 1.3
+            "Y": 47.3,
+            "D": 0.61
           },
           "loin": {
-            "Y": 63.4,
-            "D": 2.94
+            "Y": 57,
+            "D": 1.64
           },
           "grain": null
         },
@@ -1550,25 +1554,25 @@
       "pass": true,
       "detail": {
         "masques": {
-          "bruit": 0.46,
-          "sansBuee": 37.3,
-          "sansGouttes": 4.98,
-          "retour": 0.0054,
+          "bruit": 0.4,
+          "sansBuee": 40.64,
+          "sansGouttes": 2.38,
+          "retour": 0.0009,
           "show": [
             1,
             1
           ]
         },
         "plaque": {
-          "bois": 8.93,
-          "laque": 0.08,
+          "bois": 5.4,
+          "laque": 0.07,
           "adresse": "?nots=&noloop=&givre=0.4&plaque=bois"
         },
         "lumiere": {
-          "y1": 83.2,
-          "y0": 58.1,
-          "rb0": 1.7676,
-          "rb1": 2.2477,
+          "y1": 74.5,
+          "y0": 58.3,
+          "rb0": 1.9254,
+          "rb1": 2.3257,
           "p0": [
             -6.933802869680026,
             3.7557725022871264,
@@ -1589,11 +1593,11 @@
     },
     {
       "id": "T85",
-      "name": "Modèles de bouteille : six modèles (profil fermé, capsule sur le goulot, remplissage sous la capsule, étiquette sur le corps droit) ; page ?modele=champenoise sans erreur",
+      "name": "Modèles de bouteille : 10 modèles (profil fermé, capsule sur le goulot, remplissage sous la capsule, étiquette sur le corps, effilé pour CEDEA) ; page ?modele=champenoise sans erreur",
       "pass": true,
       "detail": {
         "modele": "champenoise",
-        "couleurs": 1302,
+        "couleurs": 1323,
         "infos": [
           {
             "modele": "studio",
@@ -1666,9 +1670,61 @@
             "remplissage": 0.6814399999999999,
             "etiquetteBas": 0.25108809788839737,
             "etiquette": 0.989
+          },
+          {
+            "modele": "cedea-enrosadira-naturale",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.9692166545082377,
+            "capBas": 0.9449999928474426,
+            "capHaut": 1,
+            "remplissage": 0.83,
+            "etiquetteBas": 0.3,
+            "etiquette": 0.8015
+          },
+          {
+            "modele": "cedea-enrosadira-frizzante",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.9692166545082377,
+            "capBas": 0.9449999928474426,
+            "capHaut": 1,
+            "remplissage": 0.83,
+            "etiquetteBas": 0.3,
+            "etiquette": 0.8015
+          },
+          {
+            "modele": "cedea-81-naturale",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.9692933961220422,
+            "capBas": 0.9449999928474426,
+            "capHaut": 1,
+            "remplissage": 0.83,
+            "etiquetteBas": 0.3,
+            "etiquette": 0.7865
+          },
+          {
+            "modele": "cedea-81-frizzante",
+            "hauteur": 1,
+            "axeBas": 0,
+            "axeHaut": 0,
+            "verreHaut": 0.9692933961220422,
+            "capBas": 0.9449999928474426,
+            "capHaut": 1,
+            "remplissage": 0.83,
+            "etiquetteBas": 0.3,
+            "etiquette": 0.7865
           }
         ],
         "bons": [
+          true,
+          true,
+          true,
+          true,
           true,
           true,
           true,
@@ -1685,18 +1741,18 @@
       "pass": true,
       "detail": {
         "panneau": {
-          "sections": 8,
-          "controles": 69,
+          "sections": 9,
+          "controles": 85,
           "ouvert": true,
           "ecart": 0.0001
         },
         "liquide": {
-          "rb0": 0.332,
-          "rb1": 0.521
+          "rb0": 0.317,
+          "rb1": 0.497
         },
         "exposition": {
-          "y0": 83.3,
-          "y1": 122.6
+          "y0": 74.5,
+          "y1": 113.7
         },
         "soleil": {
           "h0": 3.756,
@@ -1718,7 +1774,7 @@
           "f1": [
             0,
             28,
-            4
+            4.1
           ],
           "memeEnv": true
         },
@@ -1766,8 +1822,8 @@
       "pass": true,
       "detail": {
         "canette-glacons": {
-          "couleurs": 1701,
-          "bleu": 0.888,
+          "couleurs": 1482,
+          "bleu": 0.889,
           "verre": true,
           "caustiques": true,
           "fond": "#6d8ba6",
@@ -1777,7 +1833,7 @@
           "erreurs": []
         },
         "canette": {
-          "couleurs": 1636,
+          "couleurs": 1131,
           "bleu": 0.757,
           "verre": false,
           "caustiques": false,
@@ -1788,7 +1844,7 @@
           "erreurs": []
         },
         "canette-alu": {
-          "couleurs": 1569,
+          "couleurs": 1055,
           "bleu": 0,
           "verre": false,
           "caustiques": false,
@@ -1799,8 +1855,8 @@
           "erreurs": []
         },
         "canette-alu-glacons": {
-          "couleurs": 1673,
-          "bleu": 0.584,
+          "couleurs": 1466,
+          "bleu": 0.587,
           "verre": true,
           "caustiques": true,
           "fond": "#6d8ba6",
@@ -1817,14 +1873,14 @@
       "pass": true,
       "detail": {
         "buee": 0.6,
-        "gouttes": 48,
-        "coulures": 7,
-        "flaque": 6.17,
-        "bruit": 1.18,
-        "mouille": 20.37,
-        "sansBuee": 12.63,
-        "sansGouttes": 10.13,
-        "retour": 0.0045
+        "gouttes": 63,
+        "coulures": 8,
+        "flaque": 6.94,
+        "bruit": 1.15,
+        "mouille": 16.63,
+        "sansBuee": 13.07,
+        "sansGouttes": 5.4,
+        "retour": 0.0017
       }
     },
     {
@@ -1832,9 +1888,9 @@
       "name": "Canette dans le bac : coulures émises, flaque du socle vide (l’eau reste dans le bac)",
       "pass": true,
       "detail": {
-        "coulures": 16,
+        "coulures": 14,
         "flaque": 0,
-        "gouttes": 41
+        "gouttes": 64
       }
     },
     {
@@ -1845,45 +1901,149 @@
         "octetsAbsentDeuxFois": 0,
         "octetsAbsentVsNeutre": 0,
         "octetsDeuxRendus": 0,
-        "octetsActifVsNeutre": 9789,
+        "octetsActifVsNeutre": 9730,
         "octetsRetourVsAbsent": 0,
         "longueur": 921600
       }
     },
     {
       "id": "S6",
-      "name": "Balayage Studio : 26 scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire",
-      "pass": true,
+      "name": "Balayage Studio : 48 scènes (tous les modèles et objets, décor or) ; simulation, tiroirs et volets, givre partout sauf sur les objets du lab et les lunettes (coupé à l’ouverture), ambiances, préréglages, mode appareil photo, débouchage : aucune erreur, image ni plate ni noire",
+      "pass": false,
       "detail": {
-        "scenes": 26,
-        "detail": [
-          "modele=studio:661",
-          "modele=c9:662",
-          "modele=bordelaise:662",
-          "modele=alsacienne:660",
-          "modele=bourguignonne:657",
-          "modele=champenoise:663",
-          "decor=or:1127",
-          "objet=dragon:800",
-          "objet=boule:778",
-          "objet=cube:778",
-          "objet=noeud:836",
-          "objet=loupe:653",
-          "objet=biere-blonde:911",
-          "objet=biere-blanche:912",
-          "objet=biere-ambree:912",
-          "objet=biere-rousse:910",
-          "objet=biere-brune:911",
-          "objet=canette-glacons:920",
-          "objet=canette:957",
-          "objet=canette-alu:935",
-          "objet=canette-alu-glacons:901",
-          "objet=parfum-for-her-edp:780",
-          "objet=parfum-for-her:787",
-          "objet=parfum-for-her-diamonds:782",
-          "objet=lady-million:817",
-          "objet=lady-million-royal:816"
-        ]
+        "echecs": [
+          {
+            "scene": "objet=biere-blonde",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": true,
+            "givreCoupe": false,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "biere",
+            "couleurs": 786,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=biere-blanche",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": true,
+            "givreCoupe": false,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "biere",
+            "couleurs": 785,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=biere-ambree",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": true,
+            "givreCoupe": false,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "biere",
+            "couleurs": 768,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=biere-rousse",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": true,
+            "givreCoupe": false,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "biere",
+            "couleurs": 765,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=biere-brune",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": true,
+            "givreCoupe": false,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "biere",
+            "couleurs": 744,
+            "noirsPct": 0.59
+          },
+          {
+            "scene": "objet=parfum-for-her-edp",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": false,
+            "givreCoupe": true,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "soda",
+            "couleurs": 544,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=parfum-for-her",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": false,
+            "givreCoupe": true,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "soda",
+            "couleurs": 550,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=parfum-for-her-diamonds",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": false,
+            "givreCoupe": true,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "soda",
+            "couleurs": 550,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=lady-million",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": false,
+            "givreCoupe": true,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "soda",
+            "couleurs": 784,
+            "noirsPct": 0
+          },
+          {
+            "scene": "objet=lady-million-royal",
+            "ok": false,
+            "tiroirs": 4,
+            "givre": false,
+            "givreCoupe": true,
+            "givreOk": false,
+            "miseAuPoint": true,
+            "mousse": null,
+            "boisson": "soda",
+            "couleurs": 782,
+            "noirsPct": 0
+          }
+        ],
+        "scenes": 48
       }
     },
     {
@@ -1895,7 +2055,56 @@
         "ssrApresChargement": true,
         "avertissementRepli": false,
         "erreursApres": 0,
-        "couleurs": 881
+        "couleurs": 880
+      }
+    },
+    {
+      "id": "S8",
+      "name": "Vue propre : H masque l’interface sans déplacer l’image, Échap et le bouton la quittent (le tiroir ouvert reste ouvert), H s’écrit dans un champ texte",
+      "pass": true,
+      "detail": {
+        "masque": {
+          "propre": true,
+          "hud": false,
+          "live": false,
+          "vue": false,
+          "pages": false,
+          "retour": true,
+          "tiroir": true
+        },
+        "cadre": [
+          "0,0,480,270",
+          "0,0,480,270"
+        ],
+        "echap": {
+          "propre": false,
+          "hud": true,
+          "live": true,
+          "vue": true,
+          "pages": true,
+          "retour": false,
+          "tiroir": true
+        },
+        "bouton": {
+          "propre": false,
+          "hud": true,
+          "live": true,
+          "vue": true,
+          "pages": true,
+          "retour": false,
+          "tiroir": true
+        },
+        "champ": {
+          "propre": false,
+          "hud": true,
+          "live": true,
+          "vue": true,
+          "pages": true,
+          "retour": false,
+          "tiroir": true,
+          "texte": "h"
+        },
+        "erreurs": 0
       }
     },
     {
@@ -2118,12 +2327,12 @@
         },
         "proche_flou": {
           "maxLSB": 169,
-          "pixelsAu_dessus2LSB": 11702,
+          "pixelsAu_dessus2LSB": 11698,
           "pixelsMesures": 360000
         },
         "proche_flou_avec_bloom": {
           "maxLSB": 169,
-          "pixelsAu_dessus2LSB": 11702,
+          "pixelsAu_dessus2LSB": 11698,
           "pixelsMesures": 360000
         }
       }
@@ -2135,7 +2344,7 @@
       "detail": {
         "ecartAC_LSB": 0,
         "ecartAD_LSB": 0,
-        "temoinFlouEnVol_LSB": 179
+        "temoinFlouEnVol_LSB": 118
       }
     },
     {

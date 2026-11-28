@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Comparaison des reflets — Studio</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui;background:#171719;color:#eee}body{max-width:1080px;margin:auto;padding:30px 22px}h1{font-size:28px;font-weight:550;margin-bottom:8px}p{color:#bdb8b4;max-width:850px}a{color:#efac8e}nav{display:flex;gap:22px;flex-wrap:wrap}button{font:inherit;color:inherit;background:#252527;border:1px solid #555;border-radius:6px;padding:9px 13px;cursor:pointer}button[aria-pressed=true]{background:#834931;border-color:#f0b598}#choices{display:flex;gap:8px;flex-wrap:wrap;margin:26px 0 18px}#frame{position:relative;aspect-ratio:3/2;overflow:hidden;border-radius:10px;background:#111}img{position:absolute;width:100%;height:100%;object-fit:contain}#experimental{clip-path:inset(0 0 0 50%)}#line{position:absolute;left:50%;height:100%;border-left:2px solid #fff;pointer-events:none}.badge{position:absolute;bottom:14px;padding:5px 10px;background:#141416d9;border-radius:4px;font-size:13px}.left{left:14px}.right{right:14px}input{width:100%;accent-color:#edaa8d}label{display:block;margin:15px 0 5px}small{color:#b5b0ab}#caption{min-height:3em}a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #ffc2a7;outline-offset:4px}
+</style></head><body>
+<nav><a href="studio.html?givre=0.4">Studio</a><a href="local.html">Lab</a></nav>
+<h1>Même verre, nouveaux reflets</h1>
+<section aria-labelledby="v4-title"><h2 id="v4-title">Moins de mémoire, même givre et mêmes reflets</h2>
+<p id="v4-memory">Chargement de la validation mémoire…</p>
+<p id="v4-quality"></p>
+<h3>2560 × 1440 · mesure indicative avant saturation du GPU</h3>
+<div style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>Version</th><th>FPS moyens</th><th>Coût moyen par image</th></tr></thead><tbody id="v4-perf"></tbody></table></div>
+<p id="v4-note"></p>
+<p><small>Six paires alternées, scène humide et caméra animées, givre 40 %, DOF, bloom et TRAA actifs, densité 1. L’activité GPU extérieure n’était pas isolée. Les séries suivantes ont été interrompues sous saturation ; un autre rendu était en cours. Un gain de FPS plus net reste à confirmer à charge stable.</small></p>
+<p>Deux textures inutilisées ont été supprimées. Les cellules du givre sont calculées uniquement lorsqu’elles peuvent contribuer à l’image. Résolution, précision, nombre d’échantillons et débruitage des reflets sont conservés.</p>
+<p>Temps réel reste le moteur par défaut. <a href="studio-advanced.html?givre=0.4">Ouvrir les Reflets avancés optimisés</a></p></section>
+<details><summary>Résultats de la troisième optimisation</summary>
+<section aria-labelledby="v3-title"><h2 id="v3-title">Reflets avancés : optimisation à 2560 × 1440</h2>
+<p id="v3-note">Chargement des mesures…</p>
+<div style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>Série</th><th>Version</th><th>FPS moyens</th><th>Coût moyen par image</th></tr></thead><tbody id="v3-perf"></tbody></table></div>
+<p id="v3-context"></p>
+<p><small>2560 × 1440, densité 1, scène humide et caméra animées, givre 40 %, DOF, bloom et TRAA actifs. Six paires avant/après en ordre alterné ; contrôle des trois moteurs en deux passages inversés. Chauffe exclue, lots avec attente de fin GPU. Activité GPU extérieure non isolée : comparer les versions dans une même série, pas les chiffres de sessions différentes.</small></p>
+<p id="v3-quality"></p>
+<p>Les calculs de transmission du verre sont réutilisés entre les deux dessins d’une même image, en pleine précision. Cela ajoute 56,25 Mio de mémoire GPU à cette résolution. Les appareils incompatibles gardent le chemin précédent.</p>
+<p>Temps réel reste le moteur par défaut. <a href="studio-advanced.html?givre=0.4">Ouvrir les Reflets avancés optimisés</a></p></section>
+</details>
+<details><summary>Résultats de la deuxième optimisation</summary>
+<section aria-labelledby="v2-title"><h2 id="v2-title">Deuxième optimisation des Reflets avancés</h2>
+<p id="v2-note">Chargement des mesures…</p>
+<div style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>Canevas</th><th>Version</th><th>FPS moyens</th><th>Coût moyen par image</th></tr></thead><tbody id="v2-perf"></tbody></table></div>
+<p><small>Scène humide et caméra animées, givre 40 %, DOF, bloom et TRAA actifs, densité 1. À 1440 × 900 : six paires avant/après en ordre alterné. À 2560 × 1440 : deux passages par moteur en ordre inversé. Chauffe exclue, attente de fin GPU pour les lots. Activité GPU extérieure non isolée ; le plafond d’affichage observé est proche de 165 FPS.</small></p>
+<p id="v2-quality"></p><p>Temps réel reste le moteur par défaut. <a href="studio-advanced.html?givre=0.4">Ouvrir les Reflets avancés optimisés</a></p></section>
+</details>
+<details><summary>Résultats de la première optimisation</summary>
+<section aria-labelledby="optimization-title"><h2 id="optimization-title">Première optimisation à qualité conservée</h2>
+<p id="optimization-note">Chargement du comparatif avant / après…</p>
+<div style="overflow:auto"><table style="width:100%;text-align:left"><thead><tr><th>Moteur</th><th>FPS affichés</th><th>Coût complet par image</th></tr></thead><tbody id="optimization-perf"></tbody></table></div>
+<p><small>1440 × 900, densité 1, scène humide animée et caméra en mouvement. Givre 40 %, profondeur de champ, bloom et anticrénelage temporel actifs. Deux passages en ordre inversé, chauffe exclue, activité GPU extérieure non isolée. Les fluctuations du poste limitent la précision des FPS.</small></p>
+<p id="optimization-quality"></p>
+<p><a href="studio-advanced.html?givre=0.4">Ouvrir le Studio avec les reflets optimisés</a></p></section>
+</details>
+<h2>Aspect des deux moteurs</h2>
+<p>Captures à caméra, éclairage, résolution et simulation identiques : 900 × 600, givre 40 %, 20 secondes simulées, 64 gouttes et 10 coulures. Profondeur de champ et bloom coupés dans les deux versions pour observer les matières.</p>
+<div id="choices" role="group" aria-label="Scène comparée"></div>
+<label for="split">Déplacer la séparation : Temps réel à gauche, Reflets avancés à droite</label><input id="split" type="range" min="0" max="100" value="50">
+<div id="frame"><img id="stable" alt="Rendu Temps réel"><img id="experimental" alt="Rendu Reflets avancés"><div id="line"></div><span class="badge left">Temps réel · r187</span><span class="badge right">Reflets avancés</span></div>
+<p id="caption" aria-live="polite"></p>
+<small>Ces images sont des captures de validation, pas un benchmark de performances. Le mode Reflets avancés utilise un environnement filtré en compute, des sondes locales et un SSR débruité. Les différences combinent ces changements ; elles ne mesurent pas le SSR seul.</small>
+<section aria-labelledby="perf-title"><h2 id="perf-title">Mesures antérieures à l’optimisation</h2>
+<p id="perf-note">Chargement des mesures du poste…</p><div style="overflow:auto"><table style="width:100%;text-align:left;border-collapse:collapse"><thead><tr><th>Scène</th><th>Image</th><th>Temps réel</th><th>Reflets avancés</th><th>Écart FPS</th><th>Rendu complet</th></tr></thead><tbody id="perf"></tbody></table></div>
+<p><small>Dimensions du canevas indiquées dans le tableau, densité 1. Deux passages par moteur en ordre inversé, compilation et chauffe exclues. FPS de la boucle d’affichage ; rendu complet = temps moyen par image en lots, avec attente de fin GPU. Scènes figées, activité GPU extérieure non isolée. Ces mesures ne couvrent pas tous les appareils.</small></p></section>
+<script>
+Promise.all(['reflections-v4-paired.json','reflections-v4-quality.json','reflections-v4-guides-tests.json'].map(file=>fetch('../shots/'+file).then(r=>{if(!r.ok)throw Error();return r.json()}))).then(([paired,quality,memory])=>{
+ for(const mode of ['before','after']){
+  const rows=paired.runs.filter(r=>r.mode===mode);if(rows.length!==6)throw Error('Mesures incomplètes');
+  const mean=key=>rows.reduce((sum,r)=>sum+r[key],0)/rows.length;
+  const tr=document.createElement('tr');for(const text of [mode==='before'?'Reflets avancés · avant':'Reflets avancés · optimisé',mean('fps').toFixed(1)+' FPS',mean('completeFrameMs').toFixed(2)+' ms']){const td=document.createElement('td');td.textContent=text;td.style.padding='10px 12px 10px 0';tr.append(td);}document.getElementById('v4-perf').append(tr);
+ }
+ document.getElementById('v4-note').textContent='Mesure indicative du '+new Date(paired.date).toLocaleString('fr-FR')+' : baisse médiane de '+(paired.summary.medianTimeGain*100).toFixed(1)+' % du coût par image, hausse médiane de '+(paired.summary.medianFpsGain*100).toFixed(1)+' % des FPS. Ce résultat reste limité et ne justifie pas un changement de moteur par défaut.';
+ const saved=memory.comparisons.find(r=>r.width===2560&&r.height===1440);
+ if(!saved||memory.errors.length)throw Error('Validation mémoire manquante');
+ document.getElementById('v4-memory').textContent=saved.savedMiB.toLocaleString('fr-FR',{maximumFractionDigits:1})+' Mio de textures économisés à 2560 × 1440. Le surcoût net des optimisations par rapport à la version précédant le cache passe de 56,25 à '+(56.25-saved.savedMiB).toLocaleString('fr-FR',{maximumFractionDigits:2})+' Mio (−'+(saved.savedMiB/56.25*100).toLocaleString('fr-FR',{maximumFractionDigits:2})+' %). Le cache du verre reste en pleine précision.';
+ document.getElementById('v4-quality').textContent=quality.length===9&&quality.every(r=>r.width===2560&&r.height===1440&&r.hdrIdentical&&r.hdrFinite&&r.displayIdentical)?'Qualité vérifiée : neuf scènes à 2560 × 1440 identiques au bit près en HDR et pixel par pixel dans les captures finales. Reflets, gouttes, mouvement, givre fin et grossier, couture UV et grain désactivé sont contrôlés. Aucun seuil assoupli.':'Validation des neuf scènes à consulter.';
+}).catch(()=>{document.getElementById('v4-note').textContent='Les résultats de cette validation ne sont pas disponibles sur ce serveur.';});
+Promise.all(['reflections-v3-final-paired.json','reflections-v3-benchmark-2560.json','reflections-v3-quality.json'].map(file=>fetch('../shots/'+file).then(r=>{if(!r.ok)throw Error();return r.json()}))).then(([paired,control,quality])=>{
+ const controlMeans={};
+ for(const [report,modes]of [[paired,['before','after']],[control,['standard','before','after']]])for(const mode of modes){
+  const rows=report.runs.filter(r=>r.mode===mode);if(rows.length!==(report===paired?6:2))throw Error('Mesures incomplètes');
+  const mean=key=>rows.reduce((sum,r)=>sum+r[key],0)/rows.length;
+  if(report===control)controlMeans[mode]={fps:mean('fps'),ms:mean('completeFrameMs')};
+  const tr=document.createElement('tr');for(const text of [report===paired?'Six paires':'Contrôle · 3 moteurs',{standard:'Temps réel',before:'Reflets avancés · avant',after:'Reflets avancés · optimisé'}[mode],mean('fps').toFixed(1)+' FPS',mean('completeFrameMs').toFixed(2)+' ms']){const td=document.createElement('td');td.textContent=text;td.style.padding='10px 12px 10px 0';tr.append(td);}document.getElementById('v3-perf').append(tr);
+ }
+ document.getElementById('v3-note').textContent='Mesure du '+new Date(paired.date).toLocaleString('fr-FR')+' : coût par image réduit de '+(paired.summary.medianTimeGain*100).toFixed(1)+' % en médiane ; évolution médiane des FPS : '+(paired.summary.medianFpsGain*100).toFixed(1)+' % sur les six paires.';
+ document.getElementById('v3-context').textContent='Le contrôle indépendant des trois moteurs donne '+((controlMeans.after.fps/controlMeans.before.fps-1)*100).toFixed(1)+' % de FPS et '+((1-controlMeans.after.ms/controlMeans.before.ms)*100).toFixed(1)+' % de coût en moins. Le gain de FPS varie selon la série ; Temps réel conserve une avance importante.';
+ document.getElementById('v3-quality').textContent=quality.length===5&&quality.every(r=>r.width===2560&&r.height===1440&&r.hdrIdentical&&r.hdrFinite&&r.displayIdentical)?'Qualité vérifiée à 2560 × 1440 : zéro différence dans les images HDR et les captures finales des cinq scènes, y compris mouvement, reflets, gouttes et givre. Aucun seuil de test assoupli.':'Validation des images à consulter.';
+}).catch(()=>{document.getElementById('v3-note').textContent='Les mesures de cette optimisation ne sont pas disponibles sur ce serveur.';});
+Promise.all(['reflections-v2-final-paired.json','reflections-v2-benchmark-2560.json','reflections-v2-quality.json'].map(file=>fetch('../shots/'+file).then(r=>{if(!r.ok)throw Error();return r.json()}))).then(([paired,large,quality])=>{
+ for(const [report,modes]of [[paired,['before','after']],[large,['standard','before','after']]])for(const mode of modes){
+  const rows=report.runs.filter(r=>r.mode===mode);if(rows.length!==(report===paired?6:2))throw Error('Mesures incomplètes');
+  const mean=key=>rows.reduce((sum,r)=>sum+r[key],0)/rows.length;
+  const tr=document.createElement('tr');for(const text of [report.viewport.join(' × '),{standard:'Temps réel',before:'Reflets avancés · version précédente',after:'Reflets avancés · nouvelle version'}[mode],mean('fps').toFixed(1)+' FPS',mean('completeFrameMs').toFixed(2)+' ms']){const td=document.createElement('td');td.textContent=text;td.style.padding='10px 12px 10px 0';tr.append(td);}document.getElementById('v2-perf').append(tr);
+ }
+ document.getElementById('v2-note').textContent='Mesure du '+new Date(paired.date).toLocaleString('fr-FR')+' : gain médian de '+(paired.summary.medianTimeGain*100).toFixed(1)+' % sur le coût par image des six paires à 1440 × 900. Le regroupement des commandes réduit les envois GPU de 39 à 26 par image dans le scénario validé.';
+ document.getElementById('v2-quality').textContent=quality.length===5&&quality.every(r=>r.hdrIdentical&&r.hdrFinite&&r.displayIdentical)?'Qualité vérifiée : zéro différence dans les images HDR et les captures finales des cinq scènes, y compris mouvement, gouttes et givre. Résolution, échantillonnage et débruitage conservés.':'Validation des images à consulter.';
+}).catch(()=>{document.getElementById('v2-note').textContent='Les mesures de la dernière optimisation ne sont pas disponibles sur ce serveur.';});
+Promise.all(['reflections-optimization-benchmark.json','reflections-optimization-quality.json'].map(file=>fetch('../shots/'+file).then(r=>{if(!r.ok)throw Error();return r.json()}))).then(([report,quality])=>{
+ const means={};
+ for(const [mode,label]of [['standard','Temps réel'],['before','Reflets avancés · avant'],['after','Reflets avancés · optimisé']]){
+  const rows=report.runs.filter(r=>r.mode===mode);if(rows.length!==2)throw Error('Mesure incomplète');
+  const mean=key=>rows.reduce((sum,r)=>sum+r[key],0)/rows.length;means[mode]={fps:mean('fps'),ms:mean('completeFrameMs')};
+  const tr=document.createElement('tr');for(const text of [label,mean('fps').toFixed(1)+' FPS',mean('completeFrameMs').toFixed(2)+' ms']){const td=document.createElement('td');td.textContent=text;td.style.padding='10px 12px 10px 0';tr.append(td);}document.getElementById('optimization-perf').append(tr);
+ }
+ document.getElementById('optimization-note').textContent='Mesure du '+new Date(report.date).toLocaleString('fr-FR')+' : coût de rendu réduit de '+((1-means.after.ms/means.before.ms)*100).toFixed(1)+' %, FPS moyens en hausse de '+((means.after.fps/means.before.fps-1)*100).toFixed(1)+' %. Temps réel reste le moteur par défaut.';
+ document.getElementById('optimization-quality').textContent=quality.length===5&&quality.every(r=>r.hdrIdentical&&r.hdrFinite&&r.displayIdentical)?'Qualité vérifiée : images HDR et captures finales identiques pixel par pixel dans les cinq cas (humide, métal, mouvement, givre seul et sec). Résolution, échantillonnage et débruitage des reflets conservés.':'Consulter le rapport de validation des images.';
+}).catch(()=>{document.getElementById('optimization-note').textContent='Le comparatif avant / après n’est pas disponible sur ce serveur.';});
+const cases=[['wet','Verre humide','Le givre et les gouttes restent visibles dans les deux versions.'],['no-drops','Givre seul','Les gouttes sont masquées, la buée et le givre restent visibles.'],['dry','Verre sec','Buée, givre et gouttes masqués, sans changer la simulation ni la caméra.'],['floor','Flaque et vernis','Les deux méthodes traitent différemment le vernis : comparer aussi le reflet de la bouteille sur le socle.'],['metal','Socle métallique','Même acier et même vue : comparer la continuité du reflet et la lumière du décor.']];
+const stable=document.getElementById('stable'),experimental=document.getElementById('experimental'),caption=document.getElementById('caption'),choices=document.getElementById('choices');
+function select(id,text){stable.src='../shots/reflections-stable-'+id+'.png';experimental.src='../shots/reflections-experimental-'+id+'.png';caption.textContent=text;for(const button of choices.children)button.setAttribute('aria-pressed',String(button.dataset.id===id));}
+for(const [id,label,text]of cases){const button=document.createElement('button');button.textContent=label;button.dataset.id=id;button.onclick=()=>select(id,text);choices.append(button);}select(...[cases[0][0],cases[0][2]]);
+document.getElementById('split').oninput=event=>{const value=event.target.value;experimental.style.clipPath='inset(0 0 0 '+value+'%)';document.getElementById('line').style.left=value+'%';};
+Promise.all(['render-modes-benchmark.json','render-modes-benchmark-1440.json'].map(file=>fetch('../shots/'+file).then(r=>{if(!r.ok)throw Error();return r.json()}))).then(reports=>{
+ for(const report of reports){
+  const names={wet:'Studio · verre humide',metal:'Studio · métal',bottle:'Lab · bouteille'};
+  const mean=rows=>rows.reduce((a,b)=>a+b,0)/rows.length;
+  for(const scene of ['wet','metal','bottle']){
+    const a=report.runs.filter(r=>r.scene===scene&&r.mode==='standard'),b=report.runs.filter(r=>r.scene===scene&&r.mode==='advanced');if(a.length<2||b.length<2)continue;
+    const fa=mean(a.map(r=>r.fps)),fb=mean(b.map(r=>r.fps)),row=document.createElement('tr');
+    for(const text of [names[scene],a[0].setup.width+' × '+a[0].setup.height,fa.toFixed(1)+' FPS',fb.toFixed(1)+' FPS',((fb/fa-1)*100).toFixed(1)+' %',mean(a.map(r=>r.completeFrameMs)).toFixed(2)+' → '+mean(b.map(r=>r.completeFrameMs)).toFixed(2)+' ms']){const td=document.createElement('td');td.style.padding='10px 8px 10px 0';td.textContent=text;row.append(td);}document.getElementById('perf').append(row);
+  }
+  }
+  document.getElementById('perf-note').textContent='Mesures du '+new Date(reports[0].date).toLocaleString('fr-FR')+'. Le moteur Temps réel reste le défaut tant qu’un gain visuel et de fluidité n’est pas établi.';
+}).catch(()=>{document.getElementById('perf-note').textContent='Les mesures ne sont pas disponibles sur ce serveur.';});
+</script></body></html>

@@ -15,11 +15,12 @@ import {
 } from 'three/webgpu';
 import {
   abs, color, exp, float, fract, materialColor, max, min, mix, mx_fractal_noise_float, mx_noise_float, normalWorld, positionLocal,
-  positionWorld, sin, smoothstep, time, vec2, vec3, length,
+  positionWorld, sin, smoothstep, time, vec2, vec3, length, uniform,
 } from 'three/tsl';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { filteredNoise, metalFinish, reliefNormal } from './material-detail.js';
 import { PEDESTAL, planeBump, type DecorContext, type DecorParts } from './decor.js';
+import { HALL_WATER_DEFAULTS, HALL_WATER_MIN, HALL_WATER_MAX, type HallWaterSettings, type HallWaterControls } from './hall-water-controls.js';
 
 type F = Node<'float'>;
 const p = positionWorld;
@@ -187,14 +188,36 @@ export function goldHall({ socleTop }: DecorContext): DecorParts {
   ];
 
   // Eau : surface vernie très sombre et chaude ; ondes concentriques depuis le socle, houle lente et rides du vent.
+  const waterSettings = { ...HALL_WATER_DEFAULTS };
+  const reflection = uniform(waterSettings.intensity), waveAmplitude = uniform(waterSettings.waves);
   const water = new MeshPhysicalNodeMaterial({ color: '#0b0804', roughness: 0.06, metalness: 0, ior: 1.333,
-    clearcoat: 1, clearcoatRoughness: 0.025, envMapIntensity: 0.3 });
+    clearcoat: 1, clearcoatRoughness: 0.025, envMapIntensity: 0.9 });
+  // Garder le lobe compilé même à intensité zéro ; son poids reste un uniform.
+  water.clearcoatNode = reflection;
+  water.specularIntensityNode = reflection;
+  // Le pipeline lit ce poids et la rugosité locale sans modifier les passes de capture du décor.
+  water.userData.localCoatSSR = true;
+  const hallWater: HallWaterControls = {
+    get: () => ({ ...waterSettings }),
+    set(next) {
+      for (const key of Object.keys(HALL_WATER_DEFAULTS) as (keyof HallWaterSettings)[]) {
+        const value = next[key];
+        if (value !== undefined && Number.isFinite(value)) waterSettings[key] = Math.min(HALL_WATER_MAX[key], Math.max(HALL_WATER_MIN[key], value));
+      }
+      reflection.value = waterSettings.intensity;
+      waveAmplitude.value = waterSettings.waves;
+      water.envMapIntensity = 0.9 * waterSettings.intensity;
+      water.roughness = 0.02 + 0.22 * (1 - waterSettings.sharpness);
+      water.clearcoatRoughness = 0.008 + 0.18 * (1 - waterSettings.sharpness);
+    },
+  };
+  hallWater.set(waterSettings);
   const waves = planeBump((u, v) => {
     const r = length(vec2(u, v));
     const rings = sin(r.mul(16).sub(time.mul(1.4))).mul(smoothstep(6, 0.4, r)).mul(smoothstep(0.32, 0.6, r)).mul(0.0035);
     const swell = sin(u.mul(0.9).add(v.mul(0.5)).add(time.mul(0.45))).mul(0.004);
     const ripples = mx_fractal_noise_float(vec3(u.mul(2.2), v.mul(2.2).add(time.mul(0.12)), time.mul(0.07)), 3, 2, 0.5).mul(0.0025);
-    return rings.add(swell).add(ripples) as F;
+    return rings.add(swell).add(ripples).mul(waveAmplitude) as F;
   }, 'floor');
   water.normalNode = waves;
   water.clearcoatNormalNode = waves;
@@ -221,6 +244,6 @@ export function goldHall({ socleTop }: DecorContext): DecorParts {
     floorGeometry: new PlaneGeometry(W, L).translate(0, -((HALL.front + HALL.back) / 2 - 4.25), 0),
     pedestal: { geometry: new CylinderGeometry(0.34, 0.36, PEDESTAL.height, 96, 1), material: pedMat },
     extras: [room, ...ledges, light, ...frame, ...leaves],
-    lights: spots,
+    lights: spots, hallWater,
   };
 }

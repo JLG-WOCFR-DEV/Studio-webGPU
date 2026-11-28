@@ -1,0 +1,108 @@
+{
+  "satin": {
+    "color": {
+      "source": "sources\\stager-textiles-v1\\Satin-4K_images\\base_color_image_texture.jpg",
+      "file": "satin-color.jpg",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 980052
+    },
+    "surface": {
+      "source": "sources\\stager-textiles-v1\\Satin-4K_images\\ambient_occlusion_image_texture_roughness_image_texture.png",
+      "file": "satin-surface.png",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 5890065,
+      "webp": {
+        "file": "satin-surface.webp",
+        "bytes": 4198814,
+        "encoding": "sans perte"
+      }
+    },
+    "normal": {
+      "source": "sources\\stager-textiles-v1\\Satin-4K_images\\normal_image_texture.png",
+      "file": "satin-normal.png",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 9580960,
+      "webp": {
+        "file": "satin-normal.webp",
+        "bytes": 8025178,
+        "encoding": "sans perte"
+      }
+    },
+    "anisotropy": {
+      "source": "sources\\stager-textiles-v1\\Satin-4K_images\\roughness_image_texture.png",
+      "file": "satin-anisotropy.png",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 2164655,
+      "webp": {
+        "file": "satin-anisotropy.webp",
+        "bytes": 7544,
+        "encoding": "avec perte q80"
+      }
+    }
+  },
+  "silk": {
+    "color": {
+      "source": "sources\\stager-textiles-v1\\Silk-4K_images\\base_color_image_texture.jpg",
+      "file": "silk-color.jpg",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 906603
+    },
+    "surface": {
+      "source": "sources\\stager-textiles-v1\\Silk-4K_images\\ambient_occlusion_image_texture_roughness_image_texture.png",
+      "file": "silk-surface.png",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 5760869,
+      "webp": {
+        "file": "silk-surface.webp",
+        "bytes": 4178746,
+        "encoding": "sans perte"
+      }
+    },
+    "normal": {
+      "source": "sources\\stager-textiles-v1\\Silk-4K_images\\normal_image_texture.png",
+      "file": "silk-normal.png",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 8262884,
+      "webp": {
+        "file": "silk-normal.webp",
+        "bytes": 6862602,
+        "encoding": "sans perte"
+      }
+    },
+    "anisotropy": {
+      "source": "sources\\stager-textiles-v1\\Silk-4K_images\\roughness_image_texture.png",
+      "file": "silk-anisotropy.png",
+      "size": [
+        2048,
+        2048
+      ],
+      "bytes": 2221998,
+      "webp": {
+        "file": "silk-anisotropy.webp",
+        "bytes": 9792,
+        "encoding": "avec perte q80"
+      }
+    }
+  }
+}

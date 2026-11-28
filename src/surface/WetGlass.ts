@@ -2,7 +2,8 @@
 //
 // Deux cartes GPU, mises à jour par des passes plein écran (QuadMesh) dans l'espace UV :
 //   état   (ping-pong, RGBA16F) : r = buée f ∈ [0,1], g = couverture de microgouttes w ∈ [0,1],
-//                                 b = hauteur des gouttelettes posées (mm), a = libre
+//                                 b = hauteur des gouttelettes posées (mm),
+//                                 a = buée sans les traces des gouttes (affichage « gouttes masquées »)
 //   hauteur (RGBA16F)           : r = hauteur d'eau totale (mm) = max(gouttelettes, gouttes mobiles)
 // Les gouttes mobiles (≤ 64) sont simulées sur CPU, puis passées en tableaux d'uniforms ; elles balaient la buée
 // et les gouttelettes sur leur trajet (capsule).
@@ -379,10 +380,14 @@ export class WetGlass {
       const p = uv().toVar();
       const prev = texture(prevTex, p).level(float(0));
       const f = float(prev.r).toVar(), w = float(prev.g).toVar(), b = float(prev.b).toVar();
+      // a : la même buée sans le passage des gouttes (ni impacts ni traînées), montrée quand l'affichage les masque
+      const fd = float(prev.a).toVar();
       const target = this.fogTargetU;
       // buée : relaxation vers la cible (condensation si elle monte, évaporation si elle descend)
       const rate = select(target.greaterThan(f), this.condU, this.evapU);
       f.assign(target.add(f.sub(target).mul(exp(rate.mul(this.dtU).negate()))));
+      const rateD = select(target.greaterThan(fd), this.condU, this.evapU);
+      fd.assign(target.add(fd.sub(target).mul(exp(rateD.mul(this.dtU).negate()))));
       // microgouttes : la buée dense coalesce lentement ; elles s'évaporent quand la buée disparaît (givre : beaucoup moins)
       w.addAssign(this.dtU.mul(this.nucU).mul(f).mul(float(0.7).sub(w).max(0.0)));
       w.subAssign(this.dtU.mul(this.evapU).mul(target.oneMinus()).mul(this.frostU.oneMinus()).mul(w));
@@ -414,9 +419,9 @@ export class WetGlass {
       If(this.brushU.w.greaterThan(0.0), () => {
         const d = length(this.wrapVec(p.sub(this.brushU.xy)));
         const k = float(1).sub(smoothstep(this.brushU.z.mul(0.6), this.brushU.z, d)).mul(this.brushU.w);
-        f.mulAssign(k.oneMinus()); w.mulAssign(k.oneMinus()); b.mulAssign(k.oneMinus());
+        f.mulAssign(k.oneMinus()); w.mulAssign(k.oneMinus()); b.mulAssign(k.oneMinus()); fd.mulAssign(k.oneMinus());
       });
-      return vec4(clamp(f, 0.0, 1.0), clamp(w, 0.0, 1.0), max(b, 0.0), 1.0);
+      return vec4(clamp(f, 0.0, 1.0), clamp(w, 0.0, 1.0), max(b, 0.0), clamp(fd, 0.0, 1.0));
     })();
     return new QuadMesh(m);
   }

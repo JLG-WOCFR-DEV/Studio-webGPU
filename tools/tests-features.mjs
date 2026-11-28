@@ -9,7 +9,9 @@ try {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()); });
-  await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/studio.html?noloop&nots`);
+  const studioFile = process.env.STUDIO_FILE ?? 'studio.html';
+  results.page = studioFile;
+  await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/${studioFile}?noloop&nots`);
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 120000 });
   results.dirt = await page.evaluate(async () => {
     const s = __studio, r = s.renderer;
@@ -77,7 +79,7 @@ try {
     assert.equal(r.error, 0, `Aller-retour ${r.compression}`); assert.equal(r.bad, 0); assert.ok(r.peak > 1);
   }
   results.motion = await page.evaluate(async () => {
-    const { motionBlur } = await import('/vendor/r188/MotionBlur.js');
+    const { motionBlur } = await import('three/addons/tsl/display/MotionBlur.js');
     const { DataTexture, DataUtils, HalfFloatType, RGBAFormat, RenderTarget, RenderPipeline } = await import('three/webgpu');
     const { texture, vec2, int } = await import('three/tsl');
     const r = __studio.renderer;
@@ -136,8 +138,8 @@ try {
     return { rejected, peak };
   });
   assert.ok(results.exportRace.rejected); assert.ok(results.exportRace.peak > 1);
-  // Le lien local est effectivement accessible dans le panneau, et pointe vers la page isolée.
-  assert.equal(await page.getByRole('link', { name: 'Ouvrir les réflexions expérimentales' }).getAttribute('href'), 'preview.html');
+  assert.equal(await page.getByRole('radio', { name: 'Reflets avancés', exact: true }).count(), 1);
+  assert.deepEqual(await page.locator('nav[aria-label="Pages"] a').allTextContents(), ['Lab', 'Studio']);
   await page.screenshot({ path: 'shots/features-r187-r188.png' });
   results.errors = errors;
   fs.writeFileSync('shots/features-results.json', JSON.stringify(results, null, 2));

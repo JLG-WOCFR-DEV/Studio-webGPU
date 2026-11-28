@@ -10,14 +10,17 @@
 //   - les surfaces émissives ne profitent pas de l'échantillonnage des lumières (disque du rétroéclairage).
 import {
   ACESFilmicToneMapping, AgXToneMapping, BufferGeometry, CineonToneMapping, ClampToEdgeWrapping, Color, DataTexture, DoubleSide, FrontSide, InstancedMesh,
-  LinearToneMapping, Matrix4, Mesh, MeshPhysicalMaterial, NoColorSpace, ReinhardToneMapping, RepeatWrapping, SRGBColorSpace, Scene, Texture,
+  LinearToneMapping, Matrix4, Mesh, MeshPhysicalMaterial, NearestFilter, NoColorSpace, ReinhardToneMapping, RepeatWrapping, SRGBColorSpace, Scene, Texture,
   Vector2, WebGPURenderer, type DirectionalLight, type Light, type Material, type Object3D, type Side, type ToneMapping,
 } from 'three/webgpu';
+import { timestampOptions } from '../render/gpuFrameTime.js';
+import { loadMutracer } from './loadMutracer.js';
 import type { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu';
 import {
   PT_STATUS_LABEL, type MT, type OpenPBR, type PathTracer, type PathTracerContext, type PathTracerProgress, type PathTracerStatus,
   type PathTracerToneMapping, type SceneConversion,
 } from './pathtracer.js';
+import { FOIL_MATERIAL_TAG } from './traceLabelMaps.js';
 
 type TGP = typeof import('three-gpu-pathtracer/webgpu');
 type MTTexture = InstanceType<MT['Texture']>;
@@ -37,10 +40,10 @@ const CLAMP = 16;
 const TARGET_FRAME_MS = 66;
 /**
  * Profondeur demandée → profondeur du moteur. Mutracer sépare les rebonds opaques (`bounces`) des événements du chemin
- * (min(3 × bounces, 20), transmissions comprises) ; ici tout compte comme un rebond. À profondeur égale, une bouteille
+ * (min(3 × bounces, 50), transmissions comprises) ; ici tout compte comme un rebond. À profondeur égale, une bouteille
  * (6 interfaces à l'aller, autant au retour) sortirait noire : même budget d'événements que Mutracer.
  */
-const pathEvents = (bounces: number): number => Math.min(bounces * 3, 20);
+const pathEvents = (bounces: number): number => Math.min(bounces * 3, 50);
 /** Répétition à partir de laquelle une carte de normales est plus fine que le pixel, aux cadrages du Studio. */
 const FINE_TILING = 8;
 /** Base de e⁻¹ : atténuation par libre parcours moyen de la diffusion sous la surface. */
@@ -170,7 +173,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
     const canvas = Object.assign(document.createElement('canvas'), { className: 'pt-canvas' });
     canvas.style.pointerEvents = 'none';
     const { maxStorageBuffersPerShaderStage, maxStorageBufferBindingSize, maxBufferSize } = adapter.limits;
-    const renderer = new WebGPURenderer({ canvas, antialias: false, trackTimestamp: true, powerPreference: 'high-performance',
+    const renderer = new WebGPURenderer({ canvas, antialias: false, ...timestampOptions(true), powerPreference: 'high-performance',
       requiredLimits: { maxStorageBuffersPerShaderStage, maxStorageBufferBindingSize, maxBufferSize } });
     await renderer.init();
     if (req !== request) { renderer.dispose(); return; }
@@ -190,7 +193,8 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
         out = d.data ? new DataTexture(d.data, d.width, d.height) : new Texture(t.image as HTMLCanvasElement);
         out.needsUpdate = true; textures.set(t, out);
       }
-      else if (out.image !== t.image) { out.image = t.image as HTMLCanvasElement; out.needsUpdate = true; }
+      else if (out.image !== t.image || out.userData.sourceVersion !== t.version) { out.image = t.image as HTMLCanvasElement; out.needsUpdate = true; }
+      out.userData.sourceVersion = t.version;
       out.flipY = t.flipY;
       out.colorSpace = t.colorSpace === 'srgb' ? SRGBColorSpace : NoColorSpace;
       out.wrapS = t.wrapS === 'clamp-to-edge' ? ClampToEdgeWrapping : RepeatWrapping;
@@ -198,6 +202,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
       out.repeat.set(t.uvScale[0], t.uvScale[1]);
       return out;
     };
+    const plateMaterials = new WeakSet<OpenPBR>();
     const applyLook = (m: OpenPBR, p: MeshPhysicalMaterial): void => {
       const L = lookOf(m);
       p.color.setRGB(...L.color); p.metalness = L.metalness; p.roughness = L.roughness; p.ior = L.ior; p.specularIntensity = L.specularIntensity;
@@ -212,22 +217,40 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
       p.metalnessMap = mr ?? texOf(m.metalnessMap);
       // Carte très répétée (laques, 28 fois) : ce moteur lit ses textures sans mipmaps, le motif plus fin que le pixel donne
       // un moiré sur tout le socle. Ignorée : le reflet du vernis, qui domine ces finitions, ne dépend pas d'elle.
-      p.normalMap = (m.normalMap?.uvScale[0] ?? 1) >= FINE_TILING ? null : texOf(m.normalMap);
+      p.normalMap = plateMaterials.has(m) && (m.normalMap?.uvScale[0] ?? 1) >= FINE_TILING ? null : texOf(m.normalMap);
       p.normalScale.set(m.normalScale?.[0] ?? 1, m.normalScale?.[1] ?? 1);
+      p.clearcoatNormalMap = texOf(m.coatNormalMap);
+      p.clearcoatNormalScale.set(m.coatNormalScale[0], m.coatNormalScale[1]);
+      if (m.specularColor?.[2] === FOIL_MATERIAL_TAG) {
+        p.specularColor.setRGB(...m.specularColor);
+        p.specularColorMap = texOf(m.specularColorMap);
+        p.specularIntensityMap = texOf(m.specularWeightMap);
+        for (const t of [p.specularColorMap, p.specularIntensityMap]) {
+          if (t) t.minFilter = t.magFilter = NearestFilter;
+        }
+      }
     };
     /** Signature des valeurs des matériaux convertis : relance le calcul quand un réglage change. */
-    const materialKey = (list: ProxyScene['materials']): string => JSON.stringify(list.map(({ m }) => lookOf(m)));
+    const materialKey = (list: ProxyScene['materials']): string => JSON.stringify(list.map(({ m }) =>
+      [lookOf(m), m.normalMap?.uvScale, m.normalScale, m.coatNormalMap?.uvScale, m.coatNormalScale]));
     /**
      * Textures utilisées : un ensemble qui change exige une scène neuve, le tableau `textureInfo` du moteur étant dimensionné
      * à la compilation (`updateMaterials` le déborde : le socle lisait l'encre de l'étiquette quand ses cartes arrivaient après).
      */
     const textureKey = (list: ProxyScene['materials']): string =>
-      list.map(({ m }) => [m.map, m.roughnessMap, m.metalnessMap, m.metallicRoughnessMap, m.normalMap].map((t) => t ? texOf(t)?.uuid ?? '' : '').join()).join('|');
+      list.map(({ m }) => [m.map, m.roughnessMap, m.metalnessMap, m.metallicRoughnessMap, m.normalMap, m.coatNormalMap,
+        m.specularColorMap, m.specularWeightMap].map((t) => t ? `${texOf(t)?.uuid}:${t.version}` : '').join()).join('|');
 
     /** Géométrie et poses de la scène d'origine : la scène de rendu est reconstruite quand elles changent. */
     const structureKey = (): string => {
       const parts: string[] = [];
-      scene.traverseVisible((o) => { if ((o as Mesh).isMesh) parts.push((o as Mesh).geometry.uuid, o.matrixWorld.elements.join()); });
+      scene.traverseVisible((o) => {
+        const mesh = o as Mesh;
+        if (mesh.isMesh) {
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          parts.push(mesh.geometry.uuid, String((mesh.geometry.getAttribute('position') as { version?: number }).version ?? 0), o.matrixWorld.elements.join(), ...materials.map(m => m.uuid));
+        }
+      });
       return parts.join('|');
     };
     const lightKey = (): string => {
@@ -252,7 +275,10 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
         if (p !== undefined) return p;
         const m = conversion.convertMaterial(src);
         if (m === null) p = null;
-        else if (m) { p = new MeshPhysicalMaterial(); applyLook(m, p); materials.push({ m, out: p }); }
+        else if (m) {
+          if (src === bs.stage.materials.socle) plateMaterials.add(m);
+          p = new MeshPhysicalMaterial(); applyLook(m, p); materials.push({ m, out: p });
+        }
         else {
           const s = src as MeshPhysicalMaterial;
           p = s.isMeshStandardMaterial ? s : null;
@@ -412,13 +438,17 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
       dispose() {
         cancelAnimationFrame(raf);
         pendingCapture?.(null); pendingCapture = null;
-        tracer.dispose();
-        for (const g of proxy.geometries) g.dispose();
-        for (const e of proxy.materials) e.out.dispose();
-        for (const c of proxy.clones) c.dispose();
-        for (const t of textures.values()) t.dispose();
         conversion.dispose();
-        renderer.dispose();
+        // Une lecture GPU en vol (compteurs, mesure du temps) serait interrompue, promesse rejetée : la file se vide d'abord.
+        const device = (renderer.backend as unknown as { device: GPUDevice }).device;
+        void device.queue.onSubmittedWorkDone().then(() => new Promise(r => setTimeout(r, 100))).then(() => {
+          tracer.dispose();
+          for (const g of proxy.geometries) g.dispose();
+          for (const e of proxy.materials) e.out.dispose();
+          for (const c of proxy.clones) c.dispose();
+          for (const t of textures.values()) t.dispose();
+          return renderer.dispose() as unknown;
+        }).catch(() => { /* périphérique déjà perdu */ });
         canvas.remove();
       },
     };
@@ -478,7 +508,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
       try {
         const [T, M, cam, oidn] = await Promise.all([
           import('three-gpu-pathtracer/webgpu'),
-          import('@meimu/mutracer'),
+          loadMutracer(),
           // @ts-expect-error module du paquet sans déclaration de types
           import('three-gpu-pathtracer/src/objects/PhysicalCamera.js') as Promise<{ PhysicalCamera: PhysicalCameraClass }>,
           import('oidn-webgpu').catch((e: unknown) => { console.warn('three-gpu-pathtracer : débruitage indisponible', e); return null; }),

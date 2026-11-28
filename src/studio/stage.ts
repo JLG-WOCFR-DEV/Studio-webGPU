@@ -7,7 +7,7 @@
 // Unités : mètres. Le socle est en y = 0 ; son dessus est `socleTop`. L'objet posé (bouteille de 1 m) a sa base à
 // `socleTop` ; les lumières visent son centre `targetY = socleTop + objectHeight / 2`.
 import {
-  Color, Group, Mesh, Scene, Vector3, BufferGeometry, Float32BufferAttribute, CylinderGeometry, CircleGeometry,
+  Color, Group, Mesh, Scene, Vector2, Vector3, BufferGeometry, Float32BufferAttribute, CylinderGeometry, CircleGeometry,
   PlaneGeometry, PMREMGenerator, MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial,
   RectAreaLight, RectAreaLightNode, SpotLight, DoubleSide, DataTexture, LinearFilter, NoBlending, QuadMesh,
   type ColorRepresentation, type Texture, type CubeRenderTarget, type WebGPURenderer, type Material, type Node, type Light, type LightsNode, type Object3D,
@@ -18,6 +18,9 @@ import {
   normalMap, lights,
 } from 'three/tsl';
 import { RectAreaLightTexturesLib } from 'three/addons/lights/RectAreaLightTexturesLib.js';
+import { filteredNoise, reliefNormal } from './material-detail.js';
+import { positionWorld } from 'three/tsl';
+import { excludeFromParallax, registerParallaxBox } from '../render/parallaxEnv.js';
 
 /**
  * Couleur du cyclorama, rugosité 0,9. Choisie pour le rendu à l'écran (après tone mapping) : mur au milieu
@@ -97,6 +100,9 @@ export interface PlateLook {
   /** Vernis : > 0 (un vernis nul changerait le graphe du matériau, donc une recompilation). */
   clearcoat: number;
   clearcoatRoughness: number;
+  /** Intensité du relief propre à la matière, sans modifier la pente du film d'eau. */
+  normalScale?: number;
+  anisotropy?: number;
   /** Textures (couleur sRGB, rugosité et normale OpenGL, linéaires) ou null (matière unie). */
   maps: { color: Texture; roughness: Texture; normal: Texture } | null;
   /** Répétitions des textures sur le diamètre du socle (3 m). */
@@ -159,6 +165,8 @@ export interface Backlight {
   readonly light: SpotLight;
   /** Intensité de référence = 1 ; 0 éteint. Pilote la couleur du disque et l'intensité de la SpotLight. */
   setIntensity(v: number): void;
+  /** Place le disque et sa lumière sous l'objet, où qu'il soit posé (m). */
+  moveTo(x: number, z: number): void;
   readonly intensity: number;
 }
 
@@ -170,6 +178,11 @@ const PUDDLE_R_MAX = 0.26;
 const PUDDLE_V_SCALE = 3;
 /** Séchage : le volume décroît en e^(−t/τ), τ en secondes (≈ 70 s pour la moitié). */
 const PUDDLE_TAU = 100;
+/**
+ * Étalement d'un apport d'eau (1/s) : le volume affiché rejoint le volume reçu par un suivi à amortissement critique,
+ * 90 % en 3,9 / PUDDLE_SPREAD ≈ 2,6 s. Sans lui, chaque coulure faisait sauter le rayon d'un cran (4,8 cm à la première).
+ */
+const PUDDLE_SPREAD = 1.5;
 /** Rayon d'effet au-delà du rayon nominal (m) : aucun effet de la flaque au-delà (mesuré par T56). */
 const PUDDLE_REACH = 0.12;
 /** Pas de la grille des gouttelettes (m) ; rayon des gouttes 0,1 à 0,3 pas. */
@@ -214,11 +227,24 @@ export interface Puddle {
   readonly volume: number;
   /** Rayon nominal de l'anneau mouillé (m). 0 sans flaque. */
   readonly radius: number;
+  /** Rayon dessiné à l'instant (m) : rejoint `radius` en s'étalant après un apport. */
+  readonly shownRadius: number;
+  /** Centre (x, z) de la flaque sur le socle (m). */
+  readonly centre: Vector2;
+  /** Déplace le centre de la flaque : à faire quand elle est vide, sinon elle saute. */
+  setCentre(x: number, z: number): void;
   /** Une coulure arrive en bas du verre : même effet que l'abonnement `onDripEnd` de la surface mouillée. */
   addDrip(): void;
-  /** Fixe le volume (≥ 0, fini). */
+  /**
+   * Apport d'eau dV (unités : coulures). `volume` et `radius` le comptent aussitôt ; l'image le rejoint en s'étalant
+   * (PUDDLE_SPREAD) au fil des `update`.
+   */
+  add(dV: number): void;
+  /** Fixe le volume (≥ 0, fini), image comprise, sans étalement (curseur, états de départ, tests). */
   setVolume(v: number): void;
-  /** Séchage sur dt secondes réelles. */
+  /** Séchage de constante de temps tau (s) sur dt secondes : volume reçu et volume affiché ensemble, sans saut. */
+  dry(dt: number, tau: number): void;
+  /** Séchage (PUDDLE_TAU) et étalement des apports sur dt secondes réelles. */
   update(dt: number): void;
   /** Supprime la flaque. */
   clear(): void;
@@ -298,7 +324,7 @@ const cellHash = (c: Node<'vec2'>, k: number) => fract(sin(dot(c, vec2(127.1 + k
 /** Nœuds de la plaque (option `plate`) : textures échangeables, répétition et interrupteur (0 = socle d'origine). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PN = any;
-interface PlateNodes { on: PN; repeat: PN; color: PN; roughness: PN; normal: PN }
+interface PlateNodes { on: PN; repeat: PN; color: PN; roughness: PN; normal: PN; normalScale: PN; anisotropy: PN }
 
 /** Force du relief des textures de la plaque (normale), sous le vernis : 1 donnait des reflets d'écran en blocs. */
 export const PLATE_NORMAL_SCALE = 0.5;
@@ -319,6 +345,7 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   const onU = uniform(0).setGroup(renderGroup);
   const radiusU = uniform(0).setGroup(renderGroup);
   const densU = uniform(0).setGroup(renderGroup);
+  const centreU = uniform(new Vector2()).setGroup(renderGroup);
 
   /**
    * Champs de la flaque au point UV du socle : (W, ∂h/∂x, ∂h/∂z, S) avec S la lueur du rétroéclairage (sans K). `capIn` vaut 1 sur la face supérieure, 0 ailleurs
@@ -326,7 +353,7 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
    * Piège 1 (_COMMUN.md) : tout ce qui sert dans plusieurs branches est déclaré avant la branche.
    */
   const fields = Fn(([uvIn, capIn]: [Node<'vec2'>, Node<'float'>]) => {
-    const P = vec2(uvIn.y, uvIn.x).sub(0.5).mul(SOCLE_UV_SPAN).toVar('puddleP');
+    const P = vec2(uvIn.y, uvIn.x).sub(0.5).mul(SOCLE_UV_SPAN).sub(centreU).toVar('puddleP');
     const r = length(P).toVar('puddleRad');
     const gate = onU.mul(capIn).toVar('puddleGate');
     const nz = texture(noiseTex, uvIn).level(float(0)).r;
@@ -388,7 +415,9 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
     const pUV = uv().mul(plate.repeat);
     baseColor = select(pOn, vec3(materialColor).mul(plate.color.sample(pUV).rgb), vec3(materialColor)).toVar('plateColor');
     baseRough = select(pOn, materialRoughness.mul(plate.roughness.sample(pUV).g), materialRoughness).toVar('plateRough');
-    baseN = mix(normalView, normalMap(plate.normal.sample(pUV).xyz, vec2(PLATE_NORMAL_SCALE)) as PN, select(pOn, float(1), float(0))).toVar('plateNormal');
+    baseN = mix(normalView, normalMap(plate.normal.sample(pUV).xyz, vec2(plate.normalScale)) as PN, select(pOn, float(1), float(0))).toVar('plateNormal');
+    baseRough = max(0.08, baseRough);
+    socleMat.anisotropyNode = vec2(plate.anisotropy, 0).mul(F.x.oneMinus());
   }
   socleMat.roughnessNode = mix(baseRough, float(wetRough), F.x);
   socleMat.colorNode = baseColor.mul(mix(float(1), float(wetAlbedo), F.x));
@@ -398,7 +427,9 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   // mix et non select : select émet une branche, et `normalView` (variable du sous-bloc NORMAL) y serait assignée
   // dans un seul chemin puis lue après (piège 1, lint T42). Poids 0 : mix(a, b, 0) = a au bit près.
   const slopeN = transformNormalToView(normalize(vec3(F.y.negate(), 1, F.z.negate())));
-  socleMat.normalNode = mix(baseN, slopeN, step(float(1e-6), length(slope)));
+  // Le film remplit le microrelief même là où sa surface est horizontale.
+  const coveredN = plate ? mix(baseN, normalView, F.x).normalize() : baseN;
+  socleMat.normalNode = mix(coveredN, slopeN, step(float(1e-6), length(slope)));
   // Vernis : pente de l'eau seulement (la normale de la plaque reste sous le vernis, lisse comme un vrai vernis).
   if (look.coatNormal) socleMat.clearcoatNormalNode = plate ? mix(normalView, slopeN, step(float(1e-6), length(slope))) : socleMat.normalNode;
   // Lueur du rétroéclairage : la couleur du disque porte déjà son intensité (setIntensity).
@@ -413,24 +444,57 @@ function createPuddle(socleMat: MeshPhysicalNodeMaterial, backlightColor: Node<'
   })();
   const debugQuad = new QuadMesh(dbgMat);
 
-  let volume = 0;
+  // `volume` : eau reçue (ce que lisent l'interface et les tests). `shown` : volume affiché, qui la rejoint en
+  // s'étalant ; `flow` : sa vitesse (coulures/s).
+  let volume = 0, shown = 0, flow = 0;
+  const show = (): void => {
+    const v = shown > PUDDLE_MIN_VOLUME ? shown : 0;
+    onU.value = v > 0 ? 1 : 0;
+    radiusU.value = puddleRadiusOf(v, rMax);
+    densU.value = PUDDLE_DENSITY * (1 - Math.exp(-v / PUDDLE_V_SCALE));
+  };
   const apply = (v: number): void => {
     volume = v > PUDDLE_MIN_VOLUME ? v : 0;
-    onU.value = volume > 0 ? 1 : 0;
-    radiusU.value = puddleRadiusOf(volume, rMax);
-    densU.value = PUDDLE_DENSITY * (1 - Math.exp(-volume / PUDDLE_V_SCALE));
+    shown = volume; flow = 0;
+    show();
+  };
+  const add = (dV: number): void => {
+    if (!Number.isFinite(dV)) throw new RangeError(`apport de flaque fini attendu, reçu ${dV}`);
+    const v = volume + dV;
+    if (v > PUDDLE_MIN_VOLUME) volume = v; else apply(0);
+  };
+  const dry = (dt: number, tau: number): void => {
+    if (!(dt > 0) || !(tau > 0) || volume <= 0) return;
+    const k = Math.exp(-dt / tau);
+    if (volume * k > PUDDLE_MIN_VOLUME) { volume *= k; shown *= k; flow *= k; show(); } else apply(0);
+  };
+  /** Suivi à amortissement critique (solution exacte sur dt : même courbe à toute cadence), sans dépassement. */
+  const spread = (dt: number): void => {
+    const gap = shown - volume;
+    if (gap === 0 && flow === 0) return;
+    const e = Math.exp(-PUDDLE_SPREAD * dt), a = flow + PUDDLE_SPREAD * gap;
+    const next = (gap + a * dt) * e;
+    flow = (flow - PUDDLE_SPREAD * a * dt) * e;
+    if (next * gap <= 0 || Math.abs(next) < 1e-4) { shown = volume; flow = 0; } else shown = volume + next;
+    show();
   };
   const puddle: Puddle = {
     get volume() { return volume; },
     get radius() { return puddleRadiusOf(volume, rMax); },
-    addDrip() { apply(volume + 1); },
+    get shownRadius() { return radiusU.value as number; },
+    get centre() { return centreU.value as Vector2; },
+    setCentre(x: number, z: number) { (centreU.value as Vector2).set(x, z); },
+    addDrip() { add(1); },
+    add,
     setVolume(v: number) {
       if (!Number.isFinite(v) || v < 0) throw new RangeError(`volume de flaque ∈ [0, ∞), reçu ${v}`);
       apply(v);
     },
+    dry,
     update(dt: number) {
       if (!(dt > 0) || volume <= 0) return;
-      apply(volume * Math.exp(-dt / PUDDLE_TAU));
+      dry(dt, PUDDLE_TAU);
+      spread(dt);
     },
     clear() { apply(0); },
     debugQuad,
@@ -515,6 +579,12 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   // Cyclorama
   const cycGeo = cycloramaGeometry(opts.cycloramaWidth ?? WIDTH);
   const cycMat = new MeshStandardNodeMaterial({ color: opts.background ?? CYCLORAMA_COLOR, roughness: 0.9, metalness: 0, side: DoubleSide });
+  if (opts.plate) {
+    // Peinture mate du Studio : grain fin, pas une surface numérique parfaitement lisse.
+    const paint = filteredNoise(positionWorld.mul(160));
+    cycMat.roughnessNode = paint.mul(0.025).add(0.9);
+    cycMat.normalNode = reliefNormal(paint.mul(0.00006));
+  }
   const cyclorama = new Mesh(cycGeo, cycMat);
   cyclorama.name = 'cyclorama';
   cyclorama.receiveShadow = true;
@@ -555,7 +625,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     return t;
   };
   const plateNodes: PlateNodes | null = opts.plate ? {
-    on: uniform(0), repeat: uniform(1),
+    on: uniform(0), repeat: uniform(1), normalScale: uniform(PLATE_NORMAL_SCALE), anisotropy: uniform(0),
     color: texture(neutral(255, 255, 255)), roughness: texture(neutral(255, 255, 255)), normal: texture(neutral(128, 128, 255)),
   } : null;
   const puddleKit = createPuddle(socleMat, backlightRGB, opts.puddle ?? {}, plateNodes);
@@ -581,6 +651,10 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       const c = backlightColor.value as Color;
       (backlightRGB.value as Vector3).set(c.r, c.g, c.b);
       spot.intensity = SPOT_BASE * v;
+    },
+    moveTo(x: number, z: number) {
+      disk.position.x = spot.position.x = spot.target.position.x = x;
+      disk.position.z = spot.position.z = spot.target.position.z = z;
     },
     get intensity() { return level; },
   };
@@ -622,6 +696,19 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     }
     const rt = pmrem.fromScene(env, 0, 0.1, 100, { size: 256, position: new Vector3(0, captureY, 0), ...(into ? { renderTarget: into } : {}) });
     for (const m of envMats) m.dispose();
+    // Boîte des reflets à parallaxe corrigée (parallaxEnv.ts) : le cyclorama (sol, mur du fond, côtés, haut ; l'avant
+    // ouvert est loin), resserrée sur chaque boîte à lumière le long de son axe dominant vu de la capture. Les reflets nets
+    // viennent des boîtes : ce sont elles qu'il faut placer à la bonne distance.
+    const probe = new Vector3(0, captureY, 0);
+    const halfW = (opts.cycloramaWidth ?? WIDTH) / 2;
+    const bMin = new Vector3(-halfW, 0, COVE_START_Z - COVE_RADIUS), bMax = new Vector3(halfW, WALL_TOP, FRONT_Z);
+    for (const b of boxes) {
+      const d = [b.pos[0] - probe.x, b.pos[1] - probe.y, b.pos[2] - probe.z];
+      const k = [0, 1, 2].reduce((a, i) => (Math.abs(d[i]!) > Math.abs(d[a]!) ? i : a), 0);
+      if (d[k]! < 0) bMin.setComponent(k, Math.min(probe.getComponent(k) - 0.05, Math.max(bMin.getComponent(k), b.pos[k]!)));
+      else bMax.setComponent(k, Math.max(probe.getComponent(k) + 0.05, Math.min(bMax.getComponent(k), b.pos[k]!)));
+    }
+    registerParallaxBox(rt.texture, probe, bMin, bMax);
     return rt;
   };
   envTarget = buildEnvironment();
@@ -636,6 +723,8 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   const hiCycGain = opts.envCycloramaGain ?? 1;
   let hiTarget: CubeRenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true, hiCycGain) : null;
 
+  // Cyclorama et socle : reflets à l'infini, sans correction de parallaxe (parallaxEnv.ts).
+  excludeFromParallax(group);
   const stage: Stage = {
     group,
     environment: envTarget.texture,
@@ -664,6 +753,8 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       socleMat.needsUpdate = true;
       plateNodes.on.value = look.maps ? 1 : 0;
       plateNodes.repeat.value = look.repeat;
+      plateNodes.normalScale.value = look.normalScale ?? PLATE_NORMAL_SCALE;
+      plateNodes.anisotropy.value = look.anisotropy ?? 0;
       if (look.maps) {
         plateNodes.color.value = look.maps.color;
         plateNodes.roughness.value = look.maps.roughness;

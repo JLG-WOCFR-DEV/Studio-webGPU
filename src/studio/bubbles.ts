@@ -237,6 +237,8 @@ export class Bubbles {
     this.write();
   }
 
+  /** Hauteur de remplissage en cours (celle de `setFillHeight`). */
+  get fillHeight(): number { return this.fill; }
   setFillHeight(h: number): void {
     if (h === this.fill) return;
     this.fill = h;

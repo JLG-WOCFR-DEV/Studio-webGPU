@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Essai Jolt : fruit mou</title>
+<!-- Page d'essai isolée (hors build) : Jolt 1.1.1 en variante wasm embarquée, relié à une scène three WebGPU.
+     Servie par tools/serve.mjs : http://localhost:5180/public/essai-jolt.html
+     Unités de la scène du Studio : 1 unité = 250 mm. La gravité est convertie (9,81 m/s² = 39,24 unités/s²). -->
+<script type="importmap">{"imports":{"three":"/vendor/three-r188/build/three.webgpu.js","three/webgpu":"/vendor/three-r188/build/three.webgpu.js","three/tsl":"/vendor/three-r188/build/three.tsl.js","three/addons/":"/vendor/three-r188/examples/jsm/","jolt-physics":"/node_modules/jolt-physics/dist/jolt-physics.wasm-compat.js"}}</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #14110f; color: #efe9e2; font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; }
+  canvas { display: block; }
+  #panel { position: fixed; left: 12px; top: 12px; width: 268px; padding: 12px 14px; background: rgba(20, 17, 15, .82); border: 1px solid rgba(255, 255, 255, .14); border-radius: 10px; }
+  #panel h1 { margin: 0 0 8px; font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+  .row { display: grid; grid-template-columns: 1fr 7ch; gap: 2px 8px; align-items: center; margin-top: 8px; }
+  .row label { grid-column: 1; } .row output { grid-column: 2; text-align: right; white-space: nowrap; }
+  .row input { grid-column: 1 / -1; width: 100%; margin: 0; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+  button { flex: 1 1 auto; padding: 7px 10px; border: 1px solid rgba(255, 255, 255, .22); border-radius: 7px; background: rgba(255, 255, 255, .08); color: inherit; font: inherit; cursor: pointer; }
+  button:hover { background: rgba(255, 255, 255, .16); }
+  button:focus-visible, input:focus-visible { outline: 2px solid #d8402c; outline-offset: 2px; }
+  #stats { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .14); display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; color: #c9c0b6; }
+  #stats b { font-weight: 500; color: #efe9e2; text-align: right; min-width: 9ch; }
+  #error { display: none; position: fixed; inset: auto 12px 12px 12px; padding: 10px 12px; background: #5a1410; border-radius: 8px; white-space: pre-wrap; }
+  @media (max-width: 560px) { #panel { width: auto; right: 12px; } }
+</style>
+</head>
+<body>
+<div id="panel">
+  <h1>Jolt · fruit mou</h1>
+  <div class="row"><label for="pressure">Pression interne</label><output id="pressureV"></output><input id="pressure" type="range" min="0" max="20" step="0.1" value="4"></div>
+  <div class="row"><label for="compliance">Souplesse de la peau</label><output id="complianceV"></output><input id="compliance" type="range" min="0" max="1" step="0.01" value="0.35"></div>
+  <div class="row"><label for="weight">Masse de la presse</label><output id="weightV"></output><input id="weight" type="range" min="0.1" max="1.5" step="0.05" value="0.4"></div>
+  <div class="buttons">
+    <button id="drop">Lâcher la presse</button>
+    <button id="lift">Relever la presse</button>
+    <button id="reset">Relancer</button>
+  </div>
+  <div id="stats">
+    <span>Sommets du fruit</span><b id="sVerts">–</b>
+    <span>Pas de physique</span><b id="sStep">–</b>
+    <span>Relecture des sommets</span><b id="sRead">–</b>
+    <span>Écrasement</span><b id="sSquash">–</b>
+    <span>Mémoire Jolt</span><b id="sMem">–</b>
+  </div>
+</div>
+<div id="error"></div>
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import initJolt from 'jolt-physics';
+
+const $ = (id) => document.getElementById(id);
+const fail = (e) => { $('error').style.display = 'block'; $('error').textContent = String(e?.stack ?? e); console.error(e); };
+addEventListener('error', (e) => fail(e.error ?? e.message));
+addEventListener('unhandledrejection', (e) => fail(e.reason));
+
+const MM = 1 / 250;                 // unités de scène par millimètre (comme le Studio)
+const GRAVITY = 9.81 * 1000 * MM;   // 39,24 unités/s²
+const STEP = 1 / 120;               // pas fixe, comme la manipulation du Studio
+const LAYER_STATIC = 0, LAYER_MOVING = 1;
+const FRUIT_RADIUS = 40 * MM, FRUIT_MASS = 0.2, FRUIT_DETAIL = 3;
+// Presse épaisse : un sommet du corps mou entré dans une forme est repoussé vers sa face la plus proche. Sous une
+// plaque mince, c'est vite la face du dessus, et la plaque traverse le fruit.
+const WEIGHT_HALF = 55 * MM, WEIGHT_THICK = 40 * MM;
+const EDGE_COMPLIANCE = 1e-4, BEND_COMPLIANCE = 1e-3;   // à pleine souplesse (curseur à 100 %)
+
+// --- Jolt -----------------------------------------------------------------------------------------------------------
+const Jolt = await initJolt();
+const settings = new Jolt.JoltSettings();
+const pairFilter = new Jolt.ObjectLayerPairFilterTable(2);
+pairFilter.EnableCollision(LAYER_STATIC, LAYER_MOVING);
+pairFilter.EnableCollision(LAYER_MOVING, LAYER_MOVING);
+const bpStatic = new Jolt.BroadPhaseLayer(0), bpMoving = new Jolt.BroadPhaseLayer(1);
+const bpInterface = new Jolt.BroadPhaseLayerInterfaceTable(2, 2);
+bpInterface.MapObjectToBroadPhaseLayer(LAYER_STATIC, bpStatic);
+bpInterface.MapObjectToBroadPhaseLayer(LAYER_MOVING, bpMoving);
+settings.mObjectLayerPairFilter = pairFilter;
+settings.mBroadPhaseLayerInterface = bpInterface;
+settings.mObjectVsBroadPhaseLayerFilter = new Jolt.ObjectVsBroadPhaseLayerFilterTable(bpInterface, 2, pairFilter, 2);
+const jolt = new Jolt.JoltInterface(settings);
+Jolt.destroy(settings);
+const system = jolt.GetPhysicsSystem();
+const bodies = system.GetBodyInterface();
+{
+  const g = new Jolt.Vec3(0, -GRAVITY, 0); system.SetGravity(g); Jolt.destroy(g);
+  // Tolérances par défaut pensées pour le mètre : 2 cm de pénétration admise. En unités de scène, 0,5 mm.
+  const ps = system.GetPhysicsSettings(); ps.mPenetrationSlop = 0.5 * MM; system.SetPhysicsSettings(ps);
+}
+
+// Objets Jolt temporaires : alloués côté wasm, à libérer à la main.
+const withV3 = (x, y, z, fn) => { const v = new Jolt.Vec3(x, y, z); try { return fn(v); } finally { Jolt.destroy(v); } };
+const withR3 = (x, y, z, fn) => { const v = new Jolt.RVec3(x, y, z); try { return fn(v); } finally { Jolt.destroy(v); } };
+const QUAT = new Jolt.Quat(0, 0, 0, 1);
+
+function addBox(half, pos, motion, layer, mass = 0, verticalOnly = false) {
+  const body = withV3(half[0], half[1], half[2], (h) => withR3(pos[0], pos[1], pos[2], (p) => {
+    const shape = new Jolt.BoxShape(h, Math.min(0.5 * MM, Math.min(...half) * 0.2));
+    const cs = new Jolt.BodyCreationSettings(shape, p, QUAT, motion, layer);
+    if (mass > 0) { cs.mOverrideMassProperties = Jolt.EOverrideMassProperties_CalculateInertia; cs.mMassPropertiesOverride.mMass = mass; }
+    // Presse : ne peut que monter et descendre, elle reste donc au-dessus du fruit au lieu d'en glisser.
+    if (verticalOnly) cs.mAllowedDOFs = Jolt.EAllowedDOFs_TranslationY;
+    cs.mFriction = 0.6; cs.mRestitution = 0.05;
+    const b = bodies.CreateBody(cs); Jolt.destroy(cs); return b;
+  }));
+  bodies.AddBody(body.GetID(), Jolt.EActivation_Activate);
+  return body;
+}
+
+// Icosphère indexée (sommets partagés : indispensable, les contraintes suivent les arêtes du maillage).
+function icosphere(detail) {
+  const t = (1 + Math.sqrt(5)) / 2;
+  let v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+  let f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  const unit = (p) => { const l = Math.hypot(...p); return p.map((x) => x / l); };
+  v = v.map(unit);
+  for (let d = 0; d < detail; d++) {
+    const mid = new Map(), next = [];
+    const m = (a, b) => { const k = a < b ? a * 1e6 + b : b * 1e6 + a; if (!mid.has(k)) { mid.set(k, v.length); v.push(unit([0, 1, 2].map((i) => v[a][i] + v[b][i]))); } return mid.get(k); };
+    for (const [a, b, c] of f) { const ab = m(a, b), bc = m(b, c), ca = m(c, a); next.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]); }
+    f = next;
+  }
+  return { vertices: v, faces: f };
+}
+
+const fruitShape = icosphere(FRUIT_DETAIL);
+// Fruit un peu aplati, avec une légère dépression aux pôles (allure de tomate ou de mandarine).
+const restPositions = fruitShape.vertices.map(([x, y, z]) => { const dimple = 1 - 0.1 * Math.pow(Math.abs(y), 6); return [x * FRUIT_RADIUS, y * FRUIT_RADIUS * 0.86 * dimple, z * FRUIT_RADIUS]; });
+
+function createFruit(pressure, softness, y) {
+  const shared = new Jolt.SoftBodySharedSettings();
+  const sv = new Jolt.SoftBodySharedSettingsVertex();
+  sv.mInvMass = restPositions.length / FRUIT_MASS;
+  for (const [x, yy, z] of restPositions) { sv.mPosition.x = x; sv.mPosition.y = yy; sv.mPosition.z = z; shared.mVertices.push_back(sv); }
+  Jolt.destroy(sv);
+  const face = new Jolt.SoftBodySharedSettingsFace(0, 0, 0, 0);
+  for (const [a, b, c] of fruitShape.faces) { face.set_mVertex(0, a); face.set_mVertex(1, b); face.set_mVertex(2, c); shared.AddFace(face); }
+  Jolt.destroy(face);
+  // Contraintes d'arête, de cisaillement et de pliage tirées du maillage. Souplesse 0 : peau inextensible.
+  const attr = new Jolt.SoftBodySharedSettingsVertexAttributes();
+  const tune = window.__joltTune ?? {};
+  attr.mCompliance = attr.mShearCompliance = softness * softness * (tune.edge ?? EDGE_COMPLIANCE);
+  attr.mBendCompliance = softness * softness * (tune.bend ?? BEND_COMPLIANCE);
+  shared.CreateConstraints(attr, 1, Jolt.SoftBodySharedSettings_EBendType_Distance);
+  Jolt.destroy(attr);
+  shared.Optimize();
+  const body = withR3(0, y, 0, (p) => {
+    const cs = new Jolt.SoftBodyCreationSettings(shared, p, QUAT, LAYER_MOVING);
+    cs.mPressure = pressure; cs.mNumIterations = tune.iterations ?? 8; cs.mLinearDamping = tune.damping ?? 0.4; cs.mFriction = 0.8; cs.mRestitution = 0.1;
+    cs.mVertexRadius = 0.4 * MM; cs.mUpdatePosition = true;
+    const b = bodies.CreateSoftBody(cs); Jolt.destroy(cs); return b;
+  });
+  bodies.AddBody(body.GetID(), Jolt.EActivation_Activate);
+  return { body, motion: Jolt.castObject(body.GetMotionProperties(), Jolt.SoftBodyMotionProperties) };
+}
+
+// --- three ----------------------------------------------------------------------------------------------------------
+const renderer = new THREE.WebGPURenderer({ antialias: true });
+await renderer.init();
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(Math.max(innerWidth, 1), Math.max(innerHeight, 1));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#14110f');
+const camera = new THREE.PerspectiveCamera(32, Math.max(innerWidth, 1) / Math.max(innerHeight, 1), 0.02, 40);
+camera.position.set(1.15, 0.7, 1.45);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.16, 0); controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49; controls.update();
+scene.add(new THREE.HemisphereLight('#ffe9d6', '#2a211b', 1.1));
+const sun = new THREE.DirectionalLight('#fff3e2', 3.2);
+sun.position.set(-1.2, 2.4, 1.4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = sun.shadow.camera.bottom = -1; sun.shadow.camera.right = sun.shadow.camera.top = 1;
+sun.shadow.camera.near = 0.5; sun.shadow.camera.far = 6; sun.shadow.bias = -0.0004; sun.shadow.radius = 3;
+scene.add(sun);
+
+const floorMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 0.04, 96), new THREE.MeshPhysicalNodeMaterial({ color: '#8a7d6f', roughness: 0.62 }));
+floorMesh.position.y = -0.02; floorMesh.receiveShadow = true; scene.add(floorMesh);
+addBox([3, 0.5, 3], [0, -0.5, 0], Jolt.EMotionType_Static, LAYER_STATIC);
+
+const fruitGeometry = new THREE.BufferGeometry();
+const fruitPositions = new Float32Array(restPositions.length * 3);
+fruitGeometry.setAttribute('position', new THREE.BufferAttribute(fruitPositions, 3));
+fruitGeometry.setIndex(fruitShape.faces.flat());
+const fruitMesh = new THREE.Mesh(fruitGeometry, new THREE.MeshPhysicalNodeMaterial({ color: '#d2401c', roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.25, sheen: 0.2 }));
+fruitMesh.castShadow = fruitMesh.receiveShadow = true; fruitMesh.frustumCulled = false; scene.add(fruitMesh);
+
+const rigid = [];
+function addRigidBox(half, pos, color, mass, material = {}, verticalOnly = false) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(half[0] * 2, half[1] * 2, half[2] * 2), new THREE.MeshPhysicalNodeMaterial({ color, roughness: 0.5, ...material }));
+  mesh.castShadow = mesh.receiveShadow = true; scene.add(mesh);
+  const entry = { mesh, body: addBox(half, pos, Jolt.EMotionType_Dynamic, LAYER_MOVING, mass, verticalOnly), start: pos, half };
+  rigid.push(entry); return entry;
+}
+// Trois cubes de bois empilés à côté : les corps rigides et l'empilement.
+const CUBE = 22 * MM;
+for (let i = 0; i < 3; i++) addRigidBox([CUBE, CUBE, CUBE], [0.42, CUBE + i * CUBE * 2.02, -0.1], ['#b98a5a', '#a87548', '#c49a6c'][i], 0.08);
+// Masse bornée à 1,5 kg par le curseur : à 3 kg, la presse traverse le fruit (sommets de 0,3 g contre un bloc lourd).
+const weight = addRigidBox([WEIGHT_HALF, WEIGHT_THICK, WEIGHT_HALF], [0, 1.1, 0], '#9aa0a6', 0.5, { roughness: 0.38 }, true);
+weight.parked = true;
+
+let fruit = null, fruitRestHeight = 1;
+function spawnFruit() {
+  if (fruit) { bodies.RemoveBody(fruit.body.GetID()); bodies.DestroyBody(fruit.body.GetID()); }
+  fruit = createFruit(+$('pressure').value, +$('compliance').value, 0.3);
+  $('sVerts').textContent = String(restPositions.length);
+}
+function placeBody(entry, pos) {
+  withR3(pos[0], pos[1], pos[2], (p) => bodies.SetPositionAndRotation(entry.body.GetID(), p, QUAT, Jolt.EActivation_Activate));
+  withV3(0, 0, 0, (z) => { bodies.SetLinearVelocity(entry.body.GetID(), z); bodies.SetAngularVelocity(entry.body.GetID(), z); });
+}
+function setWeightMass(mass) {
+  const mp = weight.body.GetMotionProperties();
+  mp.SetInverseMass(1 / mass);   // la presse ne tourne pas (translation verticale seule) : pas d'inertie à mettre à jour
+}
+
+// Relecture des sommets du corps mou : positions locales au corps, dont la position suit le centre (mUpdatePosition).
+let readMs = 0, squash = 0, fruitTop = 0, fruitBottom = 0;
+function syncFruit() {
+  const t0 = performance.now();
+  const verts = fruit.motion.GetVertices(), n = verts.size();
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const p = verts.at(i).mPosition, y = p.GetY();
+    fruitPositions[3 * i] = p.GetX(); fruitPositions[3 * i + 1] = y; fruitPositions[3 * i + 2] = p.GetZ();
+    if (y < lo) lo = y; if (y > hi) hi = y;
+  }
+  const c = fruit.body.GetPosition();
+  fruitMesh.position.set(c.GetX(), c.GetY(), c.GetZ());
+  fruitGeometry.attributes.position.needsUpdate = true;
+  fruitGeometry.computeVertexNormals();
+  squash = 1 - (hi - lo) / fruitRestHeight; fruitTop = c.GetY() + hi; fruitBottom = c.GetY() + lo;
+  readMs += (performance.now() - t0 - readMs) * 0.1;
+}
+function syncRigid() {
+  for (const r of rigid) {
+    const p = r.body.GetPosition(), q = r.body.GetRotation();
+    r.mesh.position.set(p.GetX(), p.GetY(), p.GetZ());
+    r.mesh.quaternion.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
+  }
+}
+
+// --- Réglages -------------------------------------------------------------------------------------------------------
+function paint() {
+  $('pressureV').textContent = (+$('pressure').value).toFixed(1);
+  $('complianceV').textContent = Math.round(+$('compliance').value * 100) + ' %';
+  $('weightV').textContent = (+$('weight').value).toFixed(2) + ' kg';
+}
+$('pressure').addEventListener('input', () => { fruit.motion.SetPressure(+$('pressure').value); bodies.ActivateBody(fruit.body.GetID()); paint(); });
+$('compliance').addEventListener('input', paint);
+$('compliance').addEventListener('change', () => { spawnFruit(); });   // les contraintes sont figées à la création
+$('weight').addEventListener('input', () => { setWeightMass(+$('weight').value); bodies.ActivateBody(weight.body.GetID()); paint(); });
+const park = (on) => { weight.parked = on; bodies.SetGravityFactor(weight.body.GetID(), on ? 0 : 1); };
+$('drop').addEventListener('click', () => { placeBody(weight, [0, fruitTop + 0.12, 0]); park(false); bodies.ActivateBody(weight.body.GetID()); });
+$('lift').addEventListener('click', () => { placeBody(weight, weight.start); park(true); });
+$('reset').addEventListener('click', () => { for (const r of rigid) placeBody(r, r.start); park(true); spawnFruit(); });
+addEventListener('resize', () => { camera.aspect = Math.max(innerWidth, 1) / Math.max(innerHeight, 1); camera.updateProjectionMatrix(); renderer.setSize(Math.max(innerWidth, 1), Math.max(innerHeight, 1)); });
+
+{ const ys = restPositions.map((p) => p[1]); fruitRestHeight = Math.max(...ys) - Math.min(...ys); }
+spawnFruit(); setWeightMass(+$('weight').value); park(true); paint();
+
+// --- Boucle : pas fixes de 1/120 s, au plus 8 par image -------------------------------------------------------------
+let stepMs = 0, accumulator = 0, previous = performance.now(), lastStats = 0;
+function advance(seconds) {
+  accumulator += Math.min(seconds, 8 * STEP);
+  while (accumulator >= STEP) {
+    const t0 = performance.now();
+    jolt.Step(STEP, 1);
+    stepMs += (performance.now() - t0 - stepMs) * 0.05;
+    accumulator -= STEP;
+  }
+  syncFruit(); syncRigid();
+}
+renderer.setAnimationLoop(() => {
+  const now = performance.now();
+  advance((now - previous) / 1000); previous = now;
+  controls.update();
+  renderer.render(scene, camera);
+  if (now - lastStats > 250) {
+    lastStats = now;
+    $('sStep').textContent = stepMs.toFixed(2) + ' ms';
+    $('sRead').textContent = readMs.toFixed(2) + ' ms';
+    $('sSquash').textContent = Math.round(Math.max(0, squash) * 100) + ' %';
+    $('sMem').textContent = ((Jolt.JoltInterface.prototype.sGetTotalMemory() - Jolt.JoltInterface.prototype.sGetFreeMemory()) / 2 ** 20).toFixed(1) + ' Mo';
+  }
+});
+
+// Accès d'essai (comme window.__studio) : avancer sans attendre l'affichage, lire l'état.
+window.__jolt = {
+  Jolt, system, advance: (seconds) => { for (let t = 0; t < seconds; t += 1 / 60) advance(1 / 60); renderer.render(scene, camera); },
+  state: () => ({ squash: +squash.toFixed(3), stepMs: +stepMs.toFixed(3), readMs: +readMs.toFixed(3), fruitTop: +fruitTop.toFixed(4), fruitBottom: +fruitBottom.toFixed(4), weightBottom: +(weight.body.GetPosition().GetY() - weight.half[1]).toFixed(4), weightX: +weight.body.GetPosition().GetX().toFixed(3), fruitY: fruit.body.GetPosition().GetY(), weightY: weight.body.GetPosition().GetY(), cubesY: rigid.slice(0, 3).map((r) => +r.body.GetPosition().GetY().toFixed(4)) }),
+};
+</script>
+</body>
+</html>

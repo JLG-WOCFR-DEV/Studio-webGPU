@@ -3,8 +3,9 @@ import {
   MeshBasicNodeMaterial, MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, SphereGeometry, BoxGeometry,
   TorusKnotGeometry, PlaneGeometry, CylinderGeometry, IcosahedronGeometry, DirectionalLight, AmbientLight,
   DoubleSide, FrontSide, BackSide, RenderTarget, HalfFloatType, DataUtils, Vector3, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping,
-  TimestampQuery, DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D, type Camera, type Node,
+  DataTexture, RGBAFormat, Vector2, type BufferGeometry, type Texture, type Object3D, type Camera, type Node,
 } from 'three/webgpu';
+import { GpuFrameTime, timestampOptions } from '../render/gpuFrameTime.js';
 import {
   Fn, add, uv, vec2, vec3, vec4, float, floor, fract, mod, mix, step, smoothstep, length, max, normalize, uniform,
   texture, normalViewGeometry, faceDirection, mx_noise_vec3, positionWorld, time, sin,
@@ -26,6 +27,8 @@ import { createBottle, type Bottle } from '../studio/bottle.js';
 import { createStage, PUDDLE_MASK_SIZE } from '../studio/stage.js';
 import { Bubbles } from '../studio/bubbles.js';
 import { createLabelTexture, labelLayout, type LabelLayoutFull } from '../studio/label.js';
+import { studioReflectionsFactory, studioReflectionsLimits } from '../render/scene-reflections.js';
+import { advancedRendering, localRenderModes, changeRenderMode, takeRenderSnapshot } from '../render/render-mode.js';
 import { ImagePipeline, IMAGE_FLAGS_OFF, type ImageFlags } from '../render/pipeline.js';
 
 // ============================================================================ paramètres
@@ -169,10 +172,14 @@ function fail(msg: string): never {
 if (!('gpu' in navigator)) fail('WebGPU n’est pas disponible dans ce navigateur. Ce banc vise WebGPU uniquement (pas de repli WebGL) : ouvrez-le dans Chrome, Edge ou Safari récent.');
 
 const query = new URLSearchParams(location.search);
+const renderSnapshot = takeRenderSnapshot();
+if (renderSnapshot?.state) Object.assign(state, renderSnapshot.state);
+if (advancedRendering) { state.image.on = true; state.image.ssr = true; if (state.mode === 'split') state.mode = 'custom'; }
 // antialias : MSAA du canvas (défaut). ?aa=off : canvas sans MSAA (le pipeline d'image n'en a pas besoin : sa passe
 // de scène est une cible sans MSAA ; le MSAA du canvas ne sert qu'au dernier quad).
-const aaOn = query.get('aa') !== 'off';
-const renderer = new WebGPURenderer({ antialias: aaOn, trackTimestamp: !query.has('nots') });
+const aaOn = !advancedRendering && query.get('aa') !== 'off';
+const renderer = new WebGPURenderer({ antialias: aaOn, ...timestampOptions(!query.has('nots')),
+  requiredLimits: advancedRendering ? studioReflectionsLimits : undefined });
 try { await renderer.init(); } catch (e) { fail(`Initialisation WebGPU impossible : ${(e as Error).message}`); }
 if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) fail('Le renderer est retombé sur WebGL. Ce banc exige le backend WebGPU.');
 renderer.toneMapping = ACESFilmicToneMapping;
@@ -774,8 +781,8 @@ function drawThumb(tex: Texture, x: number, y: number, w: number, hgt: number): 
 // ============================================================================ boucle
 const size = { w: 1, h: 1 };
 let gpuMs: number | null = null;
-let tsPending = false;
-let frameCount = 0;
+let gpuTime: GpuFrameTime | null = null;
+let frameCount = 0, fpsFrames = 0, fpsStart = performance.now(), measuredFPS: number | null = null;
 
 function resize(): void {
   const r = viewport.getBoundingClientRect();
@@ -805,6 +812,7 @@ scheduler.track('glassParams', () => {
     state.caustics ? 1 : 0, state.causticsDispersion ? 1 : 0, state.causticsSoftness, state.causticsAccumulate ? 1 : 0, ...objects.map((o) => { const t = new Color(o.tint ?? P.color); return t.r + 2 * t.g + 4 * t.b; })];
 });
 scheduler.track('env', () => [scene.environment ? 1 : 0, scene.environmentIntensity, giActive() ? 1 : 0, state.giBounce ? 1 : 0, state.giSpecOcc ? 1 : 0]);
+scheduler.add('reflets', { deps: ['sun', 'opaques', 'env'], enabled: () => !!image.reflections, run: () => image.reflections?.invalidate() });
 scheduler.add('ombres', { deps: ['sun', 'opaques'], enabled: () => state.shadows, run: () => { key.shadow.needsUpdate = true; } });
 scheduler.add('gi-geometrie', { deps: ['opaques'], enabled: () => giActive(), run: () => { gi.setGeometry(giMeshes()); gi.reset(); } });
 scheduler.add('gi', { deps: ['sun', 'env'], enabled: () => giActive(), converged: () => gi.converged, run: () => updateGI() });
@@ -873,14 +881,14 @@ function loop(): void {
     controls.update();
   }
   updatePuddle();
+  gpuTime ??= new GpuFrameTime(renderer, !query.has('nots'));
+  gpuTime.begin();
   renderFrame();
-  frameCount++;
-  if (!tsPending && renderer.hasFeature('timestamp-query')) {
-    tsPending = true;
-    renderer.resolveTimestampsAsync(TimestampQuery.RENDER).then((v) => {
-      if (typeof v === 'number' && Number.isFinite(v) && v > 0) gpuMs = gpuMs === null ? v : gpuMs * 0.9 + v * 0.1;
-    }).catch(() => { /* instrumentation indisponible */ }).finally(() => { tsPending = false; });
-  }
+  gpuTime.end();
+  const measured = gpuTime.take();
+  if (measured !== null) gpuMs = gpuMs === null ? measured : gpuMs * 0.9 + measured * 0.1;
+  frameCount++; fpsFrames++;
+  if (now - fpsStart >= 750) { measuredFPS = fpsFrames * 1000 / (now - fpsStart); fpsStart = now; fpsFrames = 0; fpsReadout.refresh(); }
   if (frameCount % 15 === 0) { gpuReadout.refresh(); schedReadout.refresh(); }
 }
 
@@ -889,9 +897,17 @@ const panel = new Panel(document.getElementById('panel-body') as HTMLElement);
 const P = () => state.P;
 const set = <K extends keyof Params>(k: K) => (v: Params[K]) => { state.P[k] = v; applyParams(); };
 
-const head = panel.section('Vue');
+const head = panel.section('Vue', advancedRendering
+  ? 'Le changement de moteur conserve la scène et le cadrage. Comparer natif/custom ouvre le moteur Temps réel.'
+  : 'Le changement de moteur conserve la scène et le cadrage.');
+function selectRenderMode(advanced: boolean): void {
+  changeRenderMode('lab', advanced, { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov, state });
+}
+if (localRenderModes) panel.segmented(head, 'Moteur de rendu', [{ value: 'standard', label: 'Temps réel' }, { value: 'advanced', label: 'Reflets avancés' }],
+  () => advancedRendering ? 'advanced' : 'standard', value => { if ((value === 'advanced') !== advancedRendering) selectRenderMode(value === 'advanced'); });
 panel.segmented(head, '', [{ value: 'native', label: 'Natif' }, { value: 'split', label: 'Comparer' }, { value: 'custom', label: 'Custom' }] as const,
-  () => state.mode, (v) => { state.mode = v; applyModeVisibility(); updateVisibilityOfSections(); updateSplitUI(); });
+  () => state.mode, (v) => { state.mode = v; if (advancedRendering && v === 'split') { selectRenderMode(false); return; } applyModeVisibility(); updateVisibilityOfSections(); updateSplitUI(); });
+const fpsReadout = panel.readout(head, 'FPS', () => measuredFPS === null ? 'n/d' : `${measuredFPS.toFixed(1)} · ${ (1000 / measuredFPS).toFixed(1)} ms`);
 const gpuReadout = panel.readout(head, 'GPU / frame', () => gpuMs === null ? 'n/d' : `${gpuMs.toFixed(2)} ms`);
 panel.toggle(head, 'Rotation auto', () => state.autoRotate, (v) => { state.autoRotate = v; });
 panel.segmented(head, 'Caméra', [{ value: 'orbite', label: 'Orbite' }, { value: 'libre', label: 'Libre' }] as const,
@@ -986,9 +1002,9 @@ const decSec = panel.section('Étiquette', 'marque « La Breizh », encre opaque
 panel.toggle(decSec, 'Étiquette', () => state.decal.on, (v) => { state.decal.on = v; applyDecal(); });
 
 const imgSec = panel.section('Image', 'pipeline : scène en MRT → réflexions d’écran (métaux) → TRAA → profondeur de champ → bloom → tone mapping');
-panel.readout(imgSec, 'Disponibilité', () => !aaOn ? 'indisponible : le canevas a le MSAA (ouvrir avec ?aa=off)'
+panel.readout(imgSec, 'Disponibilité', () => aaOn ? 'indisponible : le canevas a le MSAA (ouvrir avec ?aa=off)'
   : !state.image.on ? 'coupé' : image.ready ? 'actif' : 'compilation…');
-panel.toggle(imgSec, 'Pipeline d’image', () => state.image.on, (v) => { state.image.on = v && aaOn; }, () => !aaOn);
+panel.toggle(imgSec, 'Pipeline d’image', () => state.image.on, (v) => { state.image.on = v && !aaOn; }, () => aaOn);
 panel.toggle(imgSec, 'Mise au point sur la cible (auto)', () => state.image.dofAuto, (v) => { state.image.dofAuto = v; });
 panel.toggle(imgSec, 'Anticrénelage temporel (TRAA)', () => state.image.traa, (v) => { state.image.traa = v; });
 panel.toggle(imgSec, 'Compensation du décalage dans le verre', () => state.image.jitter, (v) => { state.image.jitter = v; applyImageParams(); });
@@ -1103,6 +1119,12 @@ applyLight();
 applyTone();
 applyImageParams();
 buildScene(state.scene);
+image.reflections = studioReflectionsFactory?.({ renderer, scene, camera, scenePass: image.scenePass, exclude: [objRoot] }) ?? null;
+if (renderSnapshot) {
+  camera.position.fromArray(renderSnapshot.position); controls.target.fromArray(renderSnapshot.target); camera.fov = renderSnapshot.fov;
+  camera.updateProjectionMatrix(); controls.update();
+}
+if (imageWanted()) { image.configure(imageFlags()); await image.prepare(); }
 updateVisibilityOfSections();
 updateSplitUI();
 panel.refreshAll();
@@ -1255,7 +1277,7 @@ const lab = {
   /** Pipeline d'image (C16) : étages et paramètres (applique le tone mapping et les uniforms). */
   /** Construit le graphe des étages courants et attend sa compilation (avant tout rendu « pipeline » présenté). */
   async prepareImage(): Promise<void> { image.configure(imageFlags()); image.jitter = state.image.jitter; updateDofFocus(); await image.prepare(); },
-  setImage(o: Partial<typeof state.image>) { Object.assign(state.image, o); state.image.on = state.image.on && aaOn; applyTone(); applyImageParams(); panel.refreshAll(); },
+  setImage(o: Partial<typeof state.image>) { Object.assign(state.image, o); state.image.on = state.image.on && !aaOn; applyTone(); applyImageParams(); panel.refreshAll(); },
   /** Bouteille de la scène « bouteille » (null ailleurs) : profil, métrique UV, dimensions. */
   get bottle(): Bottle | null { return bottle; },
   /** Surface mouillée : options (fusionnées) et application ; auto = mise à jour par la boucle. */

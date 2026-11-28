@@ -187,7 +187,7 @@ async function studioTests(rec, logsAll) {
       const page = await page0();
       let release, requested;
       const gate = new Promise((r) => release = r), arrived = new Promise((r) => requested = r);
-      await page.route('**/@meimu/mutracer/lib/main.js', async (route) => { requested(); await gate; await route.continue(); });
+      await page.route('**/mutracer/lib/main.js', async (route) => { requested(); await gate; await route.continue(); });
       let r;
       try {
         await page.evaluate(() => { window.__starts = [window.__studio.pt.setActive(true)]; });

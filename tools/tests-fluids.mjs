@@ -12,7 +12,7 @@ try {
   page.on('console', m => { if (m.type() === 'error' && !/404/.test(m.text())) errors.push(m.text()); });
   await page.goto(`http://localhost:${process.env.PORT ?? 5173}/dist/studio.html?noloop&nots${FXC_FALLBACK ? '&nossr' : ''}`);
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1', null, { timeout: 120000 });
-  await page.click('#manipulate-btn');
+  await page.evaluate(() => __studio.setHandling(true));
   result.cadences = await page.evaluate(async () => {
     const { Quaternion, Vector3 } = await import('three/webgpu');
     const m = __studio.manipulation, out = {};
@@ -79,7 +79,7 @@ try {
   assert.ok(result.settled.ledger.deposited > 0);
   assert.ok(Math.abs(result.settled.ledger.error) < 1e-10);
   await page.screenshot({ path: 'shots/fluid-v2/puddles.png' });
-  await page.click('#manipulate-reset');
+  await page.evaluate(() => __studio.manipulation.reset());
   const reset = await page.evaluate(() => __studio.manipulation.state);
   assert.equal(reset.drops, 0); assert.equal(reset.ledger.deposited, 0); assert.equal(reset.remaining, 1);
   result.errors = errors; assert.deepEqual(errors, []);

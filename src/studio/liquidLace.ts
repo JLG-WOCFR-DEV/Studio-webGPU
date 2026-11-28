@@ -14,6 +14,17 @@ import type { LiquidDynamics } from './liquidDynamics.js';
 const SECTORS = 64;
 /** La dentelle sèche en ~2 min 30 s. */
 const LACE_LIFETIME = 150;
+/** Verre vidé (moins de 3 % du volume) : la dentelle coule vers le fond et s'efface en quelques secondes. */
+const EMPTY_FRACTION = 0.03, EMPTY_LIFETIME = 3;
+/** Coulure du verre vide : rangs descendus par seconde, part qui reste en place à chaque rang. */
+const SLIDE_ROWS_PER_S = 8, SLIDE_KEEP = 0.4;
+/**
+ * Vitesse de la surface le long de la paroi (unités/s) : sous LACE_SLOW la mousse s'accroche pleinement, au-delà de LACE_FAST
+ * elle glisse avec le liquide (verre incliné pour le vider : toute la paroi balayée en une seconde).
+ */
+const LACE_SLOW = 0.02, LACE_FAST = 0.1;
+/** Dentelle séchée : en dessous, la case est vide. */
+const LACE_GONE = 0.04;
 /** Taille d'une alvéole de la dentelle (unités, ~2,5 mm). */
 const LACE_CELL = 0.01;
 
@@ -26,12 +37,16 @@ export class LiquidLace {
   private readonly map: DataTexture;
   private readonly color = uniform(new Color(1, 1, 1));
   private primed = false;
+  /** Hauteur de la surface au-dessus de chaque case à l'image précédente (vitesse de passage). */
+  private readonly prevS: Float32Array;
+  private slide = 0;
 
   constructor(parent: Object3D, fluid: LiquidDynamics) {
     const walls = fluid.shape.walls ?? [];
     this.rows = walls.length;
     const cells = this.rows * SECTORS;
     this.amount = new Float32Array(cells); this.state = new Int8Array(cells); this.bytes = new Uint8Array(cells);
+    this.prevS = new Float32Array(cells).fill(Number.NaN);
     this.map = new DataTexture(this.bytes, SECTORS, this.rows, RedFormat, UnsignedByteType);
     this.map.wrapS = RepeatWrapping; this.map.magFilter = this.map.minFilter = LinearFilter; this.map.needsUpdate = true;
 
@@ -70,35 +85,67 @@ export class LiquidLace {
   }
 
   clear(): void {
-    this.amount.fill(0); this.bytes.fill(0); this.map.needsUpdate = true;
+    this.amount.fill(0); this.bytes.fill(0); this.prevS.fill(Number.NaN); this.slide = 0; this.map.needsUpdate = true;
     this.primed = false; this.mesh.visible = false;
   }
 
-  /** `band` : épaisseur de la mousse sous la surface (unités) ; 0 : pas de mousse, pas de dentelle. */
+  /**
+   * `band` : épaisseur de la mousse sous la surface (unités) ; 0 : pas de mousse, pas de nouvelle dentelle.
+   * La mousse ne s'accroche que si la surface descend lentement le long de la paroi (une gorgée) : balayée vite (verre
+   * incliné pour le vider, vague), elle glisse avec le liquide. Verre vide : la dentelle coule vers le fond et s'efface.
+   */
   update(fluid: LiquidDynamics, dt: number, band: number, color: Color): void {
     const walls = fluid.shape.walls;
-    if (!walls || band <= 0) return;
+    if (!walls || !(dt > 0)) return;
+    // Ni mousse ni dentelle : rien à calculer. La reprise repart sans vitesse ni état d'avant (pas de dépôt à la première image).
+    if (band <= 0 && !this.mesh.visible) {
+      if (this.primed) { this.prevS.fill(Number.NaN); this.primed = false; this.slide = 0; }
+      return;
+    }
     this.color.value.copy(color);
-    const q = new Vector3(), decay = Math.exp(-dt / LACE_LIFETIME);
-    let changed = false, any = false;
+    const empty = fluid.volume < EMPTY_FRACTION * Math.max(fluid.initialVolume, 1e-9);
+    const q = new Vector3(), decay = Math.exp(-dt / (empty ? EMPTY_LIFETIME : LACE_LIFETIME));
     for (let j = 0; j < this.rows; j++) {
       const { y, radius } = walls[j]!;
       for (let i = 0; i < SECTORS; i++) {
         const a = (i + 0.5) / SECTORS * 2 * Math.PI, k = j * SECTORS + i;
         const s = fluid.surfaceCoordinate(q.set(radius * Math.cos(a), y, radius * Math.sin(a))) - fluid.fill;
         // 0 : dans le liquide ; 1 : dans la bande de mousse ; 2 : à l'air.
-        const state = s < -band ? 0 : s <= 0.002 ? 1 : 2;
+        const state = s < -band ? 0 : s <= 0.002 && band > 0 ? 1 : 2;
+        const speed = Number.isFinite(this.prevS[k]!) ? Math.abs(s - this.prevS[k]!) / dt : 0;
+        this.prevS[k] = s;
         let v = this.amount[k]!;
         if (state === 0) v = 0;
         else if (this.primed && state === 2 && this.state[k] === 1) {
           const h = Math.sin(k * 12.9898 + j * 4.1414) * 43758.5453;
-          v = Math.max(v, 0.55 + 0.45 * (h - Math.floor(h)));
+          const cling = Math.min(1, Math.max(0, (LACE_FAST - speed) / (LACE_FAST - LACE_SLOW)));
+          v = Math.max(v, cling * (0.55 + 0.45 * (h - Math.floor(h))));
         }
-        v *= decay; this.amount[k] = v; this.state[k] = state;
-        const byte = Math.round(v * 255);
-        if (byte !== this.bytes[k]) { this.bytes[k] = byte; changed = true; }
-        if (byte) any = true;
+        this.amount[k] = v * decay; this.state[k] = state;
       }
+    }
+    if (empty) {
+      // Coulure : la dentelle descend d'un rang à la fois (une part reste, le reste glisse au rang du dessous).
+      const up = walls[this.rows - 1]!.y > walls[0]!.y ? 1 : -1;
+      this.slide += dt * SLIDE_ROWS_PER_S;
+      for (; this.slide >= 1; this.slide--) {
+        for (let n = 0; n < this.rows; n++) {
+          const j = up > 0 ? n : this.rows - 1 - n, above = j + up;
+          for (let i = 0; i < SECTORS; i++) {
+            const k = j * SECTORS + i, from = above >= 0 && above < this.rows ? this.amount[above * SECTORS + i]! : 0;
+            this.amount[k] = SLIDE_KEEP * this.amount[k]! + (1 - SLIDE_KEEP) * from;
+          }
+        }
+      }
+    } else this.slide = 0;
+    let changed = false, any = false;
+    for (let k = 0; k < this.amount.length; k++) {
+      // Sous LACE_GONE, plus rien : un voile de 1 % suffisait à marquer le fond capturé, et la bande lavée par le versement
+      // s'y lisait comme un tube dans le verre vide.
+      if (this.amount[k]! < LACE_GONE) this.amount[k] = 0;
+      const byte = Math.round(this.amount[k]! * 255);
+      if (byte !== this.bytes[k]) { this.bytes[k] = byte; changed = true; }
+      if (byte) any = true;
     }
     this.primed = true;
     if (changed) this.map.needsUpdate = true;
