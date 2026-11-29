@@ -231,6 +231,8 @@ let object: StudioObject | null = null;
 if (qObject && STUDIO_OBJECTS.some((o) => o.id === qObject)) {
   try { object = await createStudioObject(qObject, DRAGON_URL); } catch (e) { console.warn(`Objet « ${qObject} » indisponible : ${(e as Error).message}`); }
 }
+// Lampe à pétrole : fumée sur des grilles de moitié sur un GPU modeste (oilLamp.ts).
+if (object?.lamp) object.lamp.modest = gpuTier.tier === 'modeste';
 // ?reference=… : référence réelle (C23, src/studio/reference.ts ; fiches et photos dans assets/references/, hors dépôt) :
 // bouteille relevée sur la photo, étiquette, boisson, fond et prise de vue, photo à côté du rendu.
 const reference = qs.has('reference') && !object ? await loadReference(qs.get('reference')!) : null;
@@ -2546,6 +2548,33 @@ if (object?.prism) {
       drag = null;
     }, { capture: true });
   }
+}
+// Lampe à pétrole (oilLamp.ts, smoke.ts) : fumée (émission de suie), éclat de la flamme, air remis au calme.
+if (object?.lamp?.smoke) {
+  const lamp = object.lamp, smoke = object.lamp.smoke;
+  const fumes = document.getElementById('lamp-smoke') as HTMLInputElement;
+  const flame = document.getElementById('lamp-flame') as HTMLInputElement;
+  document.getElementById('lamp-controls')!.hidden = false;
+  for (const [name, input, fallback] of [['fumee', fumes, 100], ['flamme', flame, 100]] as const) {
+    const v = Number(qs.get(name));
+    input.valueAsNumber = qs.has(name) && Number.isFinite(v) ? Math.min(Number(input.max), Math.max(Number(input.min), v)) : fallback;
+  }
+  const applyLamp = (): void => {
+    smoke.settings.emission = fumes.valueAsNumber / 100;
+    lamp.brightness.value = flame.valueAsNumber / 100;
+    for (const input of [fumes, flame]) {
+      const text = `${input.value} %`;
+      input.style.setProperty('--t', String((input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min))));
+      document.getElementById(`${input.id}-value`)!.textContent = text;
+      input.setAttribute('aria-valuetext', text);
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('fumee', fumes.value); url.searchParams.set('flamme', flame.value);
+    history.replaceState(null, '', url);
+  };
+  for (const input of [fumes, flame]) input.addEventListener('input', applyLamp);
+  document.getElementById('lamp-calm')!.addEventListener('click', () => smoke.reset());
+  applyLamp();
 }
 const lightmapCompare = document.getElementById('lightmap-compare') as HTMLButtonElement;
 const lightmapCompareStatus = document.getElementById('lightmap-compare-status') as HTMLElement;

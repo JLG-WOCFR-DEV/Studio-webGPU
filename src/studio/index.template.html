@@ -693,6 +693,15 @@
       <p class="note" id="prism-readout" aria-live="polite"></p>
       <p class="note">Glisser le prisme le fait tourner sur sa table.</p>
     </div>
+    <div class="grp" id="lamp-controls" hidden>
+      <h2>Lampe à pétrole</h2>
+      <div class="ctl"><div class="ctl-top"><label for="lamp-smoke">Fumée</label><output id="lamp-smoke-value" for="lamp-smoke">100 %</output></div>
+      <input class="rng" type="range" id="lamp-smoke" min="0" max="400" step="5" value="100"></div>
+      <div class="ctl"><div class="ctl-top"><label for="lamp-flame">Flamme</label><output id="lamp-flame-value" for="lamp-flame">100 %</output></div>
+      <input class="rng" type="range" id="lamp-flame" min="0" max="200" step="5" value="100"></div>
+      <button class="btn" type="button" id="lamp-calm">Air au calme</button>
+      <p class="note">Fumée simulée en temps réel (fluide sur grille) ; mèche haute, la lampe fume.</p>
+    </div>
     <div class="grp" id="type-controls" hidden>
       <h2>Typographie liquide</h2>
       <label>Inscription <input class="txt" id="type-word" type="text" maxlength="32" value="SILLAGE" /></label>

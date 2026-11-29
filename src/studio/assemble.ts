@@ -585,6 +585,13 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       environment: stage.highlightEnvironment,
     });
   }
+  if (obj?.lamp) {
+    // Verre de lampe : verre sodocalcique clair, à peine teinté ; la flamme, sa lumière et la fumée suivent le verre.
+    glass.setIOR(1.52);
+    glass.setGlassParams({ dispersion: 0.25, thickness: 0.02, attenuationColor: new Color('#eef6ee'), attenuationDistance: 2 });
+    root.add(obj.lamp.group);
+    obj.lamp.attach({ renderer, glass: glassMesh, key });
+  }
   const eyewearEnvironment = obj?.eyewear ? createEyewearEnvironment(renderer) : null;
   const waterHeel = cedea && isCedea(bottle.model) ? cedeaHeel(bottle.model) : null;
   if (waterHeel) glassMesh.add(waterHeel);
@@ -1116,7 +1123,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       if (image.currentFlags?.godrays) return false;
       // Décors animés : eau et salle (ondes, temps de TSL), bokeh (scintillement), décors à pas de simulation (floral…).
       if (decorSet?.update || opts.decor === 'eau' || opts.decor === 'salle' || opts.decor === 'bokeh') return false;
-      if (obj?.lettering || obj?.prism) return false;
+      if (obj?.lettering || obj?.prism || obj?.lamp) return false;
       return true;
     },
     simulate(dt, camera, drawingHeight) {
@@ -1135,6 +1142,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
         foam.openGlass.userData.fitBottom?.((md.fillHeight.value as number) - glassMesh.position.y);
       }
       if (obj?.prism?.update(camera, renderer.domElement.height)) key.shadow.needsUpdate = true;
+      obj?.lamp?.update(Math.max(0, dt));
       if (dt <= 0) return;
       if (obj?.lettering?.update(dt)) key.shadow.needsUpdate = true;
       if (decorSet?.update?.(dt)) key.shadow.needsUpdate = true;
@@ -1195,6 +1203,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       FRUIT?.dispose();
       obj?.lettering?.dispose();
       obj?.prism?.dispose();
+      obj?.lamp?.dispose();
       shafts.dispose();
       decorSet?.dispose();
       ice?.dispose();

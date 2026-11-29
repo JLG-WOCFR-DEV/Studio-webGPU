@@ -13,6 +13,7 @@ export const CLEAN_CAPTURE_LAYER = 29;
 
 /**
  * Passe de la face arrière la plus lointaine (sortie exacte du rayon dans un verre creux rempli, glassOptics.ts) : seul
- * le maillage du groupe y est rendu (profondeur inversée).
+ * le maillage du groupe y est rendu (profondeur inversée). Pas 28 : couche de la poussière et des faisceaux (DUST_LAYER,
+ * shafts.ts), qui se dessineraient dans cette passe ; 27 est celle du miroir du support, 29 et 30 sont prises.
  */
-export const GLASS_FAR_LAYER = 28;
+export const GLASS_FAR_LAYER = 26;

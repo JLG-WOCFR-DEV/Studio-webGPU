@@ -18,6 +18,9 @@
 // capot). Elle n'est pas posée : elle se tourne vers le soleil et se place pour que son foyer tombe sur le socle (`aim`),
 // où elle concentre le soleil en un point (démonstration des caustiques).
 //
+// Lampe à pétrole (catégorie « Objets du lab ») : le verre de lampe est le verre de la scène, le laiton est le capot ;
+// flamme, lumière et fumée simulée dans src/studio/oilLamp.ts et smoke.ts.
+//
 // Prisme (catégorie « Objets du lab ») : prisme équilatéral en verre (le verre de la scène) sur une table ronde (le capot),
 // traversé par le faisceau d'une lampe sur pied qui s'ouvre en spectre sur le socle (src/studio/prismBeam.ts).
 import { BufferAttribute, BufferGeometry, Color, LatheGeometry, SphereGeometry, TorusKnotGeometry, Vector2, type MeshPhysicalNodeMaterial } from 'three/webgpu';
@@ -35,12 +38,13 @@ import { engraveLadyTable, ladyButtonGeometry, ladyCapParts, ladyGlassGeometry, 
 import { EYEWEAR, createEyewear, prepareEyewearMarks, type EyewearId } from './eyewear.js';
 import { FRUIT_OBJECTS, createFruitScene, type FruitScene, type StudioFruitId } from './fruits.js';
 import { PRISM, PrismBeam, prismGeometry, prismRiserGeometry } from './prismBeam.js';
+import { OilLamp, brassGeometry, chimneyGeometry, galleryGeometry, wickGeometry, wickKnobGeometry } from './oilLamp.js';
 
 export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | 'biere-rousse' | 'biere-brune';
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
 export type StudioPerfumeId = 'parfum-for-her' | 'parfum-for-her-edp' | 'parfum-for-her-diamonds';
 export type StudioLadyId = 'lady-million' | 'lady-million-royal';
-export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId;
+export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | 'lampe-petrole' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId;
 export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'lunettes' | 'fruits';
 
 /** Objets proposés, par catégorie, dans l'ordre des menus. */
@@ -51,6 +55,7 @@ export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; categ
   { id: 'cube', label: 'Cube', category: 'objets' }, { id: 'noeud', label: 'Nœud', category: 'objets' },
   { id: 'loupe', label: 'Loupe', category: 'objets' },
   { id: 'prisme', label: 'Prisme', category: 'objets' },
+  { id: 'lampe-petrole', label: 'Lampe à pétrole', category: 'objets' },
   { id: 'typographie', label: 'Typographie liquide', category: 'objets' },
   { id: 'biere-blonde', label: 'Blonde', category: 'bieres' }, { id: 'biere-blanche', label: 'Blanche', category: 'bieres' },
   { id: 'biere-ambree', label: 'Ambrée', category: 'bieres' }, { id: 'biere-rousse', label: 'Rousse', category: 'bieres' },
@@ -137,6 +142,8 @@ export interface StudioObject {
   readonly lettering?: LiquidType;
   /** Prisme : faisceau de la lampe et spectre, tracés sur le verre de la scène. */
   readonly prism?: PrismBeam;
+  /** Lampe à pétrole : flamme, sa lumière et la fumée simulée (le verre de la scène est le verre de lampe). */
+  readonly lamp?: OilLamp;
   readonly eyewear?: { readonly bronze: boolean; readonly lens?: 'blue' | 'bronze' | 'lava' };
   /** Fruits (diffusion sous la surface) : le verre de la scène est caché, `geometry` n'est qu'un repère. */
   readonly fruit?: FruitScene;
@@ -380,6 +387,22 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
         background: '#1b1d22', plate: 'beton', prism: new PrismBeam(),
         cap: { geometry: prismRiserGeometry(), color: '#17181b', metalness: 0.4, roughness: 0.45 },
         caustics: { extent: 1.1, centerY: 0.3, grid: 512 },
+      };
+    case 'lampe-petrole':
+      // Lampe de 33 cm (1,32 unité) et sa fumée jusqu'à 1 unité au-dessus du verre : cadrage plus haut et plus large.
+      // Fond sombre et chaud (la fumée éclairée s'y détache), plateau en bois.
+      return {
+        id, geometry: chimneyGeometry(), y: 0, rotationY: 0, wrapU: true, credit: null, orbit: 4.6, height: 2.6,
+        background: '#26211d', plate: 'bois', lamp: new OilLamp(),
+        cap: {
+          geometry: brassGeometry(), color: '#d6ae6a', metalness: 1, roughness: 0.24,
+          parts: [
+            { name: 'galerie', geometry: galleryGeometry(), color: '#d6ae6a', metalness: 1, roughness: 0.3 },
+            { name: 'molette', geometry: wickKnobGeometry(), color: '#c9a35f', metalness: 1, roughness: 0.38 },
+            { name: 'mèche', geometry: wickGeometry(), color: '#17130f', metalness: 0, roughness: 0.95 },
+          ],
+        },
+        caustics: { extent: 1.1, centerY: 0.7, grid: 512 },
       };
     case 'canette-glacons': case 'canette': case 'canette-alu': case 'canette-alu-glacons': {
       // Canette de 33 cl (11,6 cm → 0,46 unité) ; dans le bac, posée sur son fond intérieur. Fond bleu froid du bac à
