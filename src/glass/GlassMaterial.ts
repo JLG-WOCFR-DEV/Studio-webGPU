@@ -4,7 +4,7 @@ import {
 } from 'three/webgpu';
 import {
   texture, uniform, mrt, vec4, vec3, float, length, positionView, max, mix, select, clamp, positionWorld, materialRoughness, materialColor,
-  materialMetalness,
+  materialMetalness, normalWorldGeometry,
 } from 'three/tsl';
 import {
   buildDecalNodes, buildLayerNodes, type DecalFinishKinds, type DecalLayout, type DecalNodes, type GlassSurfaceInputs, type SurfaceNodes,
@@ -12,6 +12,7 @@ import {
 import { GlassLightingModel, type FoilDirect } from './GlassLightingModel.js';
 import { liquidCoordinate } from './liquidSurface.js';
 import { buildGlassBackdrop } from './transmissionNodes.js';
+import { octEncode } from './glassOptics.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassMedium, type GlassParams, type GlassUniforms } from './uniforms.js';
 
 export const GLASS_SAMPLE_VARIANTS = [1, 4, 8, 16] as const;
@@ -110,6 +111,17 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   readonly backsideDepthSize = uniform(new Vector2(1, 1));
   /** 1 quand la passe arrière du groupe est active (sinon le mode measured retombe sur uniform). */
   readonly backsideDepthEnabled = uniform(0);
+  /**
+   * Faces avant, sortie exacte du rayon (glassOptics.ts) : distances (g) de la capture du décor sans verre, lues le long du
+   * rayon sorti par la face arrière ; la couleur est lue par `backdropTextureNode`, alors branché sur cette capture.
+   * Câblées par le BackdropManager (GlassGroup.bindTextures).
+   */
+  readonly cleanDepthNode: TextureNode;
+  readonly cleanSize = uniform(new Vector2(1, 1));
+  /** Face arrière la plus lointaine (verre à milieu, sortie exacte) : r = distance, b et a = normale ; farEnabled = 1 si rendue. */
+  readonly farDepthNode: TextureNode;
+  readonly farSize = uniform(new Vector2(1, 1));
+  readonly farEnabled = uniform(0);
   readonly role: 'front' | 'back';
   private readonly thicknessInput: Node<'float'>;
   private _samples: GlassSamples;
@@ -151,12 +163,19 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     // même uuid fusionnent en un seul uniform à la construction du shader (getUniformHash = uuid), et le
     // backdrop lirait alors la carte de profondeur (sphère orange : ACES de (7, 0, 0)).
     this.backsideDepthNode = texture(placeholderTexture(true));
+    // Remplaçants distincts eux aussi (même raison : fusion des uniforms de même uuid).
+    this.cleanDepthNode = texture(placeholderTexture().clone());
+    this.farDepthNode = texture(placeholderTexture().clone());
     this.role = options.role ?? 'front';
     if (this.role === 'back') {
       // Distance le long du rayon de vue (pas −z) : la différence avec celle du fragment avant, sur le même
       // pixel, est la longueur de la corde traversée. Fusionnée avec le MRT posé par le BackdropManager.
       // g : distance de la surface visible, comme le décor (BackdropManager, BACKSIDE_MRT).
-      this.mrtNode = mrt({ [GLASS_DEPTH_OUTPUT]: vec4(length(positionView), length(positionView), 0.0, 1.0) });
+      // b, a : normale de la face arrière (géométrique, vers l'extérieur du verre, non retournée), en octaèdre : la
+      // sortie exacte du rayon y réfracte (glassOptics.ts). Le verre n'est pas mélangé (transparent faux), l'alpha
+      // de cette attache n'est donc qu'une donnée ; seul r > 0 dit qu'il y a une face arrière.
+      const nb = octEncode(normalWorldGeometry);
+      this.mrtNode = mrt({ [GLASS_DEPTH_OUTPUT]: vec4(length(positionView), length(positionView), nb.x, nb.y) });
     }
     this._samples = options.samples ?? 8;
     this.transmissionNode = this.glass.transmission;
@@ -510,6 +529,12 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
         // Faces avant : profondeur de la passe arrière (épaisseur mesurée, occultation). Faces arrière : distances de la
         // capture du décor (r = 0 partout : l'épaisseur reste uniforme ; g sert à l'occultation).
         backDepth: { texture: this.backsideDepthNode, size: this.backsideDepthSize, enabled: this.backsideDepthEnabled },
+        clean: this.role === 'front'
+          ? {
+            depth: this.cleanDepthNode, size: this.cleanSize,
+            far: { texture: this.farDepthNode, size: this.farSize, enabled: this.farEnabled },
+          }
+          : null,
         surface: this.surfaceNodes && this.surfaceIn
           ? { fog: this.surfaceNodes.fog, lens: this.surfaceNodes.lens, fogRoughness: this.surfaceIn.fogRoughness }
           : null,

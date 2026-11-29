@@ -225,7 +225,8 @@ export class ImagePipeline {
     // Couleur diffuse de chaque matériau (étages `gi` et diffusion) dans les canaux libres de deux cibles : aucun octet de
     // plus par échantillon. Lue par SSRNode et la TRAA : normale.rgb et vitesse.xy seulement.
     this.albedoPacked = !!subsurfaceStage || !!gbuffer.albedo;
-    this.maxAttachmentBytes = (renderer.backend as unknown as { device?: { limits?: { maxColorAttachmentBytesPerSample?: number } } }).device?.limits?.maxColorAttachmentBytesPerSample ?? 32;
+    // Rendu sans GPU (tests sous Node, backend absent) : valeur minimale garantie par WebGPU.
+    this.maxAttachmentBytes = (renderer.backend as unknown as { device?: { limits?: { maxColorAttachmentBytesPerSample?: number } } } | undefined)?.device?.limits?.maxColorAttachmentBytesPerSample ?? 32;
     this.scenePass = pass(scene, camera);
     this.mrtNewtonSSR = this.canUseNewtonSSR();
     this.scenePass.setMRT(this.sceneTargets(this.mrtNewtonSSR));

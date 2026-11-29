@@ -10,3 +10,9 @@ export const BACKDROP_ONLY_LAYER = 30;
  * ou des reflets transparents à l'intérieur d'un verre, qui effaceraient la profondeur arrière (attache MRT sans mélange).
  */
 export const CLEAN_CAPTURE_LAYER = 29;
+
+/**
+ * Passe de la face arrière la plus lointaine (sortie exacte du rayon dans un verre creux rempli, glassOptics.ts) : seul
+ * le maillage du groupe y est rendu (profondeur inversée).
+ */
+export const GLASS_FAR_LAYER = 28;

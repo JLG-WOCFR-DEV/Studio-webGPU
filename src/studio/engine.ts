@@ -11,6 +11,7 @@ import { GOBOS, type ShaftSettings } from './shafts.js';
 import { parallaxEnvActive, parallaxEnvCompiled, setParallaxEnv } from '../render/parallaxEnv.js';
 import { photoelastic, photoelasticCompiled, photoelasticOn, setPhotoelastic } from '../render/photoelastic.js';
 import { polarizerAxis } from '../render/polarizer.js';
+import { glassOptics } from '../glass/glassOptics.js';
 
 export interface EngineContext {
   bs: BottleScene;
@@ -66,6 +67,10 @@ export function mountEnginePanel(root: HTMLElement, ctx: EngineContext): EngineP
   panel.color(glassSec, 'Teinte du verre', () => hex(g.color), (v) => { g.color.set(v); ctx.onChange(); });
   panel.color(glassSec, 'Couleur d’atténuation', col(U.attenuationColor), setCol(U.attenuationColor));
   panel.slider(glassSec, 'Distance d’atténuation', 0.05, 10, 0.01, num(U.attenuationDistance), setNum(U.attenuationDistance), (v) => `${f2(v)} m`);
+  // Optique du verre plein (glassOptics.ts) : seconde réfraction par la face arrière, réflexion totale, rayon suivi dans le
+  // décor ; dispersion par longueurs d'onde tirées à chaque image (CIE 1931) au lieu de trois couleurs fixes.
+  panel.toggle(glassSec, 'Sortie exacte du rayon', () => (glassOptics.exit.value as number) > 0.5, (v) => { glassOptics.exit.value = v ? 1 : 0; ctx.onChange(); });
+  panel.toggle(glassSec, 'Dispersion spectrale', () => (glassOptics.spectral.value as number) > 0.5, (v) => { glassOptics.spectral.value = v ? 1 : 0; ctx.onChange(); });
   panel.segmented(glassSec, 'Échantillons de réfraction', GLASS_SAMPLE_VARIANTS.map((n) => ({ value: n, label: String(n) })),
     () => g.samples, (v) => { g.samples = v as GlassSamples; ctx.onChange(); });
   const grp = bs.group;

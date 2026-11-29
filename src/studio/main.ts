@@ -22,6 +22,7 @@ import { SettingsHistory, labelOf, storedLooks, storeLooks, parseLook, lookFile,
 import { CommandPalette, ShortcutHelp, type Command } from './palette.js';
 import { CompareCurtain } from './compare.js';
 import { detectGpuTier, type AdapterInfoLike } from '../render/gpuTier.js';
+import { setGlassOpticsDefaults } from '../glass/glassOptics.js';
 import { bindClothDrag } from './clothDrag.js';
 import { TYPE_FACES, type Face } from './liquidType.js';
 import { TEXTILE_DEFAULTS, TEXTILE_MIN, TEXTILE_MAX, type TextileSettings } from './textile-controls.js';
@@ -150,6 +151,10 @@ const adapter = await navigator.gpu?.requestAdapter();
 const adapterLimits = adapter?.limits;
 // GPU modeste (mobile, intégré, logiciel) : départ en Équilibré et résolution automatique (voir plus bas, « démarrage »).
 const gpuTier = detectGpuTier((adapter as unknown as { info?: AdapterInfoLike } | null | undefined)?.info);
+// Verre plein et bouteilles remplies : sortie exacte du rayon et dispersion spectrale (glassOptics.ts, banc
+// tools/bench-refraction.mjs contre Mutracer). Sortie exacte : +0 à 0,3 ms en 1080p sur RTX 4080, coupée sur un GPU
+// modeste (rétablissable dans le volet Moteur) ; le spectral garde les trois lectures. `?sortie=`, `?spectre=` (0 ou 1).
+setGlassOpticsDefaults({ exit: gpuTier.tier !== 'modeste', spectral: true });
 const deviceLimits: Record<string, number> = {};
 const maxBytes = adapterLimits?.maxColorAttachmentBytesPerSample ?? 0;
 if (maxBytes >= 64) deviceLimits.maxColorAttachmentBytesPerSample = 64;

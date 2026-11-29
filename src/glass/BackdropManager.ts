@@ -1,10 +1,12 @@
 import {
   RenderTarget, HalfFloatType, RGBAFormat, LinearFilter, LinearMipmapLinearFilter, NearestFilter, BackSide,
-  Vector2, type WebGPURenderer, type Mesh, type Scene, type Camera, type Color, type Texture, type Material,
+  Vector2, MeshBasicNodeMaterial, GreaterEqualDepth, Color as ThreeColor,
+  type WebGPURenderer, type Mesh, type Scene, type Camera, type Color, type Texture, type Material,
 } from 'three/webgpu';
-import { uniform, mrt, output, vec4, length, positionView } from 'three/tsl';
+import { uniform, mrt, output, vec4, length, positionView, normalWorldGeometry } from 'three/tsl';
 import { GlassMaterial, GLASS_DEPTH_OUTPUT } from './GlassMaterial.js';
-import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER } from './layers.js';
+import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER, GLASS_FAR_LAYER } from './layers.js';
+import { glassOptics, octEncode } from './glassOptics.js';
 
 export interface GlassGroupOptions {
   backside: boolean;
@@ -110,6 +112,13 @@ export class GlassGroup {
   readonly backsideTarget: RenderTarget;
   /** @internal */ cleanCapture!: CleanCapture;
   /** @internal */ backsideLevels = 1;
+  /** @internal État de la sortie exacte au dernier câblage (changé : recâbler). */ boundExit = false;
+  /**
+   * Face arrière la plus LOINTAINE (sortie exacte du rayon dans un verre à milieu, glassOptics.ts) : r = distance caméra →
+   * face, b et a = sa normale en octaèdre ; 0 = pas de verre. Profondeur inversée (vidée à 0, test ≥), seul ce maillage.
+   */
+  readonly farTarget: RenderTarget;
+  readonly farMaterial: MeshBasicNodeMaterial;
 
   constructor(readonly mesh: Mesh, readonly front: GlassMaterial, options: Partial<GlassGroupOptions>) {
     this.options = { ...GROUP_DEFAULTS, ...options };
@@ -121,6 +130,15 @@ export class GlassGroup {
     const depth = this.backsideTarget.textures[1]!;
     depth.name = GLASS_DEPTH_OUTPUT;
     depth.generateMipmaps = false; depth.minFilter = NearestFilter; depth.magFilter = NearestFilter;
+    this.farTarget = new RenderTarget(1, 1, {
+      type: HalfFloatType, format: RGBAFormat, generateMipmaps: false, minFilter: NearestFilter, magFilter: NearestFilter, depthBuffer: true,
+    });
+    this.farMaterial = new MeshBasicNodeMaterial({ side: BackSide });
+    this.farMaterial.name = `${front.name || 'glass'}:far`;
+    this.farMaterial.depthFunc = GreaterEqualDepth;
+    const nb = octEncode(normalWorldGeometry);
+    this.farMaterial.fragmentNode = vec4(length(positionView), 0.0, nb.x, nb.y);
+    mesh.layers.enable(GLASS_FAR_LAYER);
   }
 
   /** Capture du décor sans aucun verre (éventuellement partagée avec d'autres groupes). */
@@ -132,10 +150,13 @@ export class GlassGroup {
     this.front.backdropRefSize.value.copy(drawingBuffer);
     this.back.backdropRefSize.value.copy(drawingBuffer);
     const useBack = this.options.backside;
-    const fr = useBack ? this.backsideTarget : c.target;
+    // Sortie exacte du rayon (glassOptics.ts) : les faces avant calculent elles-mêmes la seconde réfraction et lisent le
+    // décor sans verre ; la passe arrière ne sert plus qu'à ses distances et normales.
+    this.boundExit = (glassOptics.exit.value as number) > 0.5;
+    const fr = useBack && !this.boundExit ? this.backsideTarget : c.target;
     this.front.backdropTextureNode.value = fr.texture;
     this.front.backdropSize.value.set(fr.width, fr.height);
-    this.front.backdropMipCount.value = useBack ? this.backsideLevels : c.levels;
+    this.front.backdropMipCount.value = fr === this.backsideTarget ? this.backsideLevels : c.levels;
     this.back.backdropTextureNode.value = c.target.texture;
     this.back.backdropSize.value.set(c.target.width, c.target.height);
     this.back.backdropMipCount.value = c.levels;
@@ -143,6 +164,11 @@ export class GlassGroup {
     this.front.backsideDepthNode.value = depth;
     this.front.backsideDepthSize.value.set(this.backsideTarget.width, this.backsideTarget.height);
     this.front.backsideDepthEnabled.value = useBack ? 1 : 0;
+    // Sortie exacte du rayon : distances du décor sans verre, lues le long du rayon sorti.
+    this.front.cleanDepthNode.value = c.target.textures[1]!;
+    this.front.cleanSize.value.set(c.target.width, c.target.height);
+    this.front.farDepthNode.value = this.farTarget.texture;
+    this.front.farSize.value.set(this.farTarget.width, this.farTarget.height);
     // Faces arrière : distances de la capture du décor (occultation seulement).
     this.back.backsideDepthNode.value = c.target.textures[1]!;
     this.back.backsideDepthSize.value.set(c.target.width, c.target.height);
@@ -152,7 +178,7 @@ export class GlassGroup {
   /** Attache de profondeur arrière (r = distance caméra → face arrière, 0 = pas de verre ; g = distance de la surface visible). */
   get backsideDepth(): Texture { return this.backsideTarget.textures[1]!; }
 
-  dispose(): void { this.backsideTarget.dispose(); this.back.dispose(); }
+  dispose(): void { this.backsideTarget.dispose(); this.back.dispose(); this.farTarget.dispose(); this.farMaterial.dispose(); }
 }
 
 /**
@@ -173,6 +199,7 @@ export class BackdropManager {
   private readonly savedVisible: boolean[] = [];
   private readonly savedMaterial: (Material | Material[])[] = [];
   private readonly activeCleans = new Set<CleanCapture>();
+  private readonly clearColor = new ThreeColor();
   private uid = 0;
 
   constructor(readonly renderer: WebGPURenderer, options: Partial<BackdropManagerOptions> | number = {}) {
@@ -253,7 +280,11 @@ export class BackdropManager {
 
   private ensureSizes(): void {
     const s = this.renderer.getDrawingBufferSize(this.tmp);
-    if (s.x === this.size.x && s.y === this.size.y) return;
+    if (s.x === this.size.x && s.y === this.size.y) {
+      const exitOn = (glassOptics.exit.value as number) > 0.5;
+      for (const g of this.groups) if (g.boundExit !== exitOn) g.bindTextures(s);
+      return;
+    }
     this.size.copy(s);
     const maxMip = this.options.maxMipLevels, k = this.renderScale;
     for (const c of this.cleans.values()) {
@@ -262,12 +293,13 @@ export class BackdropManager {
     for (const g of this.groups) {
       const sb = g.options.backsideResolutionScale * k;
       g.backsideLevels = sizeTarget(g.backsideTarget, Math.max(1, Math.round(s.x * sb)), Math.max(1, Math.round(s.y * sb)), maxMip);
+      g.farTarget.setSize(Math.max(1, Math.round(s.x * sb)), Math.max(1, Math.round(s.y * sb)));
       g.bindTextures(s);
     }
   }
 
   capture(scene: Scene, camera: Camera): void {
-    const it = this.passes(scene, camera);
+    const it = this.passes(scene, camera, false);
     try { while (!it.next().done) this.renderer.render(scene, camera); } finally { it.return(); }
   }
 
@@ -278,7 +310,7 @@ export class BackdropManager {
    * rendu (une capture pendant la compilation lève l'erreur d'appel réentrant).
    */
   async compileAsync(scene: Scene, camera: Camera): Promise<void> {
-    const it = this.passes(scene, camera);
+    const it = this.passes(scene, camera, true);
     try { while (!it.next().done) await this.renderer.compileAsync(scene, camera); } finally { it.return(); }
   }
 
@@ -286,7 +318,7 @@ export class BackdropManager {
    * Passes des captures (clean, puis faces arrière de chaque groupe) : chaque étape du générateur met une passe en place
    * (cible, MRT, verres et calques) ; l'appelant la rend ou la compile, puis demande la suivante. État remis à la fin.
    */
-  private *passes(scene: Scene, camera: Camera): Generator<void, void, void> {
+  private *passes(scene: Scene, camera: Camera, compiling: boolean): Generator<void, void, void> {
     if (this.capturing) throw new Error('BackdropManager.capture : appel réentrant');
     this.capturing = true;
     const r = this.renderer;
@@ -331,6 +363,41 @@ export class BackdropManager {
         r.setMRT(prevMRT);
         g.mesh.visible = false;
         g.mesh.material = g.front;
+      }
+
+      // 3. Face arrière la plus lointaine : verres à milieu (liquide), sortie exacte active. Compilée même inactive (pas de
+      //    pipeline créé en synchrone au premier usage). Seul le maillage du groupe (calque dédié), fond vide, profondeur
+      //    inversée : le fragment le plus loin gagne.
+      const exitOn = (glassOptics.exit.value as number) > 0.5;
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i]!;
+        const want = this.savedVisible[i] && exitOn && (g.front.glass.medium.enabled.value as number) > 0.5;
+        g.front.farEnabled.value = want ? 1 : 0;
+        if (!(want || (compiling && this.savedVisible[i]))) continue;
+        // Valeur brute (getClearDepth la renverse sous tampon de profondeur inversé).
+        const prevClearDepth = (r as unknown as { _clearDepth: number })._clearDepth, prevClearAlpha = r.getClearAlpha();
+        r.getClearColor(this.clearColor);
+        const bgNode = (scene as unknown as { backgroundNode?: unknown }).backgroundNode;
+        try {
+          scene.background = null;
+          (scene as unknown as { backgroundNode?: unknown }).backgroundNode = null;
+          camera.layers.set(GLASS_FAR_LAYER);
+          r.setClearColor(0x000000, 0);
+          r.setClearDepth(0);
+          g.mesh.material = g.farMaterial;
+          g.mesh.visible = true;
+          r.setRenderTarget(g.farTarget);
+          r.setMRT(null);
+          yield; // faces arrière du seul verre, distance et normale de la plus lointaine
+        } finally {
+          r.setClearDepth(prevClearDepth);
+          r.setClearColor(this.clearColor, prevClearAlpha);
+          (scene as unknown as { backgroundNode?: unknown }).backgroundNode = bgNode;
+          camera.layers.mask = prevMask;
+          r.setMRT(prevMRT);
+          g.mesh.visible = false;
+          g.mesh.material = g.front;
+        }
       }
     } finally {
       for (let i = 0; i < groups.length; i++) {

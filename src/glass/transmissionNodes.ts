@@ -4,11 +4,12 @@ import {
   log, log2, exp, mix, select, sqrt, cos, sin, abs, dFdx, dFdy, fwidth, mx_noise_vec3, mx_noise_float, mx_worley_noise_vec2, time,
   interleavedGradientNoise, screenCoordinate, screenUV, cameraPosition, positionWorld, normalWorld,
   modelWorldMatrix, cameraViewMatrix, cameraProjectionMatrix, ior, roughness, materialRoughness,
-  specularF90, DFGLUT, pow, smoothstep,
+  specularF90, DFGLUT, pow, smoothstep, reflect, fract,
 } from 'three/tsl';
 import { SCATTER_STEPS, type GlassUniforms } from './uniforms.js';
 import { liquidCoordinate } from './liquidSurface.js';
 import { applyPhotoelastic } from '../render/photoelastic.js';
+import { cauchyIor, fresnelDielectric, glassOptics, octDecode, spectralRGB, SPECTRAL_BANDS } from './glassOptics.js';
 
 // Propriétés internes de three (r185, r186) non ré-exportées par three/tsl (présentes dans le namespace TSL).
 const { diffuseContribution, specularColorBlended } = TSL;
@@ -37,6 +38,21 @@ export interface BackdropInputs {
     size: UniformNode<'vec2', Vector2>;
     /** 1 = cible arrière rendue pour ce groupe. */
     enabled: UniformNode<'float', number>;
+  } | null;
+  /**
+   * Faces avant : distances de la capture du décor sans verre (g = distance caméra → surface visible, 0 = fond), pour la
+   * sortie exacte du rayon (glassOptics.ts). La couleur lue est `backdrop` lui-même : sortie exacte active, le
+   * BackdropManager y branche cette capture au lieu de la passe arrière (aucun sampler de plus : certaines scènes sont
+   * déjà à la limite de 16 par étage). null : passe arrière (aucun nœud de sortie exacte émis).
+   */
+  clean?: {
+    depth: TextureNode;
+    size: UniformNode<'vec2', Vector2>;
+    /**
+     * Face arrière la plus lointaine (BackdropManager, passe 3), pour un verre à milieu : dans une bouteille creuse, la
+     * face arrière la plus proche est la paroi intérieure ; le rayon ressort vraiment par la paroi extérieure du fond.
+     */
+    far: { texture: TextureNode; size: UniformNode<'vec2', Vector2>; enabled: UniformNode<'float', number> };
   } | null;
   /**
    * Décalage TRAA de la frame (UV, C16 option C) : null = pas de compensation (passe arrière, graphe v2.6).
@@ -114,9 +130,11 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const thickVec = vec3(thickUniform).toVar('glassThick');
     const thickS = float(thickUniformS).toVar('glassThickS');
     const measuredUsed = float(0.0).toVar('glassThickMeasured');
+    const dBackV = float(0.0).toVar('glassDBack');
     if (backDepth) {
       const px = ivec2(clamp(floor(screenUVTrue.mul(backDepth.size)), vec2(0.0), backDepth.size.sub(1.0)));
       const dBack = backDepth.texture.load(px).r;
+      dBackV.assign(dBack);
       const tm = min(max(dBack.sub(length(positionView)), 0.0), thickUniformS.mul(4.0));
       const on = u.thicknessMode.greaterThan(0.5).and(backDepth.enabled.greaterThan(0.5)).and(dBack.greaterThan(0.0));
       measuredUsed.assign(select(on, float(1.0), float(0.0)));
@@ -250,13 +268,125 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     }
 
     // --- Dispersion RGB (Khronos), rouge protégé ≥ 1 : autour de l'ior de réfraction iorG ---------
+    // Spectrale (glassOptics.spectral) : trois longueurs d'onde tirées par pixel et par image dans trois bandes (le
+    // décalage TRAA de l'image change le tirage), indices de Cauchy au nombre d'Abbe du réglage, poids CIE en sRGB.
     const half = iorG.sub(1.0).mul(u.dispersion).mul(0.025);
-    const iorR = max(iorG.sub(half), float(1.0));
-    const iorB = iorG.add(half);
+    const spec = glassOptics.spectral.greaterThan(0.5).and(u.dispersion.greaterThan(0.0));
+    const xi = fract(interleavedGradientNoise(jit ? vec2(screenCoordinate).add(jit.mul(4093.0)) : vec2(screenCoordinate))).toVar('glassXi');
+    const band = (k: number, o: number): Node<'float'> => mix(float(SPECTRAL_BANDS[k]![0]), float(SPECTRAL_BANDS[k]![1]), fract(xi.add(o)));
+    const lR = band(0, 0.0).toVar('glassLambdaR');
+    const lG = band(1, 1 / 3).toVar('glassLambdaG');
+    const lB = band(2, 2 / 3).toVar('glassLambdaB');
+    const iorR = select(spec, cauchyIor(iorG, u.dispersion, lR), max(iorG.sub(half), float(1.0))).toVar('glassIorR');
+    const iorGs = select(spec, cauchyIor(iorG, u.dispersion, lG), iorG).toVar('glassIorGs');
+    const iorB = select(spec, cauchyIor(iorG, u.dispersion, lB), iorG.add(half)).toVar('glassIorB');
 
     const uvG = edgeFade(projectUV(offG)).toVar('glassUvG');
     const uvR = edgeFade(projectUV(rayOffset(iorR))).toVar('glassUvR');
     const uvB = edgeFade(projectUV(rayOffset(iorB))).toVar('glassUvB');
+    // Vert de la dispersion : tiré dans sa bande en spectral, sinon celui de la réfraction principale.
+    const uvGd = select(spec, edgeFade(projectUV(rayOffset(iorGs))), uvG).toVar('glassUvGd');
+
+    // --- Sortie exacte du rayon (glassOptics.ts) : faces avant d'un verre sans milieu --------------------------------
+    // Déclarés avant la branche (piège 1) : lus par l'échantillonnage, l'absorption et le Fresnel.
+    const clean = inp.clean ?? null;
+    const exactUsed = float(0.0).toVar('glassExact');
+    const exitW = float(1.0).toVar('glassExitW');   // part transmise à la sortie (1 − F, ou 1 en réflexion totale)
+    const Lexact = float(0.0).toVar('glassLExact');
+    if (clean && backDepth) {
+      const camP = cameraPosition;
+      const dFrontE = length(positionView);
+      const texel = (t: TextureNode, size: Node<'vec2'>, uvS: Node<'vec2'>): Node<'vec4'> =>
+        t.load(ivec2(clamp(floor(uvS.mul(size)), vec2(0.0), size.sub(1.0))));
+      const inside = (uvS: Node<'vec2'>): Node<'bool'> =>
+        uvS.x.greaterThanEqual(0.0).and(uvS.y.greaterThanEqual(0.0)).and(uvS.x.lessThanEqual(1.0)).and(uvS.y.lessThanEqual(1.0));
+      // Verre plein : face arrière la plus proche (passe arrière), indice du verre. Verre à milieu (bouteille remplie) : face
+      // arrière la plus lointaine (paroi extérieure du fond) et indice effectif du milieu iorG (liquide sous la ligne de
+      // remplissage, air au-dessus) : les parois minces et presque parallèles dévient peu, le rayon traverse surtout le liquide.
+      const useFar = u.medium.enabled.greaterThan(0.5);
+      const farOk = clean.far.enabled.greaterThan(0.5);
+      const farHere = texel(clean.far.texture, clean.far.size, screenUVTrue).r;
+      const startOk = select(useFar, farOk.and(farHere.greaterThan(0.0)), dBackV.greaterThan(0.0));
+      If(glassOptics.exit.greaterThan(0.5).and(backDepth.enabled.greaterThan(0.5)).and(startOk), () => {
+        const P = positionWorld;
+        const r1 = normalize(refract(v.negate(), n, float(1.0).div(iorG))).toVar('glassR1');
+        // 1. Point de sortie : on part de la corde mesurée le long du rayon de vue, puis on projette le point de la face
+        //    arrière vu au pixel du point courant sur le rayon réfracté (convexe : trois passes suffisent).
+        const tE = max(select(useFar, farHere.sub(dFrontE), thickS), 1e-4).toVar('glassTE');
+        const backE = vec4(0.0).toVar('glassBackE');
+        const hitE = float(0.0).toVar('glassHitE');
+        Loop({ start: int(0), end: int(3), type: 'int', condition: '<' }, () => {
+          const pE = P.add(r1.mul(tE));
+          const uvE = projectUV(pE.sub(P));
+          const b = select(useFar, texel(clean.far.texture, clean.far.size, uvE), texel(backDepth.texture, backDepth.size, uvE));
+          const ok = b.r.greaterThan(0.0).and(inside(uvE));
+          const Q = camP.add(normalize(pE.sub(camP)).mul(b.r));
+          const tN = max(dot(Q.sub(P), r1), tE.mul(0.1));
+          tE.assign(select(ok, tN, tE));
+          backE.assign(select(ok, b, backE));
+          hitE.assign(select(ok, float(1.0), hitE));
+        });
+        const pE = P.add(r1.mul(tE)).toVar('glassPE');
+        // 2. Réfraction de sortie (verre → air) sur la normale de la face arrière, ou réflexion totale interne.
+        const nb = select(hitE.greaterThan(0.5), octDecode(backE.ba), r1).toVar('glassNB');
+        const exitDir = (r: Node<'vec3'>, eta: Node<'float'>): { d: Node<'vec3'>; tir: Node<'bool'>; cos: Node<'float'> } => {
+          const c = clamp(dot(r, nb), 0.0, 1.0);
+          const k = float(1.0).sub(eta.mul(eta).mul(float(1.0).sub(c.mul(c))));
+          const tir = k.lessThan(0.0).and(hitE.greaterThan(0.5));
+          const d = select(hitE.greaterThan(0.5), select(tir, reflect(r, nb), refract(r, nb.negate(), eta)), r);
+          return { d: normalize(d), tir, cos: c };
+        };
+        const ex = exitDir(r1, iorG);
+        const r2 = vec3(ex.d).toVar('glassR2');
+        exitW.assign(select(ex.tir, float(1.0), float(1.0).sub(select(hitE.greaterThan(0.5), fresnelDielectric(ex.cos, iorG), float(0.0)))));
+        // 3. Rayon sorti dans le décor sans verre : marche géométrique contre ses distances (g), puis dichotomie. Un point du
+        //    décor plus proche que la face avant est DEVANT le verre (capsule) : ignoré. g = 0 : fond, jamais touché.
+        const s0 = max(tE, thickUniformS).mul(0.15).toVar('glassS0');
+        const sCur = float(s0).toVar('glassSCur');
+        const sLo = float(0.0).toVar('glassSLo');
+        const sHi = float(0.0).toVar('glassSHi');
+        const sOn = float(0.0).toVar('glassSOn');
+        const found = float(0.0).toVar('glassFound');
+        const hitAt = (sv: Node<'float'>): { hit: Node<'bool'>; on: Node<'bool'> } => {
+          const X = pE.add(r2.mul(sv));
+          const uvX = projectUV(X.sub(P));
+          const on = inside(uvX);
+          const dDec = texel(clean.depth, clean.size, uvX).g;
+          const hit = on.and(dDec.greaterThan(dFrontE.mul(0.995))).and(length(X.sub(camP)).greaterThanEqual(dDec));
+          return { hit, on };
+        };
+        Loop({ start: int(0), end: int(18), type: 'int', condition: '<' }, () => {
+          const h = hitAt(sCur);
+          const first = h.hit.and(found.lessThan(0.5));
+          sHi.assign(select(first, sCur, sHi));
+          sLo.assign(select(found.lessThan(0.5).and(h.hit.not()), sCur, sLo));
+          sOn.assign(select(found.lessThan(0.5).and(h.on), sCur, sOn));
+          found.assign(select(first, float(1.0), found));
+          sCur.mulAssign(1.6);
+        });
+        Loop({ start: int(0), end: int(5), type: 'int', condition: '<' }, () => {
+          const mid = sLo.add(sHi).mul(0.5);
+          const h = hitAt(mid);
+          sHi.assign(select(h.hit, mid, sHi));
+          sLo.assign(select(h.hit, sLo, mid));
+        });
+        // Pas de surface touchée : le point le plus lointain encore à l'écran (fond lointain), sinon le premier pas.
+        const sF = select(found.greaterThan(0.5), sHi, select(sOn.greaterThan(0.0), sOn, s0)).toVar('glassSF');
+        const along = (iorL: Node<'float'>): Node<'vec2'> => {
+          const r1L = normalize(refract(v.negate(), n, float(1.0).div(iorL)));
+          const pL = P.add(r1L.mul(tE));
+          const eL = exitDir(r1L, iorL);
+          return edgeFade(projectUV(pL.add(eL.d.mul(sF)).sub(P)));
+        };
+        uvG.assign(edgeFade(projectUV(pE.add(r2.mul(sF)).sub(P))));
+        uvR.assign(along(iorR));
+        uvB.assign(along(iorB));
+        uvGd.assign(select(spec, along(iorGs), uvG));
+        // Milieu : l'absorption reste celle du modèle par segments (liquide, air) ; verre plein : la corde parcourue.
+        Lexact.assign(select(useFar, length(offG), tE));
+        exactUsed.assign(1.0);
+      });
+    }
 
     // --- LOD [heuristique] : dérivées sur l'UV non jitté, AVANT toute boucle/branche -------------
     const fpx = dFdx(uvG).mul(texSize);
@@ -286,22 +416,31 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
         const d = readG(uvS);
         return backDepth.enabled.greaterThan(0.5).and(d.greaterThan(0.0)).and(d.lessThan(dFront.mul(0.995)));
       };
-      uvG.assign(select(hidden(uvG), screenUVTrue, uvG));
-      uvR.assign(select(hidden(uvR), screenUVTrue, uvR));
-      uvB.assign(select(hidden(uvB), screenUVTrue, uvB));
+      // Sortie exacte : la marche écarte déjà ce qui est devant le verre (et cette carte-ci contient les faces arrière).
+      const classic = exactUsed.lessThan(0.5);
+      uvG.assign(select(hidden(uvG).and(classic), screenUVTrue, uvG));
+      uvR.assign(select(hidden(uvR).and(classic), screenUVTrue, uvR));
+      uvB.assign(select(hidden(uvB).and(classic), screenUVTrue, uvB));
+      uvGd.assign(select(hidden(uvGd).and(classic), screenUVTrue, uvGd));
     }
 
     // --- Échantillonnage -------------------------------------------------------------------
     const acc = vec3(0.0).toVar('glassAcc');
     const accA = float(0.0).toVar('glassAccA');
     const tap = (uvS: Node<'vec2'>): Node<'vec4'> => backdrop.sample(uvS).level(lod);
+    // Poids spectraux (CIE en sRGB) des trois tirages ; renormalisés par canal : un fond uniforme reste inchangé.
+    const wR = spectralRGB(lR).toVar('glassWR');
+    const wG = spectralRGB(lG).toVar('glassWG');
+    const wB = spectralRGB(lB).toVar('glassWB');
+    const wSum = max(wR.add(wG).add(wB), vec3(1e-4)).toVar('glassWSum');
 
     const doTap = (o: Node<'vec2'>): void => {
       If(u.dispersion.greaterThan(0.0), () => {
         const sR = tap(uvR.add(o));
-        const sG = tap(uvG.add(o));
+        const sG = tap(uvGd.add(o));
         const sB = tap(uvB.add(o));
-        acc.addAssign(vec3(sR.r, sG.g, sB.b));
+        const spectral = sR.rgb.mul(wR).add(sG.rgb.mul(wG)).add(sB.rgb.mul(wB)).div(wSum);
+        acc.addAssign(select(spec, spectral, vec3(sR.r, sG.g, sB.b)));
         accA.addAssign(sR.a.add(sG.a).add(sB.a).div(3.0));
       }).Else(() => {
         const s = tap(uvG.add(o));
@@ -336,7 +475,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     }
 
     // --- Absorption Beer-Lambert (KHR_materials_volume) ---------------------------------------
-    const L = select(u.debugLength.greaterThanEqual(0.0), float(u.debugLength), length(offG));
+    const L = select(u.debugLength.greaterThanEqual(0.0), float(u.debugLength), select(exactUsed.greaterThan(0.5), Lexact, length(offG)));
     const sigma = log(max(u.attenuationColor, vec3(1e-4))).negate().div(max(u.attenuationDistance, 1e-4));
     const T = select(u.attenuationEnabled.greaterThan(0.5), exp(sigma.negate().mul(L)), vec3(1.0)).toVar('glassT');
     if (inp.medium) {
@@ -356,7 +495,7 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     const transmittance = diffuseContribution.mul(T);
     const meanT = transmittance.r.add(transmittance.g).add(transmittance.b).div(3.0);
     const out = vec4(
-      F.oneMinus().mul(transmittance).mul(acc),
+      F.oneMinus().mul(transmittance).mul(acc).mul(exitW),
       accA.oneMinus().mul(meanT).oneMinus(),
     ).toVar('glassBackdrop');
 
