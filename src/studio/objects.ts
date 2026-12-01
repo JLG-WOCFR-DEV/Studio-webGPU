@@ -1,3 +1,4 @@
+import { Cake, CAKE_OBJECTS, type CakeId } from './cakes.js';
 // Objets du lab dans le studio : le verre de la scène est l'objet au lieu de la bouteille (décor, lumières, givre,
 // caustiques et pipeline d'image inchangés ; capsule, liquide, bulles, étiquette et débouchage absents).
 // Tailles : à l'échelle de la bouteille du studio (1 unité de haut), posés sur le socle (sauf le nœud, qui flotte comme
@@ -44,12 +45,13 @@ export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | '
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
 export type StudioPerfumeId = 'parfum-for-her' | 'parfum-for-her-edp' | 'parfum-for-her-diamonds';
 export type StudioLadyId = 'lady-million' | 'lady-million-royal';
-export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | 'lampe-petrole' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId;
-export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'lunettes' | 'fruits';
+export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | 'lampe-petrole' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId | CakeId;
+export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'lunettes' | 'fruits' | 'gateaux';
 
 /** Objets proposés, par catégorie, dans l'ordre des menus. */
 export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; category: StudioCategory }[] = [
   ...EYEWEAR.map(({id,label}) => ({id,label,category:'lunettes' as const})),
+  ...CAKE_OBJECTS.map(({ id, label }) => ({ id, label, category: 'gateaux' as const })),
   ...FRUIT_OBJECTS.map(({ id, label }) => ({ id, label, category: 'fruits' as const })),
   { id: 'dragon', label: 'Dragon', category: 'objets' }, { id: 'boule', label: 'Boule', category: 'objets' },
   { id: 'cube', label: 'Cube', category: 'objets' }, { id: 'noeud', label: 'Nœud', category: 'objets' },
@@ -147,6 +149,7 @@ export interface StudioObject {
   readonly eyewear?: { readonly bronze: boolean; readonly lens?: 'blue' | 'bronze' | 'lava' };
   /** Fruits (diffusion sous la surface) : le verre de la scène est caché, `geometry` n'est qu'un repère. */
   readonly fruit?: FruitScene;
+  readonly cake?: Cake;
   /** Intérieur d'un flacon (Lady Million) : cavité, jus et pompe, vus à travers le verre. */
   readonly interior?: LadyInterior;
   readonly id: StudioObjectId;
@@ -341,6 +344,11 @@ function loupeFrameGeometry(): BufferGeometry {
 
 /** Crée l'objet `id` (le dragon est chargé depuis `dragonUrl`). */
 export async function createStudioObject(id: StudioObjectId, dragonUrl: string): Promise<StudioObject> {
+  if (id.startsWith('gateau-')) {
+    const cake = new Cake(id as CakeId);
+    return { id, cake, geometry: new SphereGeometry(0.01, 6, 4), y: 0, rotationY: 0,
+      wrapU: false, credit: null, orbit: 1.65, height: cake.height };
+  }
   if (id.startsWith('fruit-')) {
     const fruit = await createFruitScene(id as StudioFruitId);
     return {

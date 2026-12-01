@@ -577,6 +577,7 @@
     <symbol id="i-canettes" viewBox="0 0 24 24"><path d="M7 5.5C7 4.1 9.2 3 12 3s5 1.1 5 2.5v13c0 1.4-2.2 2.5-5 2.5s-5-1.1-5-2.5z"/><path d="M7 5.5C7 6.9 9.2 8 12 8s5-1.1 5-2.5M7 17c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5"/></symbol>
     <symbol id="i-parfums" viewBox="0 0 24 24"><path d="M9.5 2.5h5v4h-5z"/><path d="M6 10a2.5 2.5 0 0 1 2.5-2.5h7A2.5 2.5 0 0 1 18 10v8.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 18.5z"/><path d="M9 11.5v6"/></symbol>
     <symbol id="i-lunettes" viewBox="0 0 24 24"><path d="M2 10l2-5h3M22 10l-2-5h-3M2 10h7v5a3.5 3.5 0 0 1-7 0zm13 0h7v5a3.5 3.5 0 0 1-7 0zM9 12q3-3 6 0"/></symbol>
+    <symbol id="i-gateaux" viewBox="0 0 24 24"><path d="M3 19h18M5 18l2-10c.3-2 9.7-2 10 0l2 10M6.5 11c2-3 3 3 5.5 0s3.5 3 5.5 0"/></symbol>
     <symbol id="i-fruits" viewBox="0 0 24 24"><circle cx="9" cy="15" r="4.5"/><circle cx="16" cy="13" r="4.5"/><path d="M12 9c0-3 1-5 4-6M12 9c-2-2-4-2-6-1"/></symbol>
     <symbol id="i-objets" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></symbol>
     <symbol id="i-lumiere" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
@@ -823,6 +824,10 @@
     <div class="grp"><h2 id="h-cat">Catégorie</h2><div class="cats" id="p-cat" role="group" aria-labelledby="h-cat"></div><select id="o-cat" hidden></select></div>
     <div class="grp"><div class="l-head"><h2 id="h-model">Modèle</h2><span class="pick-val" id="model-count"></span></div>
       <div class="cards" id="p-model" role="group" aria-labelledby="h-model"></div><select id="o-model" hidden></select></div>
+    <div class="grp" id="cake-controls" data-summary="Translucidité" hidden>
+      <div class="l-head"><label for="cake-scattering">Diffusion sous la surface</label><input class="sw" type="checkbox" id="cake-scattering" checked></div>
+      <p class="note">Touchez le dessert pour le faire frémir.</p>
+    </div>
     <div class="grp" id="g-drink"><h2 id="h-drink">Boisson (débouchage)</h2><div class="chips" id="p-drink" role="group" aria-labelledby="h-drink"></div><select id="o-drink" hidden></select></div>
     <div class="grp" id="g-brand" hidden><h2><label for="o-brand">Marque (bouchon)</label></h2><input class="txt" id="o-brand" type="text" maxlength="24" spellcheck="false" autocomplete="off"></div>
     <div class="grp">

@@ -522,7 +522,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   const CF = obj?.caustics, HQ = opts.highQuality ? 2 : 1;
   // Canette sans bac, fruits, lettrage : jamais de caustiques. Leurs neuf cartes (6 Float32 + 3 Half, ≈ 160 Mo en
   // standard, 650 Mo en haute définition) et la grille de rayons restent minuscules ; rien d'autre ne change.
-  const causticsOff = !!((CAN && !CAN.tray) || FRUIT || obj?.lettering);
+  const causticsOff = !!((CAN && !CAN.tray) || FRUIT || obj?.lettering || obj?.cake);
   const caustics = new CausticsManager(renderer, {
     ...(CF ? { extent: CF.extent, center: new Vector3(0, stage.socleTop + obj!.y + CF.centerY, 0) } : { extent: 2.6, center: new Vector3(0, 0.5, 0) }),
     mapSize: causticsOff ? CAUSTICS_OFF_SIZE : 1024 * HQ, gridSize: causticsOff ? CAUSTICS_OFF_SIZE : (CF?.grid ?? 384) * HQ,
@@ -567,7 +567,13 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   glassMesh.position.set(0, stage.socleTop + (CAN ? 0 : obj?.y ?? 0), 0);
   glassMesh.rotation.y = CAN ? 0 : obj?.rotationY ?? 0;
   glassMesh.userData.wrapU = obj ? obj.wrapU : true;
-  glassMesh.visible = !FRUIT && !obj?.lettering && (!CAN || CAN.tray !== null);
+  glassMesh.visible = !FRUIT && !obj?.lettering && !obj?.cake && (!CAN || CAN.tray !== null);
+  if (obj?.cake) {
+    obj.cake.group.position.y = stage.socleTop;
+    if (stage.highlightEnvironment) obj.cake.setEnvironment(stage.highlightEnvironment);
+    root.add(obj.cake.group);
+    stage.backlight.disk.visible = false;
+  }
   if (obj?.lettering) {
     if (stage.highlightEnvironment) obj.lettering.setEnvironment(stage.highlightEnvironment);
     obj.lettering.group.position.y = stage.socleTop + 0.037;
@@ -1144,6 +1150,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       if (obj?.prism?.update(camera, renderer.domElement.height)) key.shadow.needsUpdate = true;
       obj?.lamp?.update(Math.max(0, dt));
       if (dt <= 0) return;
+      if (obj?.cake?.update(dt)) key.shadow.needsUpdate = true;
       if (obj?.lettering?.update(dt)) key.shadow.needsUpdate = true;
       if (decorSet?.update?.(dt)) key.shadow.needsUpdate = true;
       wet.setLight(key.position);
@@ -1202,6 +1209,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       image.dispose();
       FRUIT?.dispose();
       obj?.lettering?.dispose();
+      obj?.cake?.dispose();
       obj?.prism?.dispose();
       obj?.lamp?.dispose();
       shafts.dispose();

@@ -255,7 +255,7 @@ const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
 const skin = new ImportedSkin(renderer, bs.image, bs.key);
 // Construct before asynchronous panel setup: the existing pop-button timer can run during asset loading.
 const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
-  () => !object?.fruit && !object?.lettering && !object?.prism && !pt.active && !exrBusy && !S.free && !S.camera && !!(document.getElementById('label-opts') as HTMLElement).hidden,
+  () => !object?.fruit && !object?.cake && !object?.lettering && !object?.prism && !pt.active && !exrBusy && !S.free && !S.camera && !!(document.getElementById('label-opts') as HTMLElement).hidden,
   () => setHandling(true));
 /** Fruits scannés mous sous le pointeur (src/studio/fruitSoft.ts) ; null hors des scènes qui en contiennent. */
 let fruitSoft: FruitSoftness | null = null;
@@ -1389,7 +1389,7 @@ if (object?.lettering) {
   await rebuildType();
 }
 const catSel = document.getElementById('o-cat') as HTMLSelectElement;
-const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['lunettes', 'Lunettes'], ['fruits', 'Fruits'], ['objets', 'Objets du lab']] as const;
+const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['lunettes', 'Lunettes'], ['fruits', 'Fruits'], ['gateaux', 'Gâteaux'], ['objets', 'Objets du lab']] as const;
 for (const [id, label] of CATEGORIES) catSel.add(new Option(label, id, false, id === category));
 const modelSel = document.getElementById('o-model') as HTMLSelectElement;
 if (bs.object) for (const o of STUDIO_OBJECTS.filter((x) => x.category === category)) modelSel.add(new Option(o.label, o.id, false, o.id === bs.object.id));
@@ -1428,7 +1428,7 @@ if (category === 'parfums') {
   S.frost = 0;
   for (const id of ['c-frost', 'c-drops']) (document.getElementById(id) as HTMLElement).closest<HTMLElement>('.ctl')!.style.display = 'none';
 }
-if (category === 'objets' || category === 'lunettes' || category === 'fruits') {
+if (category === 'objets' || category === 'lunettes' || category === 'fruits' || category === 'gateaux') {
   if (category !== 'fruits' || !qs.has('givre')) S.frost = 0;
   // Ni CO₂ ni (sauf les fruits : buée et perles d'eau sur la peau) givre et gouttes : le panneau garde le plateau tournant
   // et prend la lumière et le rétroéclairage (sinon ils ne sont qu'au fond du tiroir Scène et du volet Lumière).
@@ -2197,6 +2197,31 @@ async function addFont(label: string, data: string): Promise<string> {
 // l'orbite et la mise au point au clic, et les arrêtent quand ils prennent le geste.
 let drag: { id: string; turn0: number; y0: number; s0: { turn: number; y: number } } | null = null;
 const canvasEl = renderer.domElement;
+if (object?.cake) {
+  const cake = object.cake;
+  const scattering = document.querySelector<HTMLInputElement>('#cake-scattering')!;
+  document.getElementById('cake-controls')!.hidden = false;
+  scattering.addEventListener('change', () => {
+    cake.setScattering(scattering.checked);
+    bs.scheduler.invalidate();
+    renderSleep.wake();
+  });
+  const cakeRay = new Raycaster();
+  canvasEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !e.isPrimary || pt.active || exrBusy || S.free || S.camera || !bs.root.visible) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
+    cake.body.updateWorldMatrix(true, false);
+    camera.updateMatrixWorld();
+    cakeRay.setFromCamera(bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2 * x - 1, 1 - 2 * y), camera);
+    if (!cakeRay.intersectObject(cake.body, false).length) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    cake.tap(cakeRay.ray.direction.clone().transformDirection(cake.group.matrixWorld.clone().invert()));
+    suspend();
+    renderSleep.wake();
+  }, { capture: true });
+}
 const clothDrag = bs.clothCorners && bindClothDrag(bs.clothCorners, canvasEl, camera, controls,
   (x, y) => bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2 * x - 1, 1 - 2 * y),
   () => !pt.active && !exrBusy && !S.free && !S.camera && labelOpts.hidden && !manipulation.held && !manipulation.inHand,
@@ -3268,7 +3293,7 @@ const cameraHeld = (): boolean => !labelOpts.hidden || S.free || manipulation.en
   || bs.importedRoot.children.length > 0 || suspendedUntil === Infinity;
 /** Rien ne bouge de lui-même : scène (bulles, mousse, coulures, décor animé…), page (plateau, givre, fonte, débouchage). */
 const sceneCalm = (): boolean => bs.quiet() && IMG.ready && lightmap.settled && S.turn === 0 && !manipulation.enabled
-  && !clothDrag?.held && !fruitSoft?.busy && !fruitPeel?.busy && !frostEase && simT > FROST_RAMP_S && !blend
+  && !bs.object?.cake?.moving && !clothDrag?.held && !fruitSoft?.busy && !fruitPeel?.busy && !frostEase && simT > FROST_RAMP_S && !blend
   && popDueAt < 0 && autoPopAt < 0 && !inPopShot && !(S.meltAuto && bs.hasIce && S.melt < 1);
 /** Compteur affiché en « veille ». */
 let sleepShown = false;
