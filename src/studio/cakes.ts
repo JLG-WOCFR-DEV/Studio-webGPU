@@ -1,12 +1,12 @@
 import {
-  Color, Group, LatheGeometry, Mesh, MeshPhysicalNodeMaterial, MeshSSSNodeMaterial, Vector2, Vector3,
+  Color, Float32BufferAttribute, Group, LatheGeometry, Mesh, MeshPhysicalNodeMaterial, MeshSSSNodeMaterial, Vector2, Vector3,
   type Texture,
 } from 'three/webgpu';
-import { float, mx_noise_float, positionLocal, uniform } from 'three/tsl';
+import { attribute, float, mx_noise_float, positionLocal, uniform } from 'three/tsl';
 
 const CAKES = {
-  'gateau-flan': { label: 'Flan caramel', color: '#f5bc63', scatter: '#ffac50', glaze: '#8a2c15',
-    flutes: 0, size: 0.29, height: 0.29, transmission: 0.16, roughness: 0.27, softness: 0.75 },
+  'gateau-flan': { label: 'Flan caramel', color: '#f5bc63', scatter: '#ffac50', glaze: '#b04e1b',
+    flutes: 0, size: 0.29, height: 0.29, transmission: 0.16, roughness: 0.27, softness: 1.65 },
   'gateau-framboise': { label: 'Gelée framboise', color: '#ba2648', scatter: '#ff305c', glaze: '#901835',
     flutes: 10, size: 0.31, height: 0.24, transmission: 0.43, roughness: 0.19, softness: 1 },
   'gateau-citron': { label: 'Panna cotta citron', color: '#ffdf9a', scatter: '#ffc36c', glaze: '#e49925',
@@ -27,12 +27,17 @@ export class Cake {
   readonly group = new Group();
   readonly body: Mesh<LatheGeometry, MeshSSSNodeMaterial>;
   readonly height: number;
+  readonly softFlan: boolean;
   private readonly scattering = uniform(1);
-  private readonly surfaces: { mesh: Mesh; rest: Float32Array; normals: Float32Array }[] = [];
+  private readonly surfaces: { mesh: Mesh; rest: Float32Array; normals: Float32Array; dripWeights?: Float32Array }[] = [];
   private readonly swing = new Vector3();
   private readonly speed = new Vector3();
+  private readonly target = new Vector3();
+  private flow = 0;
+  private readonly bodyRadius: number;
   private readonly softness: number;
   private active = false;
+  get gripping() { return this.target.lengthSq() > 0; }
   get moving() { return this.active; }
 
   constructor(id: CakeId) {
@@ -40,6 +45,8 @@ export class Cake {
     this.group.name = spec.label;
     this.height = spec.height + BASE;
     this.softness = spec.softness;
+    this.softFlan = id === 'gateau-flan';
+    this.bodyRadius = spec.size;
 
     const porcelain = new MeshPhysicalNodeMaterial({ color: '#eee8db', roughness: 0.22, clearcoat: 0.38, clearcoatRoughness: 0.2 });
     const plate = new Mesh(lathe([[0, .003], [.37,.003], [.41,.008], [.445,.022],
@@ -87,26 +94,42 @@ export class Cake {
 
     const syrup = new MeshPhysicalNodeMaterial({ color: spec.glaze, roughness: 0.16, ior: 1.43,
       clearcoat: 0.72, clearcoatRoughness: 0.13 });
+    if (this.softFlan) {
+      const filmDepth = attribute<'float'>('caramelDepth');
+      syrup.thicknessNode = filmDepth;
+      syrup.transmissionNode = float(0.82).sub(filmDepth.mul(15)).max(0.33);
+      syrup.attenuationColor.set('#e77823');
+      syrup.attenuationDistance = 0.028;
+      syrup.roughnessNode = mx_noise_float(positionLocal.mul(66)).mul(0.032).add(0.128);
+    }
     const crownProfile = Array.from({ length: 19 }, (_, i) => [1, i / 18] as [number, number]);
     crownProfile.push([.977,.979], [.944,.996], [.885,1.005], [.7,1.008], [0,1.008]);
     // Chaque coulure a sa propre longueur. Le sommet reste arrondi et continu.
     const crown = lathe(crownProfile);
     const glazing = crown.getAttribute('position');
+    const filmDepth = new Float32Array(glazing.count);
+    const dripWeights = new Float32Array(glazing.count);
     for (let j = 0; j <= SEGMENTS; j++) {
       const theta = j / SEGMENTS * tau;
-      const drip = .53 + .14 * Math.sin(6 * theta + .38 * Math.sin(theta * 3)) + .074 * Math.sin(9 * theta + 1.2);
+      const wave = Math.sin(5 * theta + .48 * Math.sin(theta * 3));
+      const drip = this.softFlan ? .60 - .37 * Math.pow((wave + 1) / 2, 3) + .065 * Math.sin(3 * theta + 1.2)
+        : .53 + .14 * Math.sin(6 * theta + .38 * Math.sin(theta * 3)) + .074 * Math.sin(9 * theta + 1.2);
       const edge = id === 'gateau-flan' ? drip : .85 + .19 * (drip - .53);
       for (let k = 0; k < crownProfile.length; k++) {
         const [scale, fraction] = crownProfile[k]!;
         const t = k < 19 ? edge + (.92 - edge) * fraction : fraction;
-        const lip = k === 0 ? 0.0015 : 0.0045;
+        const lip = this.softFlan ? 0.0014 + 0.006 * Math.min(1, fraction * 7) : k === 0 ? 0.0015 : 0.0045;
+        const index = j * crownProfile.length + k;
+        filmDepth[index] = k === 0 ? 0.003 : 0.006 + 0.021 * fraction;
+        dripWeights[index] = k < 19 ? (1 - fraction) ** 2 * (.18 + .82 * ((wave + 1) / 2) ** 2) : 0;
         const r = (radius(t) + lip) * scale * relief(theta, t);
-        glazing.setXYZ(j * crownProfile.length + k, Math.sin(theta) * r, BASE + h * t, Math.cos(theta) * r);
+        glazing.setXYZ(index, Math.sin(theta) * r, BASE + h * t, Math.cos(theta) * r);
       }
     }
+    if (this.softFlan) crown.setAttribute('caramelDepth', new Float32BufferAttribute(filmDepth, 1));
     const topping = new Mesh(crown, syrup);
     topping.name = 'Nappage';
-    this.addSurface(topping, crownProfile.length);
+    this.addSurface(topping, crownProfile.length, this.softFlan ? dripWeights : undefined);
 
     const pool = new Mesh(lathe([[spec.size*1.15,.025],[spec.size*1.14,.0265],
       [spec.size*1.10,.026],[spec.size*.98,.026],[0,.0245]]), syrup);
@@ -116,28 +139,38 @@ export class Cake {
       const s = 1 + .047 * Math.sin(3 * a) + .032 * Math.cos(5 * a + .2);
       film.setXYZ(i, x * s, film.getY(i), z * s);
     }
+    if (this.softFlan) {
+      const depth = Float32Array.from({ length: film.count }, (_, i) => [0.002, 0.004, 0.007, 0.014, 0.018][i % 5]!);
+      pool.geometry.setAttribute('caramelDepth', new Float32BufferAttribute(depth, 1));
+    }
     pool.geometry.computeVertexNormals();
     pool.name = 'Coulis sur l’assiette';
     pool.receiveShadow = true;
     this.group.add(pool);
   }
 
-  private addSurface(mesh: Mesh, rings: number) {
+  private addSurface(mesh: Mesh, rings: number, dripWeights?: Float32Array) {
     const geometry = mesh.geometry;
-    geometry.computeVertexNormals();
+    this.smoothSurface(mesh, rings);
     const normals = geometry.getAttribute('normal');
-    // La couture de la surface de révolution partage la même normale des deux côtés.
-    for (let j = 0; j < rings; j++) {
-      const k = SEGMENTS * rings + j;
-      const n = new Vector3().fromBufferAttribute(normals, j).add(new Vector3().fromBufferAttribute(normals, k)).normalize();
-      normals.setXYZ(j, n.x, n.y, n.z);
-      normals.setXYZ(k, n.x, n.y, n.z);
-    }
     const rest = Float32Array.from(geometry.getAttribute('position').array);
-    this.surfaces.push({ mesh, rest, normals: Float32Array.from(normals.array) });
+    this.surfaces.push({ mesh, rest, normals: Float32Array.from(normals.array), dripWeights });
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.group.add(mesh);
+  }
+
+  private smoothSurface(mesh: Mesh, rings: number) {
+    mesh.geometry.computeVertexNormals();
+    const normals = mesh.geometry.getAttribute('normal');
+    const n = new Vector3(), other = new Vector3();
+    // La couture de la surface de révolution partage la même normale des deux côtés.
+    for (let j = 0; j < rings; j++) {
+      const k = SEGMENTS * rings + j;
+      n.fromBufferAttribute(normals, j).add(other.fromBufferAttribute(normals, k)).normalize();
+      normals.setXYZ(j, n.x, n.y, n.z);
+      normals.setXYZ(k, n.x, n.y, n.z);
+    }
   }
 
   setEnvironment(map: Texture) {
@@ -155,26 +188,45 @@ export class Cake {
     this.active = true;
   }
 
+  press(offset: Vector3) {
+    this.target.set(offset.x * 0.75, -0.035 + offset.y * 0.62, offset.z * 0.75);
+    this.target.y = Math.min(0.025, Math.max(-0.09, this.target.y));
+    this.target.clampLength(0, 0.12);
+    this.active = true;
+  }
+
+  release() { this.target.set(0, 0, 0); }
+
   update(dt: number): boolean {
     if (!this.active || dt <= 0) return false;
-    const decay = 4.1, frequency = 15.5, time = Math.min(dt, .1);
+    const decay = this.softFlan ? 3.4 : 4.1, frequency = this.softFlan ? 10.4 : 15.5, time = Math.min(dt, .1);
     // Solution du ressort amorti. La réponse garde le même rythme d'un écran à l'autre.
     const damp = Math.exp(-decay * time), c = Math.cos(frequency * time), s = Math.sin(frequency * time);
     for (const axis of ['x', 'y', 'z'] as const) {
-      const x = this.swing[axis], v = this.speed[axis];
-      this.swing[axis] = damp * (x * c + (v + decay * x) * s / frequency);
+      const x = this.swing[axis] - this.target[axis], v = this.speed[axis];
+      this.swing[axis] = this.target[axis] + damp * (x * c + (v + decay * x) * s / frequency);
       this.speed[axis] = damp * (v * c - (decay * v + (decay ** 2 + frequency ** 2) * x) * s / frequency);
     }
-    if (this.speed.lengthSq() < 0.000013 && this.swing.lengthSq() < 0.0000001) {
+    this.flow += (Math.min(0.21, this.swing.length() * 1.75 + this.speed.length() * 0.08) - this.flow) * (1 - Math.exp(-3.2 * time));
+    if (this.target.lengthSq() === 0 && this.flow < 0.001 && this.speed.lengthSq() < 0.000013 && this.swing.lengthSq() < 0.0000001) {
       this.active = false;
+      this.flow = 0;
       this.swing.set(0, 0, 0);
       this.speed.set(0, 0, 0);
     }
     const normal = new Vector3(), h = this.height - BASE;
-    for (const { mesh, rest, normals } of this.surfaces) {
+    for (const { mesh, rest, normals, dripWeights } of this.surfaces) {
       const position = mesh.geometry.getAttribute('position'), n = mesh.geometry.getAttribute('normal');
       for (let i = 0; i < rest.length; i += 3) {
-        const x = rest[i]!, y = rest[i + 1]!, z = rest[i + 2]!, t = (y - BASE) / h;
+        let x = rest[i]!, y = rest[i + 1]!, z = rest[i + 2]!;
+        if (dripWeights) {
+          const slide = Math.min(this.flow * dripWeights[i / 3]!, Math.max(0, (y - BASE) / h - 0.045));
+          const grow = 1 + this.bodyRadius * 0.19 * slide / Math.max(0.05, Math.hypot(x, z));
+          x *= grow;
+          z *= grow;
+          y -= h * slide;
+        }
+        const t = (y - BASE) / h;
         const horizontal = 1 - this.swing.y * t * 1.3;
         const dScale = -this.swing.y * 1.3 / h;
         const dx = this.swing.x * 2 * t / h + x * dScale, dz = this.swing.z * 2 * t / h + z * dScale;
@@ -184,6 +236,7 @@ export class Cake {
         n.setXYZ(i / 3, normal.x, normal.y, normal.z);
       }
       position.needsUpdate = n.needsUpdate = true;
+      if (dripWeights) this.smoothSurface(mesh, position.count / (SEGMENTS + 1));
       mesh.geometry.computeBoundingSphere();
     }
     return true;

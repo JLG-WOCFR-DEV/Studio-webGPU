@@ -558,7 +558,7 @@ function step(dt: number, liquidDt = dt): void {
   if (manipulation.enabled) paintHandlingState();
   // Plateau tournant : objet et socle autour de l'axe vertical (vélocité par objet : flou de mouvement, TRAA). La
   // carte d'ombre suit ; caustiques et captures du verre suivent par leurs traqueurs. Arrêté pendant la manipulation.
-  if (S.turn > 0 && !manipulation.enabled) {
+  if (S.turn > 0 && !manipulation.enabled && !bs.object?.cake?.gripping) {
     const da = (S.turn * 2 * Math.PI / 60) * dt;
     bs.root.rotation.y += da;
     bs.stage.socle.rotation.y += da;
@@ -2201,26 +2201,59 @@ if (object?.cake) {
   const cake = object.cake;
   const scattering = document.querySelector<HTMLInputElement>('#cake-scattering')!;
   document.getElementById('cake-controls')!.hidden = false;
+  if (cake.softFlan) document.getElementById('cake-gesture')!.textContent = 'Appuie ou fais glisser le flan pour le déformer.';
   scattering.addEventListener('change', () => {
     cake.setScattering(scattering.checked);
     bs.scheduler.invalidate();
     renderSleep.wake();
   });
   const cakeRay = new Raycaster();
-  canvasEl.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || !e.isPrimary || pt.active || exrBusy || S.free || S.camera || !bs.root.visible) return;
+  const gripPlane = new Plane(), gripStart = new Vector3(), gripPoint = new Vector3();
+  let pointer: number | null = null;
+  let orbitEnabled = false;
+  function castCake(e: PointerEvent) {
     const rect = canvasEl.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
-    cake.body.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
     cakeRay.setFromCamera(bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2 * x - 1, 1 - 2 * y), camera);
-    if (!cakeRay.intersectObject(cake.body, false).length) return;
+  }
+  canvasEl.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !e.isPrimary || pt.active || exrBusy || S.free || S.camera || !bs.root.visible) return;
+    cake.body.updateWorldMatrix(true, false);
+    castCake(e);
+    const hit = cakeRay.intersectObject(cake.body, false)[0];
+    if (!hit) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     cake.tap(cakeRay.ray.direction.clone().transformDirection(cake.group.matrixWorld.clone().invert()));
+    if (cake.softFlan) {
+      gripPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(gripPoint), hit.point);
+      gripStart.copy(hit.point);
+      cake.press(gripPoint.set(0, 0, 0));
+      pointer = e.pointerId;
+      orbitEnabled = controls.enabled;
+      controls.enabled = false;
+      canvasEl.setPointerCapture(pointer);
+    }
     suspend();
     renderSleep.wake();
   }, { capture: true });
+  canvasEl.addEventListener('pointermove', e => {
+    if (e.pointerId !== pointer) return;
+    castCake(e);
+    if (!cakeRay.ray.intersectPlane(gripPlane, gripPoint)) return;
+    const start = cake.group.worldToLocal(gripStart.clone());
+    cake.press(cake.group.worldToLocal(gripPoint).sub(start));
+    suspend();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    canvasEl.addEventListener(type, e => {
+      if (e.pointerId !== pointer) return;
+      pointer = null;
+      cake.release();
+      controls.enabled = orbitEnabled;
+    });
+  }
 }
 const clothDrag = bs.clothCorners && bindClothDrag(bs.clothCorners, canvasEl, camera, controls,
   (x, y) => bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2 * x - 1, 1 - 2 * y),
