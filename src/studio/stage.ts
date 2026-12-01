@@ -274,6 +274,11 @@ export interface Stage {
   readonly cyclorama: Mesh;
   readonly socle: Mesh;
   readonly rectLights: readonly RectAreaLight[];
+  /** Position au sol (m), dimensions (m) et pivot horizontal par rapport au flacon (degrés). */
+  setLeftSoftbox(x: number, z: number, width: number, height: number, yaw: number): void;
+  paintSoftbox(position: Vector3, target: Vector3, width: number): void;
+  setSoftboxFlag(on: boolean): void;
+  resetPaintedSoftbox(): void;
   /** Dessus du socle (m). */
   readonly socleTop: number;
   /** Hauteur du centre de l'objet posé sur le socle (socleTop + objectHeight / 2) : cible des lumières et de l'environnement. */
@@ -665,6 +670,23 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   let envTarget: CubeRenderTarget | null = null;
   /** Couleur du socle dans le second environnement (null : celle du matériau). */
   let socleEnvColor: Color | null = null;
+  const leftBox: EnvBox = { ...LIGHT_BOXES[0] };
+  let leftYaw = 0;
+  let flag = false;
+  const leftAim = new Vector3(0, targetY, 0);
+  // A black cutter flush with the emitting face covers 40% of its width.
+  // RectAreaLight emits along -Z; the double-sided PMREM plane faces +Z.
+  function syncEmitter() {
+    const l = rectLights[0]!;
+    l.position.set(...leftBox.pos);
+    l.lookAt(leftAim);
+    l.rotateOnWorldAxis(vertical, leftYaw);
+    l.width = leftBox.w * (flag ? 0.6 : 1);
+    l.height = leftBox.h;
+    if (flag) l.translateX(leftBox.w * 0.2);
+  }
+  const vertical = new Vector3(0, 1, 0);
+  const panelGeometry = new PlaneGeometry(1, 1);
   const buildEnvironment = (extra: readonly EnvBox[] = [], withSocle = false, cycGain = 1, into: CubeRenderTarget | null = null,
     captureY = targetY): CubeRenderTarget => {
     const env = new Scene();
@@ -680,7 +702,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       s.position.y = SOCLE_HEIGHT / 2;
       env.add(s);
     }
-    const boxes: readonly EnvBox[] = [...LIGHT_BOXES, ...extra];
+    const boxes: readonly EnvBox[] = [leftBox, LIGHT_BOXES[1], LIGHT_BOXES[2], ...extra];
     for (const b of boxes) {
       const mat = new MeshBasicNodeMaterial({ color: new Color(1, 1, 1).multiplyScalar(b.intensity), side: DoubleSide });
       if (b.soft) {
@@ -689,9 +711,25 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
         mat.colorNode = materialColor.mul(smoothstep(0, b.soft, e.x).mul(smoothstep(0, b.soft, e.y)));
       }
       envMats.push(mat);
-      const m = new Mesh(new PlaneGeometry(b.w, b.h), mat);
+      const m = new Mesh(panelGeometry, mat);
+      m.scale.set(b.w, b.h, 1);
       m.position.set(b.pos[0], b.pos[1], b.pos[2]);
       m.lookAt(0, targetY, 0);
+      if (b === leftBox) {
+        m.lookAt(leftAim);
+        m.rotateOnWorldAxis(vertical, leftYaw);
+        if (flag) {
+          const black = new MeshBasicNodeMaterial({ color: 0, side: DoubleSide });
+          envMats.push(black);
+          const cutter = new Mesh(panelGeometry, black);
+          cutter.scale.set(b.w * 0.4, b.h, 1);
+          cutter.position.copy(m.position);
+          cutter.quaternion.copy(m.quaternion);
+          cutter.translateX(b.w * 0.3);
+          cutter.translateZ(0.003);
+          env.add(cutter);
+        }
+      }
       env.add(m);
     }
     const rt = pmrem.fromScene(env, 0, 0.1, 100, { size: 256, position: new Vector3(0, captureY, 0), ...(into ? { renderTarget: into } : {}) });
@@ -722,6 +760,11 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
   const extraBoxes = opts.envBoxes ?? [];
   const hiCycGain = opts.envCycloramaGain ?? 1;
   let hiTarget: CubeRenderTarget | null = extraBoxes.length > 0 ? buildEnvironment(extraBoxes, true, hiCycGain) : null;
+  const refreshEnvironments = (): void => {
+    if (envTarget) buildEnvironment([], false, 1, envTarget);
+    if (floorTarget) buildEnvironment([], false, 1, floorTarget, SOCLE_TOP);
+    if (hiTarget) buildEnvironment(extraBoxes, true, hiCycGain, hiTarget);
+  };
 
   // Cyclorama et socle : reflets à l'infini, sans correction de parallaxe (parallaxEnv.ts).
   excludeFromParallax(group);
@@ -735,12 +778,37 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
     puddle: puddleKit.puddle,
     socleTop: SOCLE_TOP,
     targetY,
+    setLeftSoftbox(x, z, width, height, yaw) {
+      leftBox.pos = [x, LIGHT_BOXES[0].pos[1], z];
+      leftBox.w = width;
+      leftBox.h = height;
+      leftYaw = yaw * Math.PI / 180;
+      leftAim.set(0, targetY, 0);
+      syncEmitter();
+      refreshEnvironments();
+    },
+    paintSoftbox(position, target, width) {
+      leftBox.pos = [position.x, position.y, position.z];
+      leftBox.w = width;
+      leftAim.copy(target);
+      leftYaw = 0;
+      syncEmitter();
+      refreshEnvironments();
+    },
+    setSoftboxFlag(on) {
+      flag = on;
+      syncEmitter();
+      refreshEnvironments();
+    },
+    resetPaintedSoftbox() {
+      const box = LIGHT_BOXES[0];
+      flag = false;
+      stage.setLeftSoftbox(box.pos[0], box.pos[2], box.w, box.h, 0);
+    },
     setBackground(color: ColorRepresentation) {
       // Environnements rendus dans leurs cibles : mêmes textures, les matériaux qui les lisent ne se recompilent pas.
       cycMat.color.set(color);
-      if (envTarget) buildEnvironment([], false, 1, envTarget);
-      if (floorTarget) buildEnvironment([], false, 1, floorTarget, SOCLE_TOP);
-      if (hiTarget) buildEnvironment(extraBoxes, true, hiCycGain, hiTarget);
+      refreshEnvironments();
     },
     setPlate(look: PlateLook) {
       if (!plateNodes) throw new Error('setPlate : socle créé sans l’option plate');
@@ -771,6 +839,7 @@ export function createStage(renderer: WebGPURenderer, opts: StageOptions = {}): 
       envTarget = null;
       floorTarget = null;
       pmrem.dispose();
+      panelGeometry.dispose();
       cycGeo.dispose(); socleGeo.dispose(); cycMat.dispose(); socleMat.dispose(); diskMat.dispose();
       disk.geometry.dispose();
       puddleKit.dispose();

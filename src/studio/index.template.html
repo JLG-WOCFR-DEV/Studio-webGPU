@@ -24,6 +24,7 @@
   @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 400;
     src: url(ui-fonts/ibm-plex-mono-latin-ext-400-normal.woff2) format("woff2");
     unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+#paint-cancel[hidden] { display:none; }
 </style>
 <style>
   /* Page Studio : la scène occupe tout le cadre, le panneau LIVE STUDIO est discret, en bas. */
@@ -560,6 +561,7 @@
 <!--IMPORTMAP-->
 <main id="viewport">
   <div id="canvas-host" aria-label="Bouteille givrée, vue 3D"></div>
+  <button class="btn" type="button" id="paint-cancel" style="position:absolute;z-index:6;left:50%;top:calc(var(--hud-top) + 60px);transform:translateX(-50%)" hidden>Peindre un reflet · Annuler</button>
   <div class="af" id="af" hidden></div>
   <p class="credit" id="credit" hidden></p>
   <svg class="l-overlay" id="l-overlay" aria-hidden="true" style="display: none"><polygon id="l-outline"></polygon></svg>
@@ -917,6 +919,13 @@
   </div>
   <!-- Volet « Lumière » (bouton en haut à droite) : ambiances prêtes, puis les curseurs. -->
   <div class="side" id="light-opts" role="region" aria-label="Lumière" hidden>
+    <div class="grp">
+      <h2>Light Painter</h2>
+      <button class="btn" type="button" id="paint-highlight">Peindre un reflet</button>
+      <p class="note">Touchez la surface à éclairer. Étirez le geste pour élargir le reflet.</p>
+      <label><input id="paint-flag" type="checkbox"> Drapeau noir sur la boîte à lumière</label>
+      <button class="btn" type="button" id="paint-reset">Rétablir la boîte d’origine</button>
+    </div>
     <div class="grp"><h2 id="h-mood">Ambiances</h2><div class="chips" id="p-mood" role="group" aria-labelledby="h-mood"></div></div>
     <div class="grp">
       <div class="chips"><button id="lightmap-compare" type="button" aria-pressed="false">Activer les lightmaps</button></div>

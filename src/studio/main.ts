@@ -1,3 +1,4 @@
+import { mountLightPainter } from './lightPainter.js';
 import { advancedRendering, localRenderModes, changeRenderMode, takeRenderSnapshot } from '../render/render-mode.js';
 import { studioReflectionsFactory, studioReflectionsLimits } from '../render/scene-reflections.js';
 // Page Studio (C18) : la bouteille givrée en plein écran, un panneau « LIVE STUDIO » (givre, CO₂, rétroéclairage) et une
@@ -536,7 +537,7 @@ function step(dt: number, liquidDt = dt): void {
   simT += dt;
   // Tiroir de l'étiquette ouvert : la chorégraphie reste suspendue (la bouteille ne tourne pas sous le pointeur).
   // Caméra libre : de même, la chorégraphie ne reprend la main qu'au retour à l'orbite (premier pas : pose de départ).
-  if (!labelOpts.hidden || (S.free && simT > 0) || manipulation.enabled || clothDrag?.held || compare.active) suspend();
+  if (!labelOpts.hidden || painter.active || (S.free && simT > 0) || manipulation.enabled || clothDrag?.held || compare.active) suspend();
   if (popDueAt >= 0 && simT >= popDueAt) { popDueAt = -1; bs.pop(); }
   if (autoPopAt >= 0 && simT >= autoPopAt) { autoPopAt = -1; requestPop(); }
   const e = rampK(), frost = frostNow(dt);
@@ -3312,6 +3313,17 @@ if (startQuality && gpuTier.tier === 'modeste' && !qQuality) {
 // Mise en veille (src/studio/idle.ts) : vue fixe, scène calme et aucun geste depuis 3 s → plus aucun rendu, le canevas
 // garde la dernière image (TRAA et caustiques ont convergé entre-temps). ?veille=0 la coupe (mesures de cadence).
 const renderSleep = new RenderSleep(qs.get('veille') !== '0');
+const painter = mountLightPainter({
+  viewport: host, root: bs.root, stage: bs.stage, camera,
+  ndc: (x, y) => bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y),
+  panel: showLight, notice: toast,
+  available: () => !pt.active && !exrBusy && !S.free && !S.camera && bs.root.visible,
+  changed() {
+    const pos = bs.stage.rectLights[0]!.position;
+    bs.bubbles.setLightDirection({ x: pos.x, y: pos.y - bs.stage.socleTop, z: pos.z });
+    bs.scheduler.invalidate(); bs.image.reflections?.invalidate(); renderSleep.wake(); suspend();
+  },
+});
 const viewState = new Float64Array(16 + 8);
 /** État de la vue : pose de la caméra, optique, taille du tampon, rotation du plateau. */
 function viewSignature(): Float64Array {
@@ -3322,7 +3334,7 @@ function viewSignature(): Float64Array {
   return viewState;
 }
 /** La chorégraphie reste suspendue tant que dure cet état (mêmes conditions que dans `step`, plus les vues figées). */
-const cameraHeld = (): boolean => !labelOpts.hidden || S.free || manipulation.enabled || !!clothDrag?.held || compare.active
+const cameraHeld = (): boolean => !labelOpts.hidden || painter.active || S.free || manipulation.enabled || !!clothDrag?.held || compare.active
   || bs.importedRoot.children.length > 0 || suspendedUntil === Infinity;
 /** Rien ne bouge de lui-même : scène (bulles, mousse, coulures, décor animé…), page (plateau, givre, fonte, débouchage). */
 const sceneCalm = (): boolean => bs.quiet() && IMG.ready && lightmap.settled && S.turn === 0 && !manipulation.enabled
