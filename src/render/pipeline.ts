@@ -710,7 +710,11 @@ export class ImagePipeline {
     const size = this.renderer.getDrawingBufferSize(this.size);
     // TAAU : le décalage se compte en pixels de son entrée, à la taille qu'elle a au moment du rendu (comme TAAUNode).
     const input = this.taauInput?.renderTarget;
-    if (input && input.width > 0) size.set(input.width, input.height);
+    if (input && this.motionReconstruction) {
+      // Le resolve calcule son jitter avant le premier rendu de la cible et avant son redimensionnement.
+      const scale = this.renderScale;
+      size.set(Math.max(1, Math.floor(size.x * scale)), Math.max(1, Math.floor(size.y * scale)));
+    } else if (input && input.width > 0) size.set(input.width, input.height);
     const [jx, jy] = HALTON[t._jitterIndex % HALTON.length]!;
     return [(0.5 - jx!) / size.x, (0.5 - jy!) / size.y];
   }
