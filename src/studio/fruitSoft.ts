@@ -30,10 +30,10 @@ const LAYER_STATIC = 0, LAYER_MOVING = 1;
 const DETAIL = 3;
 /** Pression interne d'un fruit de référence (page d'essai public/essai-jolt.html : ellipsoïde de 40 mm, volume 0,0148). */
 const PRESSURE = 4, PRESSURE_VOLUME = 0.0148;
-const EDGE_COMPLIANCE = 4e-6, BEND_COMPLIANCE = 3e-5;
+const EDGE_COMPLIANCE = 2e-6, BEND_COMPLIANCE = 1.5e-5;
 const FINGER_RADIUS = 9 * MM;
 /** Enfoncement maximal du doigt, en part du plus petit demi-axe du fruit, et temps pour l'atteindre (s). */
-const PRESS_DEPTH = 0.10, PRESS_TIME = 0.25;
+const PRESS_DEPTH = 0.075, PRESS_TIME = 0.25;
 const SETTLE_STEPS = 90;
 /** Sommets de la cage fixés à la planche : ceux dont la hauteur sur la sphère unité est sous ce seuil. */
 const ANCHOR_BELOW = -0.8;
@@ -89,6 +89,8 @@ interface World {
   bodies: JoltModule.BodyInterface;
   quat: JoltModule.Quat;
   finger: JoltModule.Body;
+  contacts: Set<number>;
+  listener: JoltModule.SoftBodyContactListenerJS;
   /** Dessus de la planche, et demi-étendue permise au porté autour du centre. */
   floorY: number; range: number;
 }
@@ -329,6 +331,11 @@ export function createFruitSoftness(o: {
     const jolt = new J.JoltInterface(settings);
     J.destroy(settings);
     const system = jolt.GetPhysicsSystem(), bodies = system.GetBodyInterface();
+    const contacts = new Set<number>();
+    const listener = new J.SoftBodyContactListenerJS();
+    listener.OnSoftBodyContactValidate = () => J.SoftBodyValidateResult_AcceptContact;
+    listener.OnSoftBodyContactAdded = body => { contacts.add(body); };
+    system.SetSoftBodyContactListener(listener);
     const g = new J.Vec3(0, -GRAVITY, 0); system.SetGravity(g); J.destroy(g);
     // Tolérance de pénétration par défaut : 2 cm, pensée pour le mètre. Ici 0,5 mm.
     const ps = system.GetPhysicsSettings(); ps.mPenetrationSlop = 0.5 * MM; system.SetPhysicsSettings(ps);
@@ -361,7 +368,7 @@ export function createFruitSoftness(o: {
       range = 1.25 * Math.max(hx, hz);
     } else box(20, 0.5, 20, 0, floorY - 0.5, 0);
     const finger = body(new J.SphereShape(FINGER_RADIUS), fingerAt.x, fingerAt.y, fingerAt.z, J.EMotionType_Kinematic, LAYER_MOVING);
-    return { J, jolt, bodies, quat, finger, floorY, range };
+    return { J, jolt, bodies, quat, finger, floorY, range, contacts, listener };
   };
 
   const createSoft = (w: World, mesh: Mesh): Soft => {
@@ -413,7 +420,11 @@ export function createFruitSoftness(o: {
     shared.Optimize();
     const p = new J.RVec3(center.x, center.y, center.z);
     const cs = new J.SoftBodyCreationSettings(shared, p, w.quat, LAYER_MOVING);
-    cs.mPressure = PRESSURE * volume / PRESSURE_VOLUME; cs.mNumIterations = 8; cs.mLinearDamping = 0.4; cs.mFriction = 0.8; cs.mRestitution = 0.1;
+    cs.mPressure = PRESSURE * volume / PRESSURE_VOLUME;
+    cs.mNumIterations = 12;
+    cs.mLinearDamping = 0.9;
+    cs.mFriction = 0.8;
+    cs.mRestitution = 0.02;
     cs.mVertexRadius = 0.4 * MM; cs.mUpdatePosition = true;
     const body = bodies.CreateSoftBody(cs);
     J.destroy(cs); J.destroy(p);
@@ -609,6 +620,13 @@ export function createFruitSoftness(o: {
         moveFinger(w, fingerAt.x + d.x, fingerAt.y + d.y, fingerAt.z + d.z, false);
       }
       const t0 = performance.now();
+      // La pulpe dissipe la compression pendant le contact, y compris sur un autre fruit.
+      // En vol, le lancer conserve son élan et sa gravité.
+      for (const s of live) {
+        const landing = s.free && s !== pressed && w.contacts.has(w.J.getPointer(s.body));
+        s.motion.SetLinearDamping(landing ? 24 : 0.9);
+      }
+      w.contacts.clear();
       w.jolt.Step(STEP, 1);
       stepMs += (performance.now() - t0 - stepMs) * 0.05;
       accumulator -= STEP;
@@ -721,7 +739,10 @@ export function createFruitSoftness(o: {
       o.canvas.removeEventListener('pointermove', move, { capture: true });
       o.canvas.removeEventListener('pointerup', up, { capture: true });
       o.canvas.removeEventListener('pointercancel', up, { capture: true });
-      if (world) world.J.destroy(world.jolt);
+      if (world) {
+        world.J.destroy(world.jolt);
+        world.J.destroy(world.listener);
+      }
       world = null;
     },
   };

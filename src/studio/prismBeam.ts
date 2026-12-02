@@ -12,8 +12,8 @@
 // - le faisceau dans l'air se voit parce que la brume le diffuse : ruban tourné vers la caméra, profil gaussien,
 //   luminance ∝ brume × flux × phase de Henyey-Greenstein / sin(angle de vue) (longueur de brume traversée). Plus fin
 //   qu'un pixel, il est élargi au pixel à énergie constante (sinon il scintille) ;
-// - dans le verre, le même ruban n'existe que dans la capture du décor (BACKDROP_ONLY_LAYER) : on le voit réfracté par
-//   les faces, comme le reste de ce qui est derrière ;
+// - les segments déjà déviés par Snell sont composés ensemble après le verre ; la profondeur du décor masque ceux
+//   qui passent derrière un objet opaque ;
 // - sur le socle, une tache elliptique par longueur d'onde (section du faisceau projetée), éclairement ∝ cos(incidence).
 // Rubans et taches sont additifs, sans profondeur écrite, sur la couche de la poussière (vue par la caméra et les
 // captures, pas par les caméras des caustiques ni la carte d'ombre).
@@ -22,10 +22,10 @@ import {
   Matrix4, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, Object3D, Raycaster, Sphere, TorusGeometry, Vector3,
   CircleGeometry, type PerspectiveCamera, type Texture,
 } from 'three/webgpu';
-import { attribute, cameraPosition, cross, dot, exp, float, max, mix, mrt, uniform, varying, vec4 } from 'three/tsl';
+import { attribute, cameraPosition, clamp, cross, dot, exp, float, ivec2, max, mix, mrt, positionView, screenUV, uniform, varying, vec2, vec4 } from 'three/tsl';
 import { cie } from '../glass/foilBudget.js';
-import { GLASS_DEPTH_OUTPUT } from '../glass/GlassMaterial.js';
-import { BACKDROP_ONLY_LAYER } from '../glass/layers.js';
+import { GLASS_DEPTH_OUTPUT, type GlassMaterial } from '../glass/GlassMaterial.js';
+import { AFTER_GLASS_LAYER } from '../glass/layers.js';
 import { DUST_LAYER } from './shafts.js';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -101,17 +101,34 @@ const PLANES: readonly { n: Vector3; d: number }[] = (() => {
     { n: new Vector3(0, 0, -1), d: PRISM.length / 2 },
   ];
 })();
+export { PLANES as PRISM_PLANES };
 
-/** Couleur (sRGB linéaire) de chaque échantillon : la somme des échantillons vaut 1 par canal (blanc d'égale énergie). */
-const SPECTRUM: readonly Color[] = (() => {
-  const raw = Array.from({ length: SAMPLES }, (_, i) => {
-    const [x, y, z] = cie(NM0 + (NM1 - NM0) * (i + 0.5) / SAMPLES);
-    return [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.204 * y + 1.057 * z].map(v => Math.max(0, v));
-  });
-  const sum = [0, 1, 2].map(c => raw.reduce((a, v) => a + v[c]!, 0));
-  return raw.map(v => new Color(v[0]! / sum[0]!, v[1]! / sum[1]!, v[2]! / sum[2]!));
-})();
-const nmOf = (i: number) => NM0 + (NM1 - NM0) * (i + 0.5) / SAMPLES;
+export type PrismSource = 'blanc' | 'raies' | 'laser';
+interface SpectralLine { nm: number; color: Color }
+
+function lineColor(nm: number): Color {
+  const [x, y, z] = cie(nm);
+  return new Color(Math.max(0, 3.2406*x - 1.5372*y - 0.4986*z),
+    Math.max(0, -0.9689*x + 1.8758*y + 0.0415*z), Math.max(0, 0.0557*x - 0.204*y + 1.057*z));
+}
+
+// Même blanc incident pour les deux sources polychromatiques. Leurs projections diffèrent après réfraction.
+function whiteSpectrum(wavelengths: number[]): SpectralLine[] {
+  const lines = wavelengths.map(nm => ({ nm, color: lineColor(nm) }));
+  const sum = lines.reduce((acc, line) => acc.add(line.color), new Color(0, 0, 0));
+  for (const { color } of lines) color.setRGB(color.r / sum.r, color.g / sum.g, color.b / sum.b);
+  return lines;
+}
+const CONTINUOUS = whiteSpectrum(Array.from({ length: SAMPLES }, (_, i) => NM0 + (NM1 - NM0) * (i + 0.5) / SAMPLES));
+const THREE_LINES = whiteSpectrum([450, 532, 638]);
+
+function sourceSpectrum(source: PrismSource, wavelength: number): SpectralLine[] {
+  if (source === 'blanc') return CONTINUOUS;
+  if (source === 'raies') return THREE_LINES;
+  const color = lineColor(wavelength);
+  color.multiplyScalar(1 / Math.max(color.r, color.g, color.b, 1e-8));
+  return [{ nm: wavelength, color }];
+}
 
 /** Loi de Cauchy à partir de n_d et du nombre d'Abbe (raies d, F et C, en µm). */
 function cauchy(nd: number, abbe: number): (nm: number) => number {
@@ -192,6 +209,7 @@ export interface PrismTrace {
 export interface PrismBeamHost {
   /** Verre du prisme (repère : base au centre, à y = 0). */
   glass: Object3D;
+  material: GlassMaterial;
   /** Ce qui reçoit le faisceau : décor (socle, cyclorama, décors) et table du prisme. */
   receivers(): Object3D[];
   ior(): number;
@@ -205,7 +223,16 @@ export class PrismBeam {
   /** Inclinaison du faisceau (rad) ; brume (0 à 1) ; puissance de la lampe. */
   tilt = minimumDeviationTilt(PRISM_GLASSES.find(g => g.id === PRISM_DEFAULT_GLASS)!.nd);
   readonly haze = uniform(PRISM_HAZE);
-  private readonly power = uniform(1);
+  source: PrismSource = 'blanc';
+  wavelength = 532;
+  readonly waist = uniform(WAIST);
+  readonly projection = uniform(1);
+  readonly power = uniform(1);
+  // Trajets dans l’air du laser monochromatique : incident, réfléchi, transmis.
+  readonly laserSegments = Array.from({ length: 3 }, () => ({
+    origin: uniform(new Vector3()), axis: uniform(new Vector3(1, 0, 0)),
+    length: uniform(0), flux: uniform(new Color(0, 0, 0)),
+  }));
   /** Appelé après chaque nouveau tracé (mesures pour le tiroir). */
   onTrace: ((trace: PrismTrace) => void) | null = null;
   private readonly pixel = uniform(0.001);
@@ -218,23 +245,29 @@ export class PrismBeam {
   private rest = new Matrix4();
   trace: PrismTrace = { deviation: null, spread: null, totalReflection: null, missed: false };
   private readonly parts: { body: Group; rod: Mesh; foot: Mesh; lens: Mesh };
+  private readonly ribbons: MeshBasicNodeMaterial[];
 
   constructor() {
     this.group.name = 'prisme · faisceau';
-    const ribbon = (layer: number) => {
-      const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+    const ribbon = (gain: number) => {
+      const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthTest: false, blending: AdditiveBlending, side: DoubleSide });
       const a: T = attribute('position', 'vec3'), b: T = attribute('aB', 'vec3'), corner: T = attribute('aCorner', 'vec2');
       const axis: T = b.sub(a).normalize(), p: T = mix(a, b, corner.x), toCam: T = cameraPosition.sub(p);
-      const radius: T = max(float(WAIST), toCam.length().mul(this.pixel).mul(0.7));
-      m.positionNode = p.add(cross(axis, toCam).normalize().mul(corner.y.mul(radius).mul(2.5)));
+      // Convolution du cœur gaussien par l'empreinte d'un pixel. Sa largeur
+      // et son énergie évoluent continûment quand la caméra s'éloigne.
+      const footprint: T = toCam.length().mul(this.pixel);
+      const radius: T = footprint.mul(footprint).mul(0.5).add(this.waist.mul(this.waist)).sqrt();
+      const tangent: T = cross(axis, toCam);
+      m.positionNode = p.add(tangent.div(tangent.length().max(1e-6)).mul(corner.y.mul(radius).mul(3)));
       const view: T = toCam.normalize();
       const g = 0.45, cosTheta: T = dot(axis, view);
       const phase: T = float(1 - g * g).div(float(1 + g * g).sub(cosTheta.mul(2 * g)).max(1e-3).pow(1.5));
       const sinView: T = cross(axis, view).length().max(0.12);
-      const energy: T = varying(float(WAIST).div(radius).div(sinView).mul(phase));
-      const s: T = corner.y.mul(2.5);
-      const profile: T = exp(s.mul(s).mul(-2));
-      m.colorNode = vec4(attribute('aColor', 'vec3').mul(energy).mul(profile).mul(this.haze).mul(this.power).mul(layer === BACKDROP_ONLY_LAYER ? 0.5 : 1), 1);
+      const energy: T = varying(this.waist.div(radius).div(sinView).mul(phase));
+      const s: T = corner.y.mul(3);
+      const s2: T = s.mul(s);
+      const profile: T = exp(s2.mul(-2)).mul(0.85).add(exp(s2.mul(-0.5)).mul(0.075));
+      m.colorNode = vec4(attribute('aColor', 'vec3').mul(energy).mul(profile).mul(this.haze).mul(this.power).mul(gain), 1);
       m.mrtNode = NEUTRAL();
       return m;
     };
@@ -243,7 +276,7 @@ export class PrismBeam {
       const c: T = attribute('position', 'vec3'), u: T = attribute('aB', 'vec3'), v: T = attribute('aC', 'vec3'), corner: T = attribute('aCorner', 'vec2');
       const x: T = corner.x.mul(2).sub(1).mul(2.2), y: T = corner.y.mul(2.2);
       spot.positionNode = c.add(u.mul(x)).add(v.mul(y));
-      spot.colorNode = vec4(attribute('aColor', 'vec3').mul(exp(x.mul(x).add(y.mul(y)).mul(-2))).mul(this.power), 1);
+      spot.colorNode = vec4(attribute('aColor', 'vec3').mul(exp(x.mul(x).add(y.mul(y)).mul(-2))).mul(this.power).mul(this.projection), 1);
       spot.mrtNode = NEUTRAL();
     }
     const add = (strokes: Strokes, material: MeshBasicNodeMaterial, layer: number, name: string) => {
@@ -252,8 +285,10 @@ export class PrismBeam {
       mesh.userData.realtimeOnly = true;
       this.group.add(mesh);
     };
-    add(this.outside, ribbon(DUST_LAYER), DUST_LAYER, 'faisceau');
-    add(this.inside, ribbon(BACKDROP_ONLY_LAYER), BACKDROP_ONLY_LAYER, 'faisceau · dans le verre');
+    const air = ribbon(1), glass = ribbon(0.65);
+    this.ribbons = [air, glass];
+    add(this.outside, air, AFTER_GLASS_LAYER, 'faisceau');
+    add(this.inside, glass, AFTER_GLASS_LAYER, 'faisceau · dans le verre');
     add(this.spots, spot, DUST_LAYER, 'spectre');
     this.parts = this.buildLamp();
     this.group.add(this.lamp);
@@ -286,6 +321,12 @@ export class PrismBeam {
   /** Branche le faisceau sur le verre de la scène (pose de repos = pose actuelle) et le décor. */
   attach(host: PrismBeamHost): void {
     this.host = host;
+    const mat = host.material, size = mat.cleanSize;
+    const px = ivec2(clamp(screenUV.sub(mat.glass.jitterUV).mul(size).floor(), vec2(0), size.sub(1)));
+    const opaqueDistance = mat.cleanDepthNode.load(px).g;
+    for (const ribbon of this.ribbons) {
+      ribbon.maskNode = opaqueDistance.lessThanEqual(0).or(positionView.length().lessThanEqual(opaqueDistance.add(0.001)));
+    }
     host.glass.updateMatrixWorld(true);
     this.rest.copy(host.glass.matrixWorld);
     if (host.environment) {
@@ -307,10 +348,16 @@ export class PrismBeam {
     this.pixel.value = 2 * Math.tan((camera.fov * Math.PI) / 360) / Math.max(1, heightPx) / Math.max(1e-6, camera.zoom);
     const host = this.host;
     if (!host) return false;
-    host.glass.updateMatrixWorld();
-    const key = [host.glass.matrixWorld.elements.join(), host.ior(), host.dispersion(), this.tilt, host.glass.visible].join('|');
+    host.glass.updateWorldMatrix(true, false);
+    const key = [host.glass.matrixWorld.elements.join(), host.ior(), host.dispersion(), this.tilt, this.source, this.wavelength, this.waist.value, host.glass.visible].join('|');
     if (key === this.key) return false;
     this.key = key;
+    // Les sommets du tracé et la lampe sont déjà en coordonnées monde.
+    if (this.group.parent) {
+      this.group.matrixAutoUpdate = false;
+      this.group.matrix.copy(this.group.parent.matrixWorld).invert();
+      this.group.updateMatrixWorld(true);
+    }
     this.retrace(host);
     return true;
   }
@@ -322,7 +369,12 @@ export class PrismBeam {
     const world = host.glass.matrixWorld, toLocal = new Matrix4().copy(world).invert();
     const n = cauchy(host.ior(), host.dispersion() > 0 ? 20 / host.dispersion() : Infinity);
     this.outside.begin(); this.inside.begin(); this.spots.begin();
-    const white = new Color(1, 1, 1);
+    for (const segment of this.laserSegments) segment.length.value = 0;
+    const spectrum = sourceSpectrum(this.source, this.wavelength);
+    const incident = this.source === 'laser' ? spectrum[0]!.color : new Color(1, 1, 1);
+    const lensMaterial = this.parts.lens.material as MeshPhysicalNodeMaterial;
+    lensMaterial.color.copy(incident);
+    lensMaterial.emissive.copy(incident);
     const o = lens.clone().applyMatrix4(toLocal), d = dir.clone().transformDirection(toLocal);
     // Entrée : premier plan franchi depuis l'extérieur.
     let tNear = -Infinity, tFar = Infinity, entryPlane = -1;
@@ -336,18 +388,18 @@ export class PrismBeam {
     const trace: PrismTrace = { deviation: null, spread: null, totalReflection: null, missed: false };
     if (!host.glass.visible || entryPlane < 0 || !(tNear > 0 && tNear < tFar)) {
       trace.missed = true;
-      this.ribbonToDecor(lens, dir, white, 1, this.outside, host);
+      this.ribbonToDecor(lens, dir, incident, 1, host);
     } else {
       const entry = o.clone().addScaledVector(d, tNear), N = PLANES[entryPlane]!.n;
       const entryW = entry.clone().applyMatrix4(world);
-      this.outside.push(lens, entryW, entryW, white, 1);
+      this.airSegment(lens, entryW, incident, 1);
       // Reflet de la première face (blanc, Fresnel à 587,6 nm).
       const inD = new Vector3(), R = refract(d, N, 1 / n(587.6), inD) ?? 1;
       const reflected = d.clone().addScaledVector(N, -2 * d.dot(N)).transformDirection(world);
-      this.ribbonToDecor(entryW, reflected, white, R, this.outside, host);
+      this.ribbonToDecor(entryW, reflected, incident, R, host);
       const outs: (Vector3 | null)[] = [];
-      for (let i = 0; i < SAMPLES; i++) {
-        const nm = nmOf(i), idx = n(nm), color = SPECTRUM[i]!;
+      for (const { nm, color } of spectrum) {
+        const idx = n(nm);
         const inside = new Vector3();
         const r1 = refract(d, N, 1 / idx, inside);
         if (r1 === null) { outs.push(null); continue; }
@@ -376,28 +428,45 @@ export class PrismBeam {
           }
           energy *= 1 - r2;
           out = exitDir.transformDirection(world);
-          this.ribbonToDecor(pW, out, color, energy, this.outside, host);
+          this.ribbonToDecor(pW, out, color, energy, host);
           break;
         }
         // Mesures : seulement les rayons sortis par la seconde face, sans réflexion totale.
         outs.push(direct ? out : null);
       }
-      const mid = outs[Math.round((587.6 - NM0) / (NM1 - NM0) * SAMPLES - 0.5)], first = outs[0], last = outs[SAMPLES - 1];
+      const reference = this.source === 'blanc' ? Math.round((587.6 - NM0) / (NM1 - NM0) * SAMPLES - 0.5) : this.source === 'raies' ? 1 : 0;
+      const mid = outs[reference], first = outs[0], last = outs[outs.length - 1];
       if (mid) trace.deviation = (Math.acos(Math.min(1, Math.max(-1, mid.dot(dir)))) * 180) / Math.PI;
-      if (first && last && !trace.totalReflection) trace.spread = (Math.acos(Math.min(1, Math.max(-1, first.dot(last)))) * 180) / Math.PI;
+      if (outs.length > 1 && first && last && !trace.totalReflection) trace.spread = (Math.acos(Math.min(1, Math.max(-1, first.dot(last)))) * 180) / Math.PI;
     }
     this.outside.end(); this.inside.end(); this.spots.end();
     this.trace = trace;
     this.onTrace?.(trace);
   }
 
+  private airSegment(from: Vector3, to: Vector3, color: Color, energy: number): void {
+    if (this.source === 'laser') {
+      const segment = this.laserSegments[this.outside.count]!;
+      segment.origin.value.copy(from);
+      segment.axis.value.subVectors(to, from);
+      segment.length.value = segment.axis.value.length();
+      segment.axis.value.normalize();
+      segment.flux.value.copy(color).multiplyScalar(energy);
+    }
+    this.outside.push(from, to, to, color, energy);
+  }
+
   /** Ruban de `from` le long de `dir` jusqu'au décor (tache à l'arrivée), ou sur 3 unités s'il ne rencontre rien. */
-  private ribbonToDecor(from: Vector3, dir: Vector3, color: Color, energy: number, strokes: Strokes, host: PrismBeamHost): void {
+  private ribbonToDecor(from: Vector3, dir: Vector3, color: Color, energy: number, host: PrismBeamHost): void {
     this.ray.set(from, dir);
     this.ray.near = 1e-4; this.ray.far = 6;
-    const hit = this.ray.intersectObjects(host.receivers(), true).find(h => h.object.visible && (h.object as Mesh).isMesh);
+    const hit = this.ray.intersectObjects(host.receivers(), true).find(h => {
+      if (!(h.object as Mesh).isMesh) return false;
+      for (let part: Object3D | null = h.object; part; part = part.parent) if (!part.visible) return false;
+      return true;
+    });
     const end = hit ? hit.point : from.clone().addScaledVector(dir, 3);
-    strokes.push(from, end, end, color, energy);
+    this.airSegment(from, end, color, energy);
     if (!hit?.face) return;
     const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
     if (normal.dot(dir) > 0) normal.negate();
@@ -409,7 +478,7 @@ export class PrismBeam {
     const across = new Vector3().crossVectors(normal, along).normalize();
     const centre = hit.point.clone().addScaledVector(normal, 0.0015);
     // Éclairement de crête ∝ flux / aire de la tache = cos(incidence) ; albédo moyen du décor (0,5) / π.
-    this.spots.push(centre, along.multiplyScalar(WAIST / cos), across.multiplyScalar(WAIST), color, energy * cos * 0.5 / Math.PI * 40);
+    this.spots.push(centre, along.multiplyScalar(this.waist.value / cos), across.multiplyScalar(this.waist.value), color, energy * cos * 0.5 / Math.PI * 40);
   }
 
   /** Lampe : lentille en `lens`, corps dans l'axe du faisceau, tige verticale jusqu'au pied posé sur le décor. */
@@ -428,7 +497,10 @@ export class PrismBeam {
   }
 
   /** Puissance relative de la lampe (1 par défaut). */
-  setPower(v: number): void { this.power.value = v; }
+  setPower(v: number): void {
+    this.power.value = v;
+    (this.parts.lens.material as MeshPhysicalNodeMaterial).emissiveIntensity = 4 * v;
+  }
 
   dispose(): void {
     this.group.traverse(o => {

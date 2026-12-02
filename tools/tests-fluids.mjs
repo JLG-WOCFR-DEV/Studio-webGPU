@@ -51,6 +51,14 @@ try {
     s.manipulation.target.set(0.3, 0.4, 0);
     s.manipulation.targetRotation.copy(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), -1.85));
     for (let i = 0; i < 12; i++) s.manipulation.update(1 / 120);
+    // At an exact physics tick the display interpolator draws the previous tick.
+    // Save that independent CPU reference before advancing the display by one step.
+    const expected = Array.from({ length: 64 }, (_, i) => {
+      const point = f.origin.clone();
+      point.x += ((i + 0.5) / 64 - 0.5) * f.shape.radius * 2;
+      return f.surfaceCoordinate(point);
+    });
+    s.manipulation.update(1 / 120);
     const mat = new MeshBasicNodeMaterial(); mat.toneMapped = false;
     const p = vec3(uv().x.sub(0.5).mul(f.shape.radius * 2).add(f.origin.x), f.origin.y, f.origin.z);
     mat.fragmentNode = vec4(vec3(liquidCoordinate(md, p)), 1);
@@ -61,8 +69,7 @@ try {
       s.renderer.setRenderTarget(target); quad.render(s.renderer);
       const pixels = await s.renderer.readRenderTargetPixelsAsync(target, 0, 0, 64, 1);
       for (let i = 0; i < 64; i++) {
-        const p = f.origin.clone(); p.x += ((i + 0.5) / 64 - 0.5) * f.shape.radius * 2;
-        maxError = Math.max(maxError, Math.abs(DataUtils.fromHalfFloat(pixels[i * 4]) - f.surfaceCoordinate(p)));
+        maxError = Math.max(maxError, Math.abs(DataUtils.fromHalfFloat(pixels[i * 4]) - expected[i]));
       }
     } finally { s.renderer.setRenderTarget(before); mat.dispose(); target.dispose(); }
     const waves = f.amplitudes.toArray();

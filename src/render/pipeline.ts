@@ -16,7 +16,7 @@
 // rendus à `renderScale` fois la taille du canevas ; TAAUNode de three reconstruit l'image à la taille du canevas avec
 // son historique, à la place de la TRAA. Les étages suivants (flou, bloom, objectif) restent en pleine taille. Le
 // décalage se compte alors en pixels de la passe de scène : W et H ci-dessus sont ceux de l'entrée de la TAAU.
-import { HalfFloatType, MeshBasicNodeMaterial, DoubleSide, RenderPipeline, Vector2, type DirectionalLight, type PerspectiveCamera, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type NodeBuilder, type Object3D, type MeshPhysicalNodeMaterial } from 'three/webgpu';
+import { HalfFloatType, Matrix4, MeshBasicNodeMaterial, DoubleSide, RenderPipeline, Vector2, type DirectionalLight, type PerspectiveCamera, type Texture, type WebGPURenderer, type Scene, type Camera, type Node, type NodeBuilder, type Object3D, type MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
   pass, mrt, output, velocity, normalView, materialMetalness, materialRoughness, vec4, uniform, convertToTexture, renderGroup,
   uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, materialClearcoatRoughness, texture, Fn, mix, screenUV, builtinShadowContext, builtinAOContext, context, rtt,
@@ -122,6 +122,37 @@ interface ContactInternals extends Disposable { maxDistance: { value: number }; 
  */
 const TAAU_FRAME_WEIGHT = 0.05;
 
+/**
+ * TAAU « mouvement net » (three-advanced-techniques) : réglages en mouvement (ceux du nœud, poids de base de la TRAA) et
+ * réglages au repos, appliqués quand la caméra n'a pas bougé depuis TAAU_REST_FRAMES images et que la page ne signale
+ * aucun mouvement d'objet (`stillScene`). Ce sont des uniformes : basculer ne recompile rien.
+ *
+ * Au repos, mesuré en boucle réelle à 67 % (tools/bench-taau-stability.mjs, 1280 × 720, RTX 4080 ; dragon, bouteille,
+ * boule, prisme), contre les réglages en mouvement :
+ *   - écart entre deux images : 50,1 → 60,7 dB (dragon), 58,6 → 62,4, 60,8 → 68,4, 59,8 → 63,2 dB ; le mode « Standard »
+ *     fait 57,7, 62,0, 65,5 et 63,3 dB ;
+ *   - scintillement moyen divisé par 2 à 3, pires pixels (99,9e centile) 8,0 → 2,2 niveaux sur le dragon ;
+ *   - justesse contre la pleine résolution : 36,9 / 44,8 / 47,2 / 48,6 dB, toujours au-dessus de « Standard ».
+ * Ce qui compte, par ordre d'effet :
+ *   - depthRejectTolerance 0,1 : la profondeur dilatée change d'un décalage à l'autre sur les silhouettes ; à 2 %, ces
+ *     pixels passaient pour découverts à chaque image, perdaient leur verrou et repartaient de l'image courante ;
+ *   - poids 0,01 jusqu'à 48 images, boîte de couleur RGB seule (la boîte YCoCg en plus rognait l'historique un peu
+ *     autrement à chaque décalage) ;
+ *   - verrou des détails fins sans test de forme, jamais levé par la luminance (reflets fins du verre) ;
+ *   - noyau un peu plus large (σ 0,6 pixel de sortie au lieu de 0,47) : l'image courante varie moins d'un décalage à
+ *     l'autre ; le détail revient par l'accumulation.
+ */
+const TAAU_MOTION = {
+  currentFrameWeight: TAAU_FRAME_WEIGHT, maxAccumulation: 16, depthRejectTolerance: 0.02, kernelSigma: 0.47,
+  lockDetection: 1, lockThreshold: 0.2, lockLumaTolerance: 0.1, clipColorSpace: 'ycocg',
+} as const;
+const TAAU_REST = {
+  currentFrameWeight: 0.01, maxAccumulation: 48, depthRejectTolerance: 0.1, kernelSigma: 0.6,
+  lockDetection: 0, lockThreshold: 0.1, lockLumaTolerance: 1, clipColorSpace: 'rgb',
+} as const;
+/** Images sans mouvement de caméra avant de passer aux réglages du repos. */
+const TAAU_REST_FRAMES = 3;
+
 /** Nombre d'échantillons du flou de mouvement (le budget de C19 est mesuré à 16). */
 const MOTION_SAMPLES = 16;
 
@@ -209,6 +240,18 @@ export class ImagePipeline {
   /** Suréchantillonnage demandé (`setUpscaling`) et échelle de rendu demandée (`setRenderScale`). */
   private upscaling = false;
   private motionReconstruction = false;
+  /** Résolution « mouvement net » (three-advanced-techniques) en place ; null sinon. Réglages numériques = uniformes. */
+  private motionResolve: (Record<string, unknown> & { currentFrameWeight: unknown; maxAccumulation: unknown }) | null = null;
+  /** Réglages appliqués à la TAAU « mouvement net » (null : pas encore), images de caméra immobile, dernière pose. */
+  private taauRest: boolean | null = null;
+  private stillFrames = 0;
+  private readonly lastCameraPose = new Matrix4();
+  private readonly lastCameraProjection = new Matrix4();
+  /**
+   * La page le met à faux quand quelque chose bouge sous une caméra fixe (plateau tournant, objet en main) : la TAAU garde
+   * alors ses réglages de mouvement (un historique long traînerait derrière l'objet).
+   */
+  stillScene = true;
   private scale = 1;
   /** Entrée de la TAAU (passe de scène ou composition), dont la taille fixe le décalage ; null sans TAAU. */
   private taauInput: Scalable | null = null;
@@ -372,6 +415,9 @@ export class ImagePipeline {
     this.upscaling = on;
     if (this.flags?.traa) this.build(this.flags);
   }
+
+  /** Nœud de la TAAU « mouvement net » en place (réglages numériques modifiables à chaud), null sinon. */
+  get motionTaau(): Record<string, unknown> | null { return this.motionResolve; }
 
   /** Vrai quand la TAAU est en place (demandée, et étage `traa` actif). */
   get upscalingActive(): boolean { return this.upscaling && !!this.flags?.traa; }
@@ -587,6 +633,8 @@ export class ImagePipeline {
     if (f.lens) node = (this.lens.split ? lensBokehSplit : lensBokeh)(node, sp.getViewZNode(), this.lens.u);
 
     this.traaNode = null;
+    this.motionResolve = null;
+    this.taauRest = null;
     if (f.traa) {
       let t: TraaInternals;
       if (up) {
@@ -602,8 +650,9 @@ export class ImagePipeline {
         this.taauInput = this.composite ?? (sp as unknown as Scalable);
         if (this.motionReconstruction) {
           const resolve = motionTaau(input as Parameters<typeof motionTaau>[0], depth, sp.getTextureNode('velocity'), this.camera as Parameters<typeof motionTaau>[3],
-            { currentFrameWeight: TAAU_FRAME_WEIGHT, jitterPhases: HALTON.length });
+            { ...TAAU_MOTION, jitterPhases: HALTON.length });
           // Glass captures need the same phase before the resolve applies its camera offset.
+          this.motionResolve = resolve as unknown as NonNullable<ImagePipeline['motionResolve']>;
           const phase = resolve as typeof resolve & { clearViewOffset(): void };
           const clear = phase.clearViewOffset.bind(phase);
           let index = 0;
@@ -723,6 +772,26 @@ export class ImagePipeline {
    * Rendu du pipeline dans la cible courante, à appeler après `prepare()` (sinon frames noires, voir `configure`).
    * Les passes préalables (captures, ombres, GI) sont faites avant.
    */
+  /**
+   * TAAU « mouvement net » : réglages du repos après TAAU_REST_FRAMES images de caméra immobile (pose et projection, hors
+   * décalage sous-pixel, retiré après chaque rendu), réglages de mouvement dès qu'elle bouge.
+   */
+  private updateTaauRest(): void {
+    const cam = this.camera as Camera & { projectionMatrix: Matrix4 };
+    cam.updateMatrixWorld();
+    const same = cam.matrixWorld.equals(this.lastCameraPose) && cam.projectionMatrix.equals(this.lastCameraProjection);
+    this.lastCameraPose.copy(cam.matrixWorld);
+    this.lastCameraProjection.copy(cam.projectionMatrix);
+    this.stillFrames = same && this.stillScene ? this.stillFrames + 1 : 0;
+    const rest = this.stillFrames >= TAAU_REST_FRAMES;
+    if (rest === this.taauRest || !this.motionResolve) return;
+    this.taauRest = rest;
+    Object.assign(this.motionResolve, rest ? TAAU_REST : TAAU_MOTION);
+  }
+
+  /** Vrai quand la TAAU « mouvement net » tourne avec ses réglages du repos (caméra immobile). */
+  get taauAtRest(): boolean { return this.taauRest === true; }
+
   render(): void {
     if (!this.flags) this.configure(IMAGE_FLAGS_OFF);
     if (this.scaleDirty) this.applyScale();
@@ -741,6 +810,7 @@ export class ImagePipeline {
       this.aoNode.radius = this.aoRadius;
       this.aoNode.intensity = this.aoIntensity;
     }
+    if (this.motionResolve) this.updateTaauRest();
     if (this.sdfgiOn) this.sdfgiStage?.update();
     this.reflections?.beforeRender();
     this.subsurface?.tick();

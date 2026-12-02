@@ -4,14 +4,17 @@
 // des modules : le graphe du verre et le lab restent ceux de v2.6 (tests « absent ≡ inchangé »).
 import {
   Box3, BoxGeometry, BufferAttribute, Color, Group, Matrix4, Mesh, Scene, Vector3, DirectionalLight, MeshPhysicalNodeMaterial,
-  type WebGPURenderer, type PerspectiveCamera, type Texture,
+  type WebGPURenderer, type Camera, type PerspectiveCamera, type Quaternion, type Texture,
 } from 'three/webgpu';
 import {
   Fn, abs, add, attribute, clamp, faceDirection, float, length, materialColor, materialRoughness, max, mix, mx_fractal_noise_float,
   mx_noise_float, normalLocal, normalView, positionLocal, positionView, smoothstep, vec2, vec3,
+  cameraPosition, dot, materialIOR, min, modelWorldMatrixInverse, refract, select, vec4,
 } from 'three/tsl';
 import type { Node as TslNode } from 'three/webgpu';
-import { PRISM_DEFAULT_GLASS, PRISM_GLASSES } from './prismBeam.js';
+import { PRISM_DEFAULT_GLASS, PRISM_GLASSES, PRISM_PLANES } from './prismBeam.js';
+import { AFTER_GLASS_LAYER } from '../glass/layers.js';
+import { GlassInterior } from './glassInterior.js';
 import { GlassMaterial, BackdropManager, applyGlassScatter, type GlassGroup } from '../glass/index.js';
 import { WetGlass } from '../surface/WetGlass.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
@@ -41,6 +44,30 @@ import { createCanMaterials, createTrayMaterial, trayInner, type CanMaterials } 
 import { IceLook } from './ice.js';
 import { createJewelMaterial } from './perfume.js';
 import { applyEyewearLensLook, createEyewearEnvironment } from './eyewear-materials.js';
+
+/** Sur une face plane en gros plan, une recherche dans la profondeur écran saute de face
+ * au moindre déplacement. Coupe le rayon réfracté directement contre les plans du solide.
+ * Les six plans du cube bornent aussi ses petits congés, dont la normale reste arrondie. */
+function solidThickness(obj: StudioObject | null | undefined): TslNode<'float'> | undefined {
+  if (!obj || (obj.id !== 'prisme' && obj.id !== 'cube')) return undefined;
+  obj.geometry.computeBoundingBox();
+  const bounds = obj.geometry.boundingBox!;
+  const planes = obj.prism ? PRISM_PLANES : (['x', 'y', 'z'] as const).flatMap(axis => {
+    const n = new Vector3(); n[axis] = 1;
+    return [{ n, d: bounds.max[axis] }, { n: n.clone().negate(), d: -bounds.min[axis] }];
+  });
+  return Fn(() => {
+    const eye = modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz;
+    const dir = refract(positionLocal.sub(eye).normalize(), normalLocal.normalize(), float(1).div(materialIOR)).toVar();
+    const distance = float(bounds.min.distanceTo(bounds.max)).toVar();
+    for (const { n, d } of planes) {
+      const plane = vec3(n.x, n.y, n.z), speed = dot(plane, dir);
+      const t = float(d).sub(dot(plane, positionLocal)).div(max(speed, 1e-5));
+      distance.assign(select(speed.greaterThan(1e-5), min(distance, max(t, 0)), distance));
+    }
+    return distance;
+  })();
+}
 
 /**
  * Réglages d'ensemble de la page Studio. Ce sont des valeurs de la scène studio uniquement : le lab garde ses défauts.
@@ -345,6 +372,7 @@ export interface BottleScene {
   readonly caustics: CausticsManager;
   readonly glass: GlassMaterial;
   readonly glassMesh: Mesh;
+  readonly glassInterior: GlassInterior | undefined;
   readonly wet: WetGlass;
   readonly bubbles: Bubbles;
   /** Débouchage (C22) : bouchon, jet de mousse, film sur le verre, mousse au sol. */
@@ -400,6 +428,8 @@ export interface BottleScene {
    * et teinte (−1 froide, 0 neutre, +1 chaude). Ombres et caustiques sont recalculées.
    */
   setLight(o: { intensity?: number; azimuth?: number; warmth?: number; elevation?: number }): void;
+  /** Pose manuelle de la loupe dans le repère du plateau. Sans pose, réaligne son foyer sur le socle. */
+  setLoupePose(pose?: { position: Vector3; quaternion: Quaternion }): void;
   /** Lumière du studio en cours (facteur d'intensité, azimut et élévation du soleil en degrés, teinte). */
   getLight(): { intensity: number; azimuth: number; warmth: number; elevation: number };
   /** Ombre douce du soleil (PCSS) : demi-angle de la source (degrés, uniform). */
@@ -523,7 +553,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   const CF = obj?.caustics, HQ = opts.highQuality ? 2 : 1;
   // Canette sans bac, fruits, lettrage : jamais de caustiques. Leurs neuf cartes (6 Float32 + 3 Half, ≈ 160 Mo en
   // standard, 650 Mo en haute définition) et la grille de rayons restent minuscules ; rien d'autre ne change.
-  const causticsOff = !!((CAN && !CAN.tray) || FRUIT || obj?.lettering || obj?.cake);
+  const causticsOff = !!((CAN && !CAN.tray) || FRUIT || obj?.lettering || obj?.inflatable || obj?.cake);
   const caustics = new CausticsManager(renderer, {
     ...(CF ? { extent: CF.extent, center: new Vector3(0, stage.socleTop + obj!.y + CF.centerY, 0) } : { extent: 2.6, center: new Vector3(0, 0.5, 0) }),
     mapSize: causticsOff ? CAUSTICS_OFF_SIZE : 1024 * HQ, gridSize: causticsOff ? CAUSTICS_OFF_SIZE : (CF?.grid ?? 384) * HQ,
@@ -556,7 +586,13 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   importedRoot.name = 'Studio · modèle importé';
   scene.add(root, importedRoot);
   const bottle = opts.bottle ?? createBottle({ scale: 4, model: SET.model });
-  const glass = new GlassMaterial({ samples: SET.glass.samples });
+  const chord = solidThickness(obj);
+  let glassInterior: GlassInterior | undefined;
+  if (obj?.id === 'boule' || obj?.id === 'cube') {
+    obj.geometry.computeBoundingBox();
+    glassInterior = new GlassInterior(obj.geometry.boundingBox!.max.x, chord);
+  }
+  const glass = new GlassMaterial({ samples: SET.glass.samples, thicknessNode: chord, interior: glassInterior });
   glass.color.set(SET.glass.color);
   glass.roughness = SET.glass.roughness;
   // Reflets du verre : environnement de la scène plus la boîte frontale (envBoxes), le décor garde le sien.
@@ -573,11 +609,18 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   glassMesh.position.set(0, stage.socleTop + (CAN ? 0 : obj?.y ?? 0), 0);
   glassMesh.rotation.y = CAN ? 0 : obj?.rotationY ?? 0;
   glassMesh.userData.wrapU = obj ? obj.wrapU : true;
-  glassMesh.visible = !FRUIT && !obj?.lettering && !obj?.cake && (!CAN || CAN.tray !== null);
+  glassMesh.visible = !causticsOff;
   if (obj?.cake) {
     obj.cake.group.position.y = stage.socleTop;
     if (stage.highlightEnvironment) obj.cake.setEnvironment(stage.highlightEnvironment);
     root.add(obj.cake.group);
+    stage.backlight.disk.visible = false;
+  }
+  if (obj?.inflatable) {
+    const { group, mesh } = obj.inflatable;
+    group.position.y = stage.socleTop;
+    if (stage.highlightEnvironment) mesh.material.envMap = stage.highlightEnvironment;
+    root.add(group);
     stage.backlight.disk.visible = false;
   }
   if (obj?.lettering) {
@@ -586,21 +629,35 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     root.add(obj.lettering.group);
   }
   root.add(glassMesh);
+  if (glassInterior) {
+    // Le verre est masqué pendant la capture réfractée, la lumière doit encore éclairer le décor.
+    glassInterior.light.position.copy(glassMesh.position);
+    root.add(glassInterior.light);
+  }
+  const barCaptures = obj?.barContents?.prepareCaptures(renderer, glassMesh, stage.highlightEnvironment);
+  if (obj?.barContents) {
+    obj.barContents.position.copy(glassMesh.position);
+    obj.barContents.rotation.y = glassMesh.rotation.y;
+    root.add(obj.barContents);
+    stage.backlight.disk.visible = false;
+    glass.setGlassParams({ thicknessMode: 'uniform', thickness: 0.008 });
+  }
   if (obj?.prism) {
+    camera.layers.enable(AFTER_GLASS_LAYER);
     // Verre du prisme : celui du menu (prismBeam.ts) ; le faisceau relit l'indice et la dispersion à chaque tracé.
     const choice = PRISM_GLASSES.find(g => g.id === PRISM_DEFAULT_GLASS)!;
     glass.setIOR(choice.nd);
     glass.setGlassParams({ dispersion: 20 / choice.abbe, thickness: 0.3, attenuationDistance: 20 });
     root.add(obj.prism.group);
     obj.prism.attach({
-      glass: glassMesh, receivers: () => (objCap ? [stage.group, objCap] : [stage.group]), ior: () => glass.ior, dispersion: () => glass.glass.dispersion.value as number,
+      glass: glassMesh, material: glass, receivers: () => (objCap ? [stage.group, objCap] : [stage.group]), ior: () => glass.ior, dispersion: () => glass.glass.dispersion.value as number,
       environment: stage.highlightEnvironment,
     });
   }
   if (obj?.lamp) {
     // Verre de lampe : verre sodocalcique clair, à peine teinté ; la flamme, sa lumière et la fumée suivent le verre.
     glass.setIOR(1.52);
-    glass.setGlassParams({ dispersion: 0.25, thickness: 0.02, attenuationColor: new Color('#eef6ee'), attenuationDistance: 2 });
+    glass.setGlassParams({ dispersion: 0.25, thicknessMode: 'uniform', thickness: obj.lamp.wallThickness, attenuationColor: new Color('#eef6ee'), attenuationDistance: 2 });
     root.add(obj.lamp.group);
     obj.lamp.attach({ renderer, glass: glassMesh, key });
   }
@@ -649,9 +706,18 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     }
   }
   const manager = new BackdropManager(renderer);
+  const captureGlass = (sceneNow: Scene, cam: Camera) => {
+    barCaptures?.capture(sceneNow, cam, image.renderScale);
+    manager.capture(sceneNow, cam);
+  };
   const group = manager.addGroup(glassMesh, { captureSamples: 1 });
   // Contenu en maillages (obj.interior) : il n'existe que dans ces captures, à pleine résolution pour rester net.
-  manager.setGroupOptions(group, { backside: true, backsideThickness: 0.35, backdropResolutionScale: obj?.interior ? 1 : 0.75, backsideResolutionScale: 1 });
+  // Au bord du verre de lampe, les deux faces de la paroi tiennent dans un pixel.
+  // Réfracter directement la capture à travers cette paroi évite le pointillé de flamme et de laiton.
+  manager.setGroupOptions(group, {
+    backside: !obj?.lamp && !obj?.barContents && !chord, backsideThickness: obj?.lamp?.wallThickness ?? 0.35,
+    backdropResolutionScale: obj?.interior || chord ? 1 : 0.75, backsideResolutionScale: 1,
+  });
   caustics.addSource(glassMesh);
   // Canette sans bac : pas de verre visible, pas de caustiques.
   if (causticsOff) caustics.enabled = false;
@@ -737,9 +803,10 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
    * plan perpendiculaire à l'axe, du côté du fond, incliné vers le socle autant que sa longueur le permet sans le toucher.
    * Soleil rasant : la lentille est relevée au-dessus du socle (le foyer passe alors sous sa surface).
    */
+  let manualLoupe = false;
   const aimObject = (): void => {
     const A = obj?.aim;
-    if (!A) return;
+    if (!A || manualLoupe) return;
     const axis = key.position.clone().sub(key.target.position).normalize();
     const centre = new Vector3(A.focus[0], stage.socleTop, A.focus[1]).addScaledVector(axis, A.focal);
     const clearance = 0.02;
@@ -851,7 +918,14 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     tab.name = 'canette.languette';
     tab.castShadow = true; tab.receiveShadow = true;
     canGroup.add(tab);
-  } else if (!obj?.eyewear) glass.setSurface({ ...wetIn, show: (wetIn.show ?? vec2(1, 1)).mul(attribute('aWet', 'float')) });
+  } else if (!obj?.eyewear) {
+    glass.setSurface({ ...wetIn,
+      // The clear, thin wall catches a light veil of condensation. Keep the
+      // water height, drop normals and trails at their simulated strength.
+      ...(obj?.barContents ? { fogOpacity: wetIn.fogOpacity.mul(0.12), fogSheen: wetIn.fogRoughness } : {}),
+      show: (wetIn.show ?? vec2(1, 1)).mul(attribute('aWet', 'float')),
+    });
+  }
   // Glaçons : leur propre couche de surface (givre fixe, perles de fonte), la surface mouillée restant sur le métal.
   if (ice) { glass.setSurface(ice.inputs); ice.setLightDirection(key.position); }
   // Voile teinté devant le liquide rouge de la bouteille seulement (devant une bière, la buée reste blanche).
@@ -867,14 +941,20 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // 1 400 instances : les trains de bulles de la bière et du champagne (C22b) en demandent plus que les 400 de C14.
   // Verre à bière (objet dont le contenu a des bulles) : profil du verre, du fond du liquide au bas de la mousse.
   const OB = obj?.medium?.bubbles ? obj.medium : null;
-  const bubbles = OB
+  const barBubbles = obj?.barContents?.bubbles;
+  const bubbles = barBubbles ?? (OB
     ? new Bubbles(OB.bubbles!.profile, OB.fill - OB.foamThickness, { scale: 4, environment: stage.environment, maxInstances: 1400, bottom: OB.bottom + 0.01 })
-    : new Bubbles(bottle.profile, bottle.liquid.fillHeight, { scale: 4, environment: stage.environment, maxInstances: 1400 });
-  bubbles.mesh.position.set(0, stage.socleTop + (OB ? obj!.y : 0), 0);
+    : new Bubbles(bottle.profile, bottle.liquid.fillHeight, { scale: 4, environment: stage.environment, maxInstances: 1400 }));
+  if (barBubbles) {
+    bubbles.setEnvironment(stage.environment);
+    bubbles.mesh.position.copy(glassMesh.position);
+  } else {
+    bubbles.mesh.position.set(0, stage.socleTop + (OB ? obj!.y : 0), 0);
+    bubbles.mesh.visible = !obj || !!OB;
+  }
   const box = stage.rectLights[0];
   if (box) bubbles.setLightDirection({ x: box.position.x, y: box.position.y - stage.socleTop, z: box.position.z });
   bubbles.setCO2(SET.co2);
-  bubbles.mesh.visible = !obj || !!OB;
   root.add(bubbles.mesh);
 
   // Débouchage (C22) : la mousse sort par le goulot, coule sur le verre (elle essuie la buée et y sème des gouttes) et
@@ -911,9 +991,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   const setDrink = (d: Drink): void => {
     if (foam.isPopped) { foam.reset(); stage.puddle.setVolume(puddleAtPop); bubbles.setCO2(co2); }
     foam.setDrink(d);
-    bubbles.setStyle(DRINK_BUBBLES[d]);
+    if (!barBubbles) bubbles.setStyle(DRINK_BUBBLES[d]);
     foam.params.pressure = co2;
-    if (OM) return;   // verre à bière : son contenu est fixe (ci-dessous)
+    if (OM || obj?.barContents) return;
     const m = drinkMedium(d);
     glass.setMedium({ liquidColor: new Color(m.liquid), liquidDistance: m.liquidDistance, foamColor: new Color(m.foamColor), foamAmbient: m.foamAmbient,
       foamThickness: d === 'eau' ? 0 : M.foamThickness, iorLiquid: d === 'eau' ? 1.333 : 1.34 });
@@ -924,6 +1004,14 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Bouteille champenoise : champagne ; les autres : soda (la page peut en choisir une autre). Verre à bière : bulles
   // de la bière (trains de bulles fines).
   setDrink(OB ? 'biere' : cedea ? 'eau' : bottle.model === 'champenoise' ? 'champagne' : 'soda');
+  if (obj?.barContents) {
+    const bar = obj.barContents, optics = bar.drink.material.glass;
+    // Physics and spill shading share the studio's level and tint. The shell
+    // stays clear because the drink itself is a distinct optical volume.
+    glass.setMedium({ enabled: false, fillHeight: glassMesh.position.y + bar.initialLevel,
+      liquidBottom: glassMesh.position.y + bar.profile[0]!.y, foamThickness: 0,
+      liquidColor: optics.attenuationColor.value as Color, liquidDistance: optics.attenuationDistance.value as number });
+  }
   // Verre à bière (objet avec contenu) : bière entre le fond du bol et la mousse ; dessous (pied, jambe) et dans le
   // mince espace sous le buvant, « air » à l'ior et à l'atténuation du verre. Mousse : celle de la boisson « bière »
   // (ambiant et σs faibles : avec le σs du soda, la mousse s'allumait en orange au rétroéclairage).
@@ -1028,6 +1116,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
 
   return {
     causticsMaps: !causticsOff,
+    glassInterior,
     stage, bottle, object: obj, caustics, glass, glassMesh, wet, bubbles, foam, key, image, rectShadows, shafts, scheduler, root, importedRoot, manager, group, pcss,
     get label() { return label; },
     labelLayers,
@@ -1085,10 +1174,36 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       image.reflections?.invalidate();
     },
     getLight() { return { ...light }; },
+    setLoupePose(pose) {
+      if (!obj?.aim || !objCap) return;
+      manualLoupe = !!pose;
+      if (pose) {
+        glassMesh.position.copy(pose.position);
+        glassMesh.quaternion.copy(pose.quaternion);
+        // Appui réel pour toutes les orientations, y compris le sommet de la lentille posée à plat.
+        const up = new Vector3(0, 1, 0).applyQuaternion(pose.quaternion.clone().invert());
+        let bottom = 0;
+        for (const mesh of [objCap, glassMesh]) {
+          const vertices = mesh.geometry.getAttribute('position');
+          for (let i = 0; i < vertices.count; i++) {
+            bottom = Math.min(bottom, up.x * vertices.getX(i) + up.y * vertices.getY(i) + up.z * vertices.getZ(i));
+          }
+        }
+        glassMesh.position.y = Math.max(glassMesh.position.y, stage.socleTop - bottom + 0.001);
+        objCap.position.copy(glassMesh.position);
+        objCap.quaternion.copy(glassMesh.quaternion);
+      } else aimObject();
+      key.shadow.needsUpdate = true;
+      image.reflections?.invalidate();
+      scheduler.invalidate();
+    },
     setAmbient(v) {
       scene.environmentIntensity = Math.max(0, v);
       glass.envMapIntensity = Math.max(0, v);
       glass.setAmbientLight(Math.max(0, v));
+      for (const volume of [obj?.barContents?.drink, ...(obj?.barContents?.cubes ?? [])]) {
+        if (volume) { volume.material.envMapIntensity = Math.max(0, v); volume.material.setAmbientLight(Math.max(0, v)); }
+      }
       foam.setAmbientLight(v);
       // Une envMap explicite ne reprend pas scene.environmentIntensity.
       if (stage.materials.socle.envMap) stage.materials.socle.envMapIntensity = Math.max(0, v);
@@ -1121,25 +1236,29 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       image.reset();
     },
     setIceMelt(m) {
+      if (obj?.barContents?.cubes.length) { obj.barContents.setMelt(m); return; }
       if (!ice || m === ice.value) return;
       ice.setMelt(m);
       scheduler.invalidate();   // caustiques : la forme des glaçons a changé
       key.shadow.needsUpdate = true;
     },
-    hasIce: ice !== null,
+    hasIce: ice !== null || !!obj?.barContents?.cubes.length,
     canPrint: canMats?.pathTracerMaps ? { body: canMats.body, ...canMats.pathTracerMaps } : null,
     hasCapBrand: capBrand !== null,
     classicLayers() { return defaultLayers(); },
     quiet() {
+      if (glassInterior?.mode.value && !glassInterior.paused) return false;
       if (co2 > 0 && bubbles.mesh.visible) return false;
       if (foam.active || !wet.idle || stage.puddle.volume > 0) return false;
       if (image.currentFlags?.godrays) return false;
       // Décors animés : eau et salle (ondes, temps de TSL), bokeh (scintillement), décors à pas de simulation (floral…).
       if (decorSet?.update || opts.decor === 'eau' || opts.decor === 'salle' || opts.decor === 'bokeh') return false;
-      if (obj?.lettering || obj?.prism || obj?.lamp) return false;
+      if (obj?.lettering || obj?.prism || obj?.lamp || obj?.inflatable || obj?.barContents?.hasMovingPieces) return false;
       return true;
     },
     simulate(dt, camera, drawingHeight) {
+      glassInterior?.update(Math.max(dt, 0));
+      obj?.barContents?.update(dt, this.plinth.radius, this.plinth.groundY);
       const pxPerMetre = drawingHeight / (2 * Math.tan((camera.fov * Math.PI) / 360));
       bubbles.setView(camera.position, pxPerMetre);
       // Mousse détaillée : la lumière principale (direction, teinte, intensité relative à celle du décor).
@@ -1156,6 +1275,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       }
       if (obj?.prism?.update(camera, renderer.domElement.height)) key.shadow.needsUpdate = true;
       obj?.lamp?.update(Math.max(0, dt));
+      if (obj?.inflatable?.update(dt)) key.shadow.needsUpdate = true;
       if (dt <= 0) return;
       if (obj?.cake?.update(dt)) key.shadow.needsUpdate = true;
       if (obj?.lettering?.update(dt)) key.shadow.needsUpdate = true;
@@ -1179,9 +1299,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       // Miroir du support : capture du verre pour sa caméra, son rendu, puis la capture de la vue principale.
       // Les captures du verre suivent l'échelle de rendu de la scène (suréchantillonnage temporel).
       manager.setRenderScale(image.renderScale);
-      if (image.ready && mirror?.active) { manager.capture(sceneNow, mirror.camera(cam)); mirror.update(renderer, sceneNow, cam); }
+      if (image.ready && mirror?.active) { captureGlass(sceneNow, mirror.camera(cam)); mirror.update(renderer, sceneNow, cam); }
       else mirror?.update(renderer, sceneNow, cam);
-      manager.capture(sceneNow, cam);
+      captureGlass(sceneNow, cam);
       // Pipeline en recompilation (reconfiguration) : pas de rendu direct, dont les pipelines (cible du canevas, sans MRT)
       // ne sont plus compilés au chargement et se créeraient en synchrone ; la frame d'avant reste à l'écran.
       if (image.ready) image.render(); else image.reset();
@@ -1199,13 +1319,14 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       // d'image, elle reçoit de three r186 un WGSL aux déclarations dans un autre ordre que celui de compileAsync, même
       // avec sa cible et son MRT (PassNode.compileAsync), donc d'autres pipelines (mesuré) ; les siens se créent au
       // préchauffage.
+      await barCaptures?.compile(scene, camera);
       await manager.compileAsync(scene, camera);
       for (let k = 0; k < 3; k++) {
         scheduler.run();
         for (const rs of rectShadowList) rs.render(renderer, scene, camera);
-        if (mirror?.active) manager.capture(scene, mirror.camera(camera));
+        if (mirror?.active) captureGlass(scene, mirror.camera(camera));
         mirror?.update(renderer, scene, camera);
-        manager.capture(scene, camera);
+        captureGlass(scene, camera);
         image.render();
       }
       // « Prêt » quand le GPU a fini ces frames : les pipelines créés au préchauffage (ombres, caustiques, étages de
@@ -1219,8 +1340,10 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       FRUIT?.dispose();
       obj?.lettering?.dispose();
       obj?.cake?.dispose();
-      obj?.prism?.dispose();
+      if (obj?.prism) { obj.prism.dispose(); camera.layers.disable(AFTER_GLASS_LAYER); }
       obj?.lamp?.dispose();
+      glassInterior?.light.dispose();
+      obj?.inflatable?.dispose();
       shafts.dispose();
       decorSet?.dispose();
       ice?.dispose();
@@ -1232,6 +1355,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       placedCaustics?.dispose();
       caustics.dispose();
       manager.removeGroup(group);
+      barCaptures?.dispose();
       glass.dispose();
       eyewearEnvironment?.dispose();
       capMat.dispose();

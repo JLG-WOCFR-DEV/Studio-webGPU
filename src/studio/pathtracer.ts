@@ -339,7 +339,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
     };
 
     const glass = bs.glass, U = glass.glass, MED = U.medium, SC = U.scatter, D = glass.decalU;
-    const glassLook = (m: OpenPBR, roughness: number): void => {
+    const glassLook = (m: OpenPBR, roughness: number, material = glass): void => {
       m.baseColor = [1, 1, 1];
       m.transmissionWeight = 1;
       if (bs.object?.eyewear) {
@@ -348,12 +348,13 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
         m.baseMetalness = bs.object.eyewear.bronze ? 0 : .78;
         m.transmissionWeight = bs.object.eyewear.bronze ? U.transmission.value as number : .28;
       }
-      m.specularIor = glass.ior;
+      m.specularIor = material.ior;
       m.specularRoughness = roughness;
-      const absorb = (U.attenuationEnabled.value as number) > 0.5;
-      m.transmissionColor = absorb ? rgb(U.attenuationColor.value as Color) : [1, 1, 1];
-      m.transmissionDepth = absorb ? (U.attenuationDistance.value as number) : 0;
-      const disp = U.dispersion.value as number;
+      const optics = material.glass;
+      const absorb = (optics.attenuationEnabled.value as number) > 0.5;
+      m.transmissionColor = absorb ? rgb(optics.attenuationColor.value as Color) : [1, 1, 1];
+      m.transmissionDepth = absorb ? (optics.attenuationDistance.value as number) : 0;
+      const disp = optics.dispersion.value as number;
       m.transmissionDispersionScale = disp > 0 ? 1 : 0;
       m.transmissionDispersionAbbeNumber = disp > 0 ? Math.min(90, Math.max(10, 20 / disp)) : 20;
     };
@@ -438,6 +439,14 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
     });
 
     // Rôles des maillages de la scène.
+    const contents = bs.object?.barContents;
+    for (const volume of [contents?.drink, ...(contents?.cubes ?? [])]) {
+      if (volume) roles.set(volume.material, m => {
+        glassLook(m, volume.material.roughness, volume.material);
+        m.baseColor = rgb(volume.material.color);
+        m.transmissionWeight = volume.material.glass.transmission.value as number;
+      });
+    }
     scene.traverse((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh) return;
@@ -603,7 +612,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       if (s.normalMap) { m.normalMap = texOf(s.normalMap, false); m.normalScale = [s.normalScale.x, s.normalScale.y]; }
     };
     const convertMaterial = (src: Material): OpenPBR | null | undefined => {
-      if (skip.has(src)) return null;
+      if (src.userData.realtimeOnly || skip.has(src)) return null;
       const role = roles.get(src) ?? (src.userData.gltfScatter ? scatterRole(src) : null) ?? ((src as { isNodeMaterial?: boolean }).isNodeMaterial ? fromNode(src) : null);
       if (!role) return undefined;   // matériau three classique (objets GLB) : conversion de mutracer
       let m = converted.get(src);
@@ -624,7 +633,7 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       }
       return m;
     };
-    const convertLight = (l: Light): null | undefined => (l === spot ? null : undefined);
+    const convertLight = (l: Light): null | undefined => (l === spot || l === bs.glassInterior?.light ? null : undefined);
     const tick = (): void => {
       updateLiquid();
       updateInk();

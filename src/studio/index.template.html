@@ -24,7 +24,6 @@
   @font-face { font-family: "IBM Plex Mono"; font-style: normal; font-display: swap; font-weight: 400;
     src: url(ui-fonts/ibm-plex-mono-latin-ext-400-normal.woff2) format("woff2");
     unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
-#paint-cancel[hidden] { display:none; }
 </style>
 <style>
   /* Page Studio : la scène occupe tout le cadre, le panneau LIVE STUDIO est discret, en bas. */
@@ -438,6 +437,12 @@
   .side[hidden] { display: none; }
   .side h2 { margin: 0; font: 500 11px/1 var(--font-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
   .side .row2 { gap: 14px 16px; }
+  .softbox-plan { position: relative; align-self: center; width: min(100%, 154px); aspect-ratio: 1; margin: 4px auto; touch-action: none; cursor: crosshair;
+    background: linear-gradient(90deg, transparent 49.5%, var(--line) 50%, transparent 50.5%), linear-gradient(transparent 49.5%, var(--line) 50%, transparent 50.5%);
+    border: 1px solid var(--line); border-radius: 8px; }
+  .softbox-plan::before { content: ''; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 10px; height: 10px; background: var(--ink); border-radius: 50%; }
+  .softbox-marker { position: absolute; height: 5px; min-width: 3px; background: #ffd092; box-shadow: 0 0 5px #ffc76688; pointer-events: none; border-radius: 2px; }
+  #cedea-softbox[hidden] { display: none; }
 
   /* Choix en cartes et pastilles (tiroir Scène, ambiances) ; aria-pressed = choix en cours. */
   .pick-val { font: 400 11px/1 var(--font-ui); color: var(--ink); }
@@ -547,6 +552,10 @@
   .hold-hint { position: absolute; z-index: 3; left: 50%; top: calc(var(--hud-top) + 48px); transform: translateX(-50%); width: max-content;
                max-width: calc(100vw - 32px); margin: 0; padding: 7px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--line);
                backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font: 400 12px/1.4 var(--font-ui); color: var(--ink); pointer-events: none; }
+  #placed-cancel { position: absolute; z-index: 6; left: 50%; top: calc(var(--hud-top) + 60px); transform: translateX(-50%); width: max-content; max-width: 90vw; }
+  #paint-cancel[hidden], #placed-cancel[hidden] { display: none; }
+  .placing-light, .placing-light canvas { cursor: crosshair !important; }
+  #mist-settings, #placed-editor { display: grid; gap: 8px; }
   .hold-hint[hidden] { display: none; }
   .hold-hint kbd { padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; font: 500 11px/1.2 var(--font-mono); }
   @media (pointer: coarse) { .hold-hint { display: none !important; } }
@@ -556,12 +565,21 @@
   .unclean[hidden] { display: none; }
   .unclean.idle:not(:focus-visible) { opacity: 0; }
   .unclean:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  /* Réglages propres à l'objet : bouton de la barre du bas (pictogramme rouge), tiroir de gauche comme le choix de l'objet. */
+  .object-options-host { display: contents; }
+  .live-head .tune { display: inline-flex; align-items: center; gap: 6px; max-width: 230px; }
+  .live-head .tune[hidden] { display: none; }
+  .live-head .tune .ico { width: 14px; height: 14px; flex: none; color: var(--accent); }
+  .live-head .tune span { overflow: hidden; text-overflow: ellipsis; }
+  .ctls > [hidden] { display: none; }
+  /* Écran étroit : le tiroir occupe toute la largeur, au-dessus de l'objet ; il s'arrête à mi-hauteur pour que l'objet réglé reste visible. */
+  @media (max-width: 640px) { #object-options { max-height: min(44dvh, calc(100% - var(--opts-top, 16px) - 24px - var(--live-h, 96px) - env(safe-area-inset-bottom, 0px))); } }
+  #native-options:not([hidden]) { display: grid; gap: 14px; }
   .chk kbd { margin-left: 6px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 3px; font: 500 10px/1.2 var(--font-mono); opacity: .75; }
 </style>
 <!--IMPORTMAP-->
 <main id="viewport">
   <div id="canvas-host" aria-label="Bouteille givrée, vue 3D"></div>
-  <button class="btn" type="button" id="paint-cancel" style="position:absolute;z-index:6;left:50%;top:calc(var(--hud-top) + 60px);transform:translateX(-50%)" hidden>Peindre un reflet · Annuler</button>
   <div class="af" id="af" hidden></div>
   <p class="credit" id="credit" hidden></p>
   <svg class="l-overlay" id="l-overlay" aria-hidden="true" style="display: none"><polygon id="l-outline"></polygon></svg>
@@ -576,6 +594,7 @@
   <svg width="0" height="0" style="position: absolute" aria-hidden="true">
     <symbol id="i-bouteilles" viewBox="0 0 24 24"><path d="M10 2.5h4v3c0 1.2 2.5 2.6 2.5 5.5v10a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V11c0-2.9 2.5-4.3 2.5-5.5z"/><path d="M7.5 13h9M7.5 18h9"/></symbol>
     <symbol id="i-bieres" viewBox="0 0 24 24"><path d="M5.5 4h13L17 20.2a1 1 0 0 1-1 .8H8a1 1 0 0 1-1-.8z"/><path d="M6 8.5h12"/><path d="M10 12.5v4M13.5 11.5v2"/></symbol>
+    <symbol id="i-bar" viewBox="0 0 24 24"><path d="M3 4h18l-9 10zM12 14v6m-4 0h8M7 8h10"/></symbol>
     <symbol id="i-canettes" viewBox="0 0 24 24"><path d="M7 5.5C7 4.1 9.2 3 12 3s5 1.1 5 2.5v13c0 1.4-2.2 2.5-5 2.5s-5-1.1-5-2.5z"/><path d="M7 5.5C7 6.9 9.2 8 12 8s5-1.1 5-2.5M7 17c0 1.4 2.2 2.5 5 2.5s5-1.1 5-2.5"/></symbol>
     <symbol id="i-parfums" viewBox="0 0 24 24"><path d="M9.5 2.5h5v4h-5z"/><path d="M6 10a2.5 2.5 0 0 1 2.5-2.5h7A2.5 2.5 0 0 1 18 10v8.5a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 6 18.5z"/><path d="M9 11.5v6"/></symbol>
     <symbol id="i-lunettes" viewBox="0 0 24 24"><path d="M2 10l2-5h3M22 10l-2-5h-3M2 10h7v5a3.5 3.5 0 0 1-7 0zm13 0h7v5a3.5 3.5 0 0 1-7 0zM9 12q3-3 6 0"/></symbol>
@@ -597,10 +616,12 @@
     <button class="tool" id="cam-btn" type="button" aria-pressed="false" aria-expanded="false" aria-controls="cam-opts"
       title="Appareil photo : objectif réel simulé et mise au point au clic">
       <svg class="ico" aria-hidden="true"><use href="#i-appareil"/></svg><span class="sr">Appareil photo</span></button>
-    <button class="tool" id="scene-btn" type="button" aria-expanded="false" aria-controls="scene-opts" title="Scène : décor et plaque">
+    <button class="tool" id="scene-btn" type="button" aria-expanded="false" aria-controls="scene-opts" title="Scène · brume au sol, lumières et décor">
       <svg class="ico" aria-hidden="true"><use href="#i-scene"/></svg><span class="sr">Scène</span></button>
     <p class="view-hint" id="nav-note" role="status" hidden></p>
   </div>
+  <button class="btn" type="button" id="paint-cancel" style="position:absolute;z-index:6;left:50%;top:calc(var(--hud-top) + 60px);transform:translateX(-50%)" hidden>Peindre un reflet · Annuler</button>
+  <button class="btn" type="button" id="placed-cancel" hidden>Choisissez un point du plateau · Annuler</button>
   <div id="manipulate-help" class="handling" hidden>
     <button class="btn" id="manipulate-tilt" type="button" aria-pressed="false">Geste : soulever</button>
   </div>
@@ -629,11 +650,14 @@
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <section class="live" aria-label="Réglages en direct">
     <div class="live-head"><span class="rec" aria-hidden="true"></span><span class="live-title">LIVE STUDIO</span>
-      <button class="scene" id="more" type="button" aria-expanded="false" aria-controls="opts" title="Changer d’objet : catégorie, modèle, boisson">
+      <button class="scene" id="more" type="button" aria-expanded="false" aria-controls="opts" title="Changer d’objet : catégorie et modèle">
         <svg class="ico" aria-hidden="true"><use id="scene-ico" href="#i-bouteilles"/></svg>
         <span class="scene-cat" id="scene-cat">Bouteilles</span><span class="scene-name" id="scene-name"></span>
         <svg class="ico chev" aria-hidden="true"><use href="#i-chevron"/></svg></button>
       <span class="acts">
+        <!-- Réglages propres à l'objet (tiroir #object-options) : absent quand l'objet n'en a pas. -->
+        <button class="more tune" id="object-tools-btn" type="button" aria-expanded="false" aria-controls="object-options" hidden>
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h8m4 0h6M3 17h3m4 0h11"/><circle cx="13" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span id="object-options-summary">Réglages</span></button>
         <button class="more" id="type-pour" type="button" hidden>Verser</button>
         <button class="more" id="label-btn" type="button" aria-expanded="false" aria-controls="label-opts">Étiquette</button>
         <button class="more uncork" id="uncork-btn" type="button">Déboucher</button>
@@ -656,9 +680,15 @@
           <output id="v-drops" for="c-drops">×3.00</output></div>
         <input class="rng" id="c-drops" type="range" min="0.5" max="6" step="0.05" value="3">
       </div>
-      <div class="ctl" id="g-fill" style="display: none">
+      <!-- Curseurs propres à l'objet (liquide, glaçons) : dans la bande, pas dans un tiroir. -->
+      <div class="ctl" id="g-fill" hidden>
         <div class="ctl-top"><label for="c-fill">Remplissage</label><output id="v-fill" for="c-fill">—</output></div>
         <input class="rng" id="c-fill" type="range" min="0" max="1" step="0.01" value="0.7">
+      </div>
+      <div class="ctl" id="g-melt" hidden>
+        <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-melt" aria-label="Fonte au fil du temps"><label for="c-melt">Fonte des glaçons</label></span>
+          <output id="v-melt" for="c-melt">givrés</output></div>
+        <input class="rng" id="c-melt" type="range" min="0" max="1" step="0.01" value="0">
       </div>
       <!-- Copies des curseurs du tiroir Scène et du volet Lumière, synchronisées (main.ts, mirrorSlider). -->
       <div class="ctl" id="g-live-turn">
@@ -673,95 +703,174 @@
         <div class="ctl-top"><label for="c-live-backlight">Rétroéclairage</label><output id="v-live-backlight" for="c-live-backlight">1.00</output></div>
         <input class="rng" id="c-live-backlight" type="range" min="0" max="2" step="0.01" value="1">
       </div>
-      <div class="ctl" id="g-melt" style="display: none">
-        <div class="ctl-top"><span class="ctl-lead"><input class="sw" type="checkbox" id="t-melt" aria-label="Fonte au fil du temps"><label for="c-melt">Fonte des glaçons</label></span>
-          <output id="v-melt" for="c-melt">givrés</output></div>
-        <input class="rng" id="c-melt" type="range" min="0" max="1" step="0.01" value="0">
-      </div>
     </div>
   </section>
-  <!-- Tiroir de l'objet (bouton de la barre du bas) : les choix sont des cartes et des pastilles ; les <select> cachés gardent
-       l'état (tests, adresse). -->
-  <div class="opts" id="opts" hidden>
-    <div class="grp" id="prism-controls" hidden>
-      <h2>Prisme</h2>
-      <div class="chips" id="prism-glass" role="group" aria-label="Verre du prisme"></div>
-      <div class="ctl"><div class="ctl-top"><label for="prism-tilt">Inclinaison du faisceau</label><output id="prism-tilt-value" for="prism-tilt">33°</output></div>
-      <input class="rng" type="range" id="prism-tilt" min="-10" max="36" step="0.1" value="33"></div>
-      <div class="ctl"><div class="ctl-top"><label for="prism-turn">Orientation du prisme</label><output id="prism-turn-value" for="prism-turn">0°</output></div>
-      <input class="rng" type="range" id="prism-turn" min="-40" max="40" step="0.5" value="0"></div>
-      <div class="ctl"><div class="ctl-top"><label for="prism-haze">Brume</label><output id="prism-haze-value" for="prism-haze">30 %</output></div>
-      <input class="rng" type="range" id="prism-haze" min="0" max="100" step="1" value="30"></div>
-      <button class="btn" type="button" id="prism-minimum">Déviation minimale</button>
-      <p class="note" id="prism-readout" aria-live="polite"></p>
-      <p class="note">Glisser le prisme le fait tourner sur sa table.</p>
-    </div>
-    <div class="grp" id="lamp-controls" hidden>
-      <h2>Lampe à pétrole</h2>
-      <div class="ctl"><div class="ctl-top"><label for="lamp-smoke">Fumée</label><output id="lamp-smoke-value" for="lamp-smoke">100 %</output></div>
-      <input class="rng" type="range" id="lamp-smoke" min="0" max="400" step="5" value="100"></div>
-      <div class="ctl"><div class="ctl-top"><label for="lamp-flame">Flamme</label><output id="lamp-flame-value" for="lamp-flame">100 %</output></div>
-      <input class="rng" type="range" id="lamp-flame" min="0" max="200" step="5" value="100"></div>
-      <button class="btn" type="button" id="lamp-calm">Air au calme</button>
-      <p class="note">Fumée simulée en temps réel (fluide sur grille) ; mèche haute, la lampe fume.</p>
-    </div>
-    <div class="grp" id="type-controls" hidden>
-      <h2>Typographie liquide</h2>
-      <label>Inscription <input class="txt" id="type-word" type="text" maxlength="32" value="SILLAGE" /></label>
-      <label>Police variable <select class="txt" id="type-face"></select></label>
-      <div class="ctl"><div class="ctl-top"><label for="type-weight">Graisse</label><output id="type-value" for="type-weight">600</output></div>
-      <input class="rng" type="range" id="type-weight" min="200" max="700" step="1" value="600"></div>
-      <div class="chips" id="type-presets" role="group" aria-label="Préréglages du liquide">
-        <button type="button" data-viscosite="0" data-debit="10" aria-pressed="false">Pellicule fine</button>
-        <button type="button" data-viscosite="50" data-debit="50" aria-pressed="false">Sirop</button>
-        <button type="button" data-viscosite="100" data-debit="100" aria-pressed="false">Goudron</button>
-      </div>
-      <div class="ctl"><div class="ctl-top"><label for="type-viscosity">Viscosité</label><output id="type-viscosity-value" for="type-viscosity">50 %</output></div>
-      <input class="rng" type="range" id="type-viscosity" min="0" max="100" step="1" value="50"></div>
-      <div class="ctl"><div class="ctl-top"><label for="type-flow">Débit</label><output id="type-flow-value" for="type-flow">50 %</output></div>
-      <input class="rng" type="range" id="type-flow" min="0" max="100" step="1" value="50"></div>
-      <div class="grp" id="type-preset-actions" role="group" aria-labelledby="type-preset-target" hidden>
-        <p class="note" id="type-preset-target"></p>
-        <div class="row3">
-          <button class="btn" type="button" id="type-preset-rename" aria-expanded="false" aria-controls="type-preset-form">Renommer</button>
-          <button class="btn" type="button" id="type-preset-update">Mettre à jour</button>
-          <button class="btn" type="button" id="type-preset-delete" aria-expanded="false" aria-controls="type-preset-confirm">Supprimer</button>
-        </div>
-        <div class="grp" id="type-preset-confirm" role="group" aria-labelledby="type-preset-confirm-label" hidden>
-          <p class="note" id="type-preset-confirm-label"></p>
-          <div class="row2">
-            <button class="btn" type="button" id="type-preset-delete-yes">Confirmer la suppression</button>
-            <button class="btn" type="button" id="type-preset-delete-no">Annuler</button>
+  <!-- Réglages propres à l'objet (bouton « Réglages » de la barre du bas) : même tiroir de gauche que le choix de l'objet. -->
+  <div class="object-options-host">
+    <div class="opts" id="object-options" role="region" aria-labelledby="object-tools-btn" hidden>
+      <div id="native-options">
+        <div class="grp" id="glass-interior" data-summary="Intérieur du verre" hidden>
+          <label for="interior-mode">Intérieur du verre</label>
+          <select class="txt" id="interior-mode">
+            <option value="clair">Clair</option><option value="neon">Néon sous pression</option><option value="brume">Brume à remuer</option><option value="aurore">Aurore boréale</option>
+          </select>
+          <div class="grp" id="interior-settings" hidden>
+            <label class="decor-color">Teinte du contenu <input class="clr" id="interior-color" type="color"></label>
+            <div class="ctl">
+              <div class="ctl-top"><label for="interior-spill">Lumière sur le décor</label><output id="interior-spill-value" for="interior-spill"></output></div>
+              <input class="rng" id="interior-spill" type="range" min="0" max="200" value="100">
+            </div>
+            <div class="ctl">
+              <div class="ctl-top"><label for="interior-density">Densité du contenu</label><output id="interior-density-value" for="interior-density"></output></div>
+              <input class="rng" id="interior-density" type="range" min="20" max="200" value="100">
+            </div>
           </div>
+          <div class="ctl" id="interior-pressure-row" hidden>
+            <div class="ctl-top"><label for="interior-pressure">Pression du néon</label><output id="interior-pressure-value" for="interior-pressure"></output></div>
+            <input class="rng" id="interior-pressure" type="range" min="0" max="100" step="1" value="35">
+          </div>
+          <label class="chk" id="interior-pause-row" hidden><input class="sw" type="checkbox" id="interior-pause">Figer l’animation</label>
+          <p class="note" id="interior-gesture" hidden>Balayez le verre du doigt ou survolez-le avec la souris pour remuer la brume.</p>
+          <p class="note" id="interior-renderer" hidden>Les intérieurs animés sont disponibles en rendu temps réel.</p>
         </div>
-      </div>
-      <button class="btn" type="button" id="type-save-preset" aria-expanded="false" aria-controls="type-preset-form">Enregistrer comme préréglage</button>
-      <form class="grp" id="type-preset-form" hidden>
-        <label>Nom du préréglage <input class="txt" id="type-preset-name" type="text" maxlength="48" required></label>
-        <div class="row2">
-          <button class="btn" type="submit" id="type-preset-submit">Enregistrer</button>
-          <button class="btn" type="button" id="type-preset-cancel">Annuler</button>
+        <div class="grp" id="loupe-controls" data-summary="Déplacement et rotation" hidden>
+          <h2>Loupe</h2>
+          <label for="loupe-gesture">Geste sur le verre ou le manche</label>
+          <select class="txt" id="loupe-gesture">
+            <option value="move">Déplacer dans le plan de l’écran</option>
+            <option value="depth">Rapprocher ou éloigner</option>
+            <option value="rotate">Pivoter dans toutes les directions</option>
+            <option value="roll">Tourner dans le plan de l’écran</option>
+          </select>
+          <p class="note">Glissez sur la loupe. À la souris, Maj fait pivoter et Alt règle la profondeur.</p>
+          <button class="btn" type="button" id="loupe-reset">Réaligner sur le soleil</button>
         </div>
-      </form>
-      <div class="row2">
-        <button class="btn" type="button" id="type-preset-export">Exporter JSON</button>
-        <label class="btn file">Importer JSON<input type="file" id="type-preset-import" accept="application/json,.json"></label>
+        <div class="grp" id="prism-controls" data-summary="Verre et faisceau" hidden>
+          <h2>Prisme</h2>
+          <div class="chips" id="prism-glass" role="group" aria-label="Verre du prisme"></div>
+          <label for="prism-source">Source lumineuse</label>
+          <select class="txt" id="prism-source">
+            <option value="blanc">Lumière blanche continue</option>
+            <option value="raies">Trois raies · bleu, vert, rouge</option>
+            <option value="laser">Laser monochromatique</option>
+          </select>
+          <div class="ctl" id="prism-laser-controls" hidden><div class="ctl-top"><label for="prism-wavelength">Longueur d’onde</label><output id="prism-wavelength-value" for="prism-wavelength">532 nm</output></div>
+          <input class="rng" type="range" id="prism-wavelength" min="420" max="680" step="1" value="532"></div>
+          <div class="ctl"><div class="ctl-top"><label for="prism-width">Largeur du faisceau</label><output id="prism-width-value" for="prism-width">100 %</output></div>
+          <input class="rng" type="range" id="prism-width" min="25" max="200" step="1" value="100"></div>
+          <div class="ctl"><div class="ctl-top"><label for="prism-power">Puissance de la lampe</label><output id="prism-power-value" for="prism-power">100 %</output></div>
+          <input class="rng" type="range" id="prism-power" min="0" max="300" step="1" value="100"></div>
+          <div class="ctl"><div class="ctl-top"><label for="prism-spot">Luminosité de la projection</label><output id="prism-spot-value" for="prism-spot">100 %</output></div>
+          <input class="rng" type="range" id="prism-spot" min="0" max="300" step="1" value="100"></div>
+          <div class="ctl"><div class="ctl-top"><label for="prism-tilt">Inclinaison du faisceau</label><output id="prism-tilt-value" for="prism-tilt">33°</output></div>
+          <input class="rng" type="range" id="prism-tilt" min="-10" max="36" step="0.1" value="33"></div>
+          <div class="ctl"><div class="ctl-top"><label for="prism-turn">Orientation du prisme</label><output id="prism-turn-value" for="prism-turn">0°</output></div>
+          <input class="rng" type="range" id="prism-turn" min="-40" max="40" step="0.5" value="0"></div>
+          <div class="ctl"><div class="ctl-top"><label for="prism-haze">Brume</label><output id="prism-haze-value" for="prism-haze">30 %</output></div>
+          <input class="rng" type="range" id="prism-haze" min="0" max="100" step="1" value="30"></div>
+          <button class="btn" type="button" id="prism-minimum">Déviation minimale</button>
+          <button class="btn" type="button" id="prism-reset">Rétablir le prisme</button>
+          <p class="note" id="prism-readout" aria-live="polite"></p>
+          <p class="note">Glisser le prisme le fait tourner sur sa table.</p>
+        </div>
+        <div class="grp" id="balloon-controls" data-summary="Air et manipulation" hidden>
+          <h2>Ballon gonflable</h2>
+          <button class="btn" type="button" id="balloon-vent">Relâcher l’air</button>
+          <p class="note">Appuyez sur le ballon pour creuser le vinyle. Gardez le contact et glissez pour tirer dessus.</p>
+        </div>
+        <div class="grp" id="lamp-controls" data-summary="Flamme et fumée" hidden>
+          <h2>Lampe à pétrole</h2>
+          <div class="ctl"><div class="ctl-top"><label for="lamp-smoke">Fumée</label><output id="lamp-smoke-value" for="lamp-smoke">100 %</output></div>
+          <input class="rng" type="range" id="lamp-smoke" min="0" max="400" step="5" value="100"></div>
+          <div class="ctl"><div class="ctl-top"><label for="lamp-flame">Flamme</label><output id="lamp-flame-value" for="lamp-flame">100 %</output></div>
+          <input class="rng" type="range" id="lamp-flame" min="0" max="200" step="5" value="100"></div>
+          <button class="btn" type="button" id="lamp-calm">Air au calme</button>
+          <p class="note">Fumée simulée en temps réel (fluide sur grille) ; mèche haute, la lampe fume.</p>
+        </div>
+        <div class="grp" id="type-controls" data-summary="Texte et liquide" hidden>
+          <h2>Typographie liquide</h2>
+          <label>Inscription <input class="txt" id="type-word" type="text" maxlength="32" value="SILLAGE" /></label>
+          <label>Police variable <select class="txt" id="type-face"></select></label>
+          <div class="ctl"><div class="ctl-top"><label for="type-weight">Graisse</label><output id="type-value" for="type-weight">600</output></div>
+          <input class="rng" type="range" id="type-weight" min="200" max="700" step="1" value="600"></div>
+          <div class="chips" id="type-presets" role="group" aria-label="Préréglages du liquide">
+            <button type="button" data-viscosite="0" data-debit="10" aria-pressed="false">Pellicule fine</button>
+            <button type="button" data-viscosite="50" data-debit="50" aria-pressed="false">Sirop</button>
+            <button type="button" data-viscosite="100" data-debit="100" aria-pressed="false">Goudron</button>
+          </div>
+          <div class="ctl"><div class="ctl-top"><label for="type-viscosity">Viscosité</label><output id="type-viscosity-value" for="type-viscosity">50 %</output></div>
+          <input class="rng" type="range" id="type-viscosity" min="0" max="100" step="1" value="50"></div>
+          <div class="ctl"><div class="ctl-top"><label for="type-flow">Débit</label><output id="type-flow-value" for="type-flow">50 %</output></div>
+          <input class="rng" type="range" id="type-flow" min="0" max="100" step="1" value="50"></div>
+          <div class="grp" id="type-preset-actions" role="group" aria-labelledby="type-preset-target" hidden>
+            <p class="note" id="type-preset-target"></p>
+            <div class="row3">
+              <button class="btn" type="button" id="type-preset-rename" aria-expanded="false" aria-controls="type-preset-form">Renommer</button>
+              <button class="btn" type="button" id="type-preset-update">Mettre à jour</button>
+              <button class="btn" type="button" id="type-preset-delete" aria-expanded="false" aria-controls="type-preset-confirm">Supprimer</button>
+            </div>
+            <div class="grp" id="type-preset-confirm" role="group" aria-labelledby="type-preset-confirm-label" hidden>
+              <p class="note" id="type-preset-confirm-label"></p>
+              <div class="row2">
+                <button class="btn" type="button" id="type-preset-delete-yes">Confirmer la suppression</button>
+                <button class="btn" type="button" id="type-preset-delete-no">Annuler</button>
+              </div>
+            </div>
+          </div>
+          <button class="btn" type="button" id="type-save-preset" aria-expanded="false" aria-controls="type-preset-form">Enregistrer comme préréglage</button>
+          <form class="grp" id="type-preset-form" hidden>
+            <label>Nom du préréglage <input class="txt" id="type-preset-name" type="text" maxlength="48" required></label>
+            <div class="row2">
+              <button class="btn" type="submit" id="type-preset-submit">Enregistrer</button>
+              <button class="btn" type="button" id="type-preset-cancel">Annuler</button>
+            </div>
+          </form>
+          <div class="row2">
+            <button class="btn" type="button" id="type-preset-export">Exporter JSON</button>
+            <label class="btn file">Importer JSON<input type="file" id="type-preset-import" accept="application/json,.json"></label>
+          </div>
+          <p class="note" id="type-preset-status" role="status" hidden></p>
+          <p class="note" id="type-preset-error" role="alert" hidden></p>
+          <button class="btn" type="button" id="type-clear">Nettoyer les lettres et la base</button>
+          <p class="note">Maintenez une lettre pour verser et glissez pour déplacer le jet. Le bouton Verser parcourt toute l’inscription.</p>
+          <p class="note" id="type-status" role="status" hidden></p>
+        </div>
+        <div class="grp" id="g-fruit" data-summary="Matière et gestes" hidden>
+          <div class="l-head"><h2>Diffusion sous la surface</h2><input class="sw" id="c-fruit-enabled" type="checkbox" checked aria-label="Activer la diffusion sous la surface"></div>
+          <div class="ctl"><div class="ctl-top"><label for="c-fruit-diffusion">Rayon de diffusion</label><output id="v-fruit-diffusion" for="c-fruit-diffusion">1,00 ×</output></div>
+            <input class="rng" id="c-fruit-diffusion" type="range" min="0" max="3" step="0.01" value="1" aria-describedby="fruit-note"></div>
+          <div class="ctl"><div class="ctl-top"><label for="c-fruit-translucency">Translucidité</label><output id="v-fruit-translucency" for="c-fruit-translucency">1,00 ×</output></div>
+            <input class="rng" id="c-fruit-translucency" type="range" min="0" max="3" step="0.01" value="1"></div>
+          <div class="ctl"><div class="ctl-top"><label for="c-fruit-backlight">Contre-jour</label><output id="v-fruit-backlight" for="c-fruit-backlight">3,2</output></div>
+            <input class="rng" id="c-fruit-backlight" type="range" min="0" max="8" step="0.1" value="3.2"></div>
+          <div class="ctl"><div class="ctl-top"><label for="c-fruit-backAzimuth">Direction du contre-jour</label><output id="v-fruit-backAzimuth" for="c-fruit-backAzimuth">160°</output></div>
+            <input class="rng" id="c-fruit-backAzimuth" type="range" min="-180" max="180" step="1" value="160"></div>
+          <div id="fruit-soft" hidden>
+            <div class="l-head"><h2>Fruits mous</h2><input class="sw" id="c-fruit-soft" type="checkbox" checked aria-label="Rendre les fruits entiers mous sous le pointeur" aria-describedby="fruit-soft-note"></div>
+            <div class="l-head"><span>Enfoncer</span><input class="sw" id="c-fruit-press" type="checkbox" checked aria-label="Enfoncer un fruit en maintenant l’appui"></div>
+            <div class="l-head"><span>Porter et lâcher</span><input class="sw" id="c-fruit-carry" type="checkbox" checked aria-label="Porter un fruit en glissant, le lâcher en relâchant"></div>
+            <p class="note" id="fruit-soft-note">Appuyez sur un fruit entier et maintenez : il s’enfonce sous le pointeur, puis reprend sa forme. Glissez pour le porter, relâchez pour le laisser tomber. Décochez un geste pour ne garder que l’autre ; décochez « Fruits mous » pour que le pointeur ne fasse que tourner la vue.</p>
+          </div>
+          <div id="fruit-peel" hidden>
+            <div class="l-head"><h2>Éplucher</h2><input class="sw" id="c-fruit-peel" type="checkbox" checked aria-label="Éplucher l’agrume et détacher ses quartiers au pointeur" aria-describedby="fruit-peel-note"></div>
+            <p class="note" id="fruit-peel-note">Saisissez l’écorce et glissez : le morceau se décolle, puis se détache et tombe quand vous relâchez. Une fois découvert, un quartier se tire de la même façon. Les morceaux tombés se reprennent. Décochez la case pour que le pointeur ne fasse que tourner la vue.</p>
+          </div>
+          <p class="note" id="fruit-note">La lumière entre dans le fruit, s’y diffuse et ressort plus loin. Décochez la case pour comparer avec une peau opaque. Réglages conservés dans l’adresse.</p>
+        </div>
+        <div class="grp" id="cedea-softbox" data-summary="Boîte à lumière" hidden>
+          <h2>Boîte à lumière gauche</h2>
+          <p class="note">Vue de dessus. Glissez la source autour du flacon ou réglez X et Z au clavier.</p>
+          <div class="softbox-plan" aria-hidden="true"><span class="softbox-marker"></span></div>
+          <div class="row2 softbox-controls"></div>
+          <div class="chips"><button type="button">Rétablir la source</button></div>
+        </div>
+        <div class="grp" id="cake-controls" data-summary="Translucidité" hidden>
+          <div class="l-head"><label for="cake-scattering">Diffusion sous la surface</label><input class="sw" type="checkbox" id="cake-scattering" checked></div>
+          <p class="note" id="cake-gesture">Touchez le dessert pour le faire frémir.</p>
+        </div>
+        <div class="grp" id="g-drink" data-summary="Boisson"><h2 id="h-drink">Boisson (débouchage)</h2><div class="chips" id="p-drink" role="group" aria-labelledby="h-drink"></div><select id="o-drink" hidden></select></div>
+        <div class="grp" id="g-brand" data-summary="Bouchon" hidden><h2><label for="o-brand">Marque (bouchon)</label></h2><input class="txt" id="o-brand" type="text" maxlength="24" spellcheck="false" autocomplete="off"></div>
       </div>
-      <p class="note" id="type-preset-status" role="status" hidden></p>
-      <p class="note" id="type-preset-error" role="alert" hidden></p>
-      <button class="btn" type="button" id="type-clear">Nettoyer les lettres et la base</button>
-      <p class="note">Maintenez une lettre pour verser et glissez pour déplacer le jet. Le bouton Verser parcourt toute l’inscription.</p>
-      <p class="note" id="type-status" role="status" hidden></p>
-    </div>
-    <div class="grp">
-      <h2>Objets et finitions</h2>
-      <div class="row2">
-        <label class="btn file">Importer un GLB<input type="file" id="asset-file" accept=".glb,model/gltf-binary"></label>
-        <select class="txt" id="asset-sample" aria-label="Ouvrir un objet exemple"><option value="">Objets exemples…</option></select>
-      </div>
-      <label id="asset-library-field" hidden>Objets sauvegardés
-        <select class="txt" id="asset-library"><option value="">Choisir un objet…</option></select>
-      </label>
       <div id="asset-options" hidden>
         <div class="l-head"><strong id="asset-name"></strong><button class="btn" type="button" id="asset-close">Revenir au modèle</button></div>
         <label id="asset-gltf-variant-field" hidden>Variante du fichier <select class="txt" id="asset-gltf-variant"></select></label>
@@ -821,17 +930,25 @@
         <div id="asset-card" class="holo-panel" hidden></div>
         <button class="btn" type="button" id="asset-save" hidden>Enregistrer l’objet</button>
       </div>
+    </div>
+  </div>
+  <!-- Tiroir de l'objet (bouton de la barre du bas) : les choix sont des cartes et des pastilles ; les <select> cachés gardent
+       l'état (tests, adresse). -->
+  <div class="opts" id="opts" hidden>
+    <div class="grp">
+      <h2>Importer un objet</h2>
+      <div class="row2">
+        <label class="btn file">Importer un GLB<input type="file" id="asset-file" accept=".glb,model/gltf-binary"></label>
+        <select class="txt" id="asset-sample" aria-label="Ouvrir un objet exemple"><option value="">Objets exemples…</option></select>
+      </div>
+      <label id="asset-library-field" hidden>Objets sauvegardés
+        <select class="txt" id="asset-library"><option value="">Choisir un objet…</option></select>
+      </label>
       <p class="note" id="asset-status" role="status"></p>
     </div>
     <div class="grp"><h2 id="h-cat">Catégorie</h2><div class="cats" id="p-cat" role="group" aria-labelledby="h-cat"></div><select id="o-cat" hidden></select></div>
     <div class="grp"><div class="l-head"><h2 id="h-model">Modèle</h2><span class="pick-val" id="model-count"></span></div>
       <div class="cards" id="p-model" role="group" aria-labelledby="h-model"></div><select id="o-model" hidden></select></div>
-    <div class="grp" id="cake-controls" data-summary="Translucidité" hidden>
-      <div class="l-head"><label for="cake-scattering">Diffusion sous la surface</label><input class="sw" type="checkbox" id="cake-scattering" checked></div>
-      <p class="note" id="cake-gesture">Touchez le dessert pour le faire frémir.</p>
-    </div>
-    <div class="grp" id="g-drink"><h2 id="h-drink">Boisson (débouchage)</h2><div class="chips" id="p-drink" role="group" aria-labelledby="h-drink"></div><select id="o-drink" hidden></select></div>
-    <div class="grp" id="g-brand" hidden><h2><label for="o-brand">Marque (bouchon)</label></h2><input class="txt" id="o-brand" type="text" maxlength="24" spellcheck="false" autocomplete="off"></div>
     <div class="grp">
       <h2>Surface du verre</h2>
       <div class="row2">
@@ -843,6 +960,33 @@
   </div>
   <!-- Tiroir « Scène » (icône de la barre de vue) : environnement de l'objet, décor et plaque du socle. -->
   <div class="opts" id="scene-opts" hidden>
+    <div class="grp">
+      <div class="l-head"><h2><label for="mist-on">Brume au sol</label></h2><input class="sw" type="checkbox" id="mist-on"></div>
+      <div id="mist-settings" hidden>
+        <div class="ctl"><div class="ctl-top"><label for="mist-density">Densité</label><output id="mist-density-value" for="mist-density"></output></div>
+          <input class="rng" id="mist-density" type="range" min="0" max="200" step="1" value="35"></div>
+        <div class="ctl"><div class="ctl-top"><label for="mist-height">Épaisseur</label><output id="mist-height-value" for="mist-height"></output></div>
+          <input class="rng" id="mist-height" type="range" min="3" max="45" step="1" value="10"></div>
+        <label class="l-head">Teinte de la brume <input class="clr" id="mist-tint" type="color" value="#c6d9e3"></label>
+        <p class="note">Brume animée en rendu temps réel.</p>
+      </div>
+    </div>
+    <div class="grp"><div class="l-head"><h2>Lumières à poser</h2><button class="btn" type="button" id="placed-add">Ajouter</button></div>
+      <div id="placed-editor" hidden>
+        <select class="txt" id="placed-select" aria-label="Lumière à régler"></select>
+        <div class="row2"><button class="btn" type="button" id="placed-move">Placer sur le plateau</button><button class="btn" type="button" id="placed-remove">Retirer</button></div>
+        <label class="l-head">Couleur <input class="clr" id="placed-color" type="color"></label>
+        <div class="ctl"><div class="ctl-top"><label for="placed-power">Intensité</label><output id="placed-power-value" for="placed-power"></output></div>
+          <input class="rng" id="placed-power" type="range" min="0" max="6" step="0.05" value="1.4"></div>
+        <div class="ctl"><div class="ctl-top"><label for="placed-y">Hauteur</label><output id="placed-y-value" for="placed-y"></output></div>
+          <input class="rng" id="placed-y" type="range" min="3" max="200" step="1" value="42"></div>
+        <div class="ctl"><div class="ctl-top"><label for="placed-x">Position X</label><output id="placed-x-value" for="placed-x"></output></div>
+          <input class="rng" id="placed-x" type="range" min="-200" max="200" step="1" value="0"></div>
+        <div class="ctl"><div class="ctl-top"><label for="placed-z">Position Z</label><output id="placed-z-value" for="placed-z"></output></div>
+          <input class="rng" id="placed-z" type="range" min="-200" max="200" step="1" value="0"></div>
+      </div>
+    </div>
+
     <div class="grp" id="g-textile" hidden>
       <div class="l-head"><h2 id="h-textile">Matière du tissu</h2><button class="btn" type="button" id="textile-reset" aria-label="Réinitialiser la matière du tissu">D’origine</button></div>
       <div class="ctl"><div class="ctl-top"><label for="c-textile-fineness">Finesse de la trame</label><output id="v-textile-fineness" for="c-textile-fineness">1,00 ×</output></div>
@@ -852,28 +996,6 @@
       <div class="ctl"><div class="ctl-top"><label for="c-textile-brightness">Brillance du tissu</label><output id="v-textile-brightness" for="c-textile-brightness">100 %</output></div>
         <input class="rng" id="c-textile-brightness" type="range" min="0" max="2" step="0.05" value="1"></div>
       <p class="note" id="textile-note">Une finesse plus élevée resserre la trame. Relief à zéro : fibres lisses. Brillance à zéro : finition mate. Réglages conservés dans l’adresse, séparément pour chaque tissu.</p>
-    </div>
-    <div class="grp" id="g-fruit" hidden>
-      <div class="l-head"><h2>Diffusion sous la surface</h2><input id="c-fruit-enabled" type="checkbox" checked aria-label="Activer la diffusion sous la surface"></div>
-      <div class="ctl"><div class="ctl-top"><label for="c-fruit-diffusion">Rayon de diffusion</label><output id="v-fruit-diffusion" for="c-fruit-diffusion">1,00 ×</output></div>
-        <input class="rng" id="c-fruit-diffusion" type="range" min="0" max="3" step="0.01" value="1" aria-describedby="fruit-note"></div>
-      <div class="ctl"><div class="ctl-top"><label for="c-fruit-translucency">Translucidité</label><output id="v-fruit-translucency" for="c-fruit-translucency">1,00 ×</output></div>
-        <input class="rng" id="c-fruit-translucency" type="range" min="0" max="3" step="0.01" value="1"></div>
-      <div class="ctl"><div class="ctl-top"><label for="c-fruit-backlight">Contre-jour</label><output id="v-fruit-backlight" for="c-fruit-backlight">3,2</output></div>
-        <input class="rng" id="c-fruit-backlight" type="range" min="0" max="8" step="0.1" value="3.2"></div>
-      <div class="ctl"><div class="ctl-top"><label for="c-fruit-backAzimuth">Direction du contre-jour</label><output id="v-fruit-backAzimuth" for="c-fruit-backAzimuth">160°</output></div>
-        <input class="rng" id="c-fruit-backAzimuth" type="range" min="-180" max="180" step="1" value="160"></div>
-      <div id="fruit-soft" hidden>
-        <div class="l-head"><h2>Fruits mous</h2><input id="c-fruit-soft" type="checkbox" checked aria-label="Rendre les fruits entiers mous sous le pointeur" aria-describedby="fruit-soft-note"></div>
-        <div class="l-head"><span>Enfoncer</span><input id="c-fruit-press" type="checkbox" checked aria-label="Enfoncer un fruit en maintenant l’appui"></div>
-        <div class="l-head"><span>Porter et lâcher</span><input id="c-fruit-carry" type="checkbox" checked aria-label="Porter un fruit en glissant, le lâcher en relâchant"></div>
-        <p class="note" id="fruit-soft-note">Appuyez sur un fruit entier et maintenez : il s’enfonce sous le pointeur, puis reprend sa forme. Glissez pour le porter, relâchez pour le laisser tomber. Décochez un geste pour ne garder que l’autre ; décochez « Fruits mous » pour que le pointeur ne fasse que tourner la vue.</p>
-      </div>
-      <div id="fruit-peel" hidden>
-        <div class="l-head"><h2>Éplucher</h2><input id="c-fruit-peel" type="checkbox" checked aria-label="Éplucher l’agrume et détacher ses quartiers au pointeur" aria-describedby="fruit-peel-note"></div>
-        <p class="note" id="fruit-peel-note">Saisissez l’écorce et glissez : le morceau se décolle, puis se détache et tombe quand vous relâchez. Une fois découvert, un quartier se tire de la même façon. Les morceaux tombés se reprennent. Décochez la case pour que le pointeur ne fasse que tourner la vue.</p>
-      </div>
-      <p class="note" id="fruit-note">La lumière entre dans le fruit, s’y diffuse et ressort plus loin. Décochez la case pour comparer avec une peau opaque. Réglages conservés dans l’adresse.</p>
     </div>
     <div class="grp" id="g-hall-water" hidden>
       <div class="l-head"><h2>Reflets de l’eau</h2><button class="btn" type="button" id="hall-water-reset" aria-label="Réinitialiser les reflets de l’eau">D’origine</button></div>
@@ -926,6 +1048,7 @@
       <label><input id="paint-flag" type="checkbox"> Drapeau noir sur la boîte à lumière</label>
       <button class="btn" type="button" id="paint-reset">Rétablir la boîte d’origine</button>
     </div>
+    <button class="btn" type="button" id="placed-shortcut">Lumières à poser…</button>
     <div class="grp"><h2 id="h-mood">Ambiances</h2><div class="chips" id="p-mood" role="group" aria-labelledby="h-mood"></div></div>
     <div class="grp">
       <div class="chips"><button id="lightmap-compare" type="button" aria-pressed="false">Activer les lightmaps</button></div>

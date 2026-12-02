@@ -11,7 +11,7 @@
 import {
   ACESFilmicToneMapping, AgXToneMapping, BufferGeometry, CineonToneMapping, ClampToEdgeWrapping, Color, DataTexture, DoubleSide, FrontSide, InstancedMesh,
   LinearToneMapping, Matrix4, Mesh, MeshPhysicalMaterial, NearestFilter, NoColorSpace, ReinhardToneMapping, RepeatWrapping, SRGBColorSpace, Scene, Texture,
-  Vector2, WebGPURenderer, type DirectionalLight, type Light, type Material, type Object3D, type Side, type ToneMapping,
+  Vector2, WebGPURenderer, RectAreaLight, type DirectionalLight, type Light, type Material, type Object3D, type Side, type ToneMapping,
 } from 'three/webgpu';
 import { timestampOptions } from '../render/gpuFrameTime.js';
 import { loadMutracer } from './loadMutracer.js';
@@ -132,6 +132,7 @@ function shallowGeometry(src: BufferGeometry): BufferGeometry {
 
 interface ProxyScene {
   scene: Scene;
+  leftBox: RectAreaLight | null;
   materials: { m: OpenPBR; out: MeshPhysicalMaterial }[];
   /** Copies des matériaux three vernis (objets GLB) : le reflet de leur base est corrigé sans toucher au temps réel. */
   clones: MeshPhysicalMaterial[];
@@ -257,7 +258,10 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
       const parts: string[] = [];
       scene.traverseVisible((o) => {
         const l = o as Light;
-        if (l.isLight && conversion.convertLight(l) !== null) parts.push(l.uuid, String(l.intensity), l.color.getHexString(), l.matrixWorld.elements.join());
+        if (l.isLight && conversion.convertLight(l) !== null) {
+          parts.push(l.uuid, String(l.intensity), l.color.getHexString());
+          if (l !== bs.stage.rectLights[0]) parts.push(l.matrixWorld.elements.join());
+        }
       });
       return parts.join('|');
     };
@@ -265,6 +269,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
     /** Scène de rendu : à plat, un MeshPhysicalMaterial par matériau de la conversion. */
     const buildProxy = (): ProxyScene => {
       const out = new Scene();
+      let leftBox: RectAreaLight | null = null;
       out.background = scene.background instanceof Color ? scene.background.clone() : new Color(0, 0, 0);
       const physical = new Map<Material, MeshPhysicalMaterial | null>();
       const materials: ProxyScene['materials'] = [];
@@ -301,6 +306,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
           out.add(copy);
           const srcTarget = (l as DirectionalLight).target;
           if (srcTarget && copy.target) { placeFrom(copy.target, srcTarget); out.add(copy.target); }
+          if (l === bs.stage.rectLights[0] && copy instanceof RectAreaLight) leftBox = copy;
           return;
         }
         const mesh = o as Mesh;
@@ -318,7 +324,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
         out.add(copy);
       });
       out.updateMatrixWorld(true);
-      return { scene: out, materials, clones, geometries: [...geometries.values()] };
+      return { scene: out, leftBox, materials, clones, geometries: [...geometries.values()] };
     };
 
     const cam = new PhysicalCamera();
@@ -373,6 +379,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
     const rebuild = (): void => {
       const old = proxy;
       proxy = buildProxy();
+      accum.t0 = 0; samples = 0;
       keyM = materialKey(proxy.materials); keyT = textureKey(proxy.materials);
       tracer.setScene(proxy.scene, cam);
       for (const g of old.geometries) g.dispose();
@@ -381,6 +388,7 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
     };
 
     const lastCam = new Matrix4().copy(camera.matrixWorld);
+    const lastBoxMatrix = bs.stage.rectLights[0]!.matrixWorld.clone();
     const lastSize = new Vector2();
     let lastAperture = cam.bokehSize, lastFocus = cam.focusDistance, lastFov = camera.fov;
     let raf = 0, lastT = performance.now();
@@ -415,6 +423,17 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
         }
 
         syncCamera();
+        // Déplacer le panneau de studio ne modifie ni les triangles ni le BVH.
+        const source = bs.stage.rectLights[0], panel = proxy.leftBox;
+        if (source && panel && (source.width !== panel.width || source.height !== panel.height || !source.matrixWorld.equals(lastBoxMatrix))) {
+          lastBoxMatrix.copy(source.matrixWorld);
+          panel.width = source.width; panel.height = source.height;
+          placeFrom(panel, source);
+          panel.updateMatrixWorld(true);
+          tracer.updateLights();
+          accum.t0 = 0; samples = 0;
+          setStatus('previewing');
+        }
         if (!lastCam.equals(camera.matrixWorld) || lastAperture !== cam.bokehSize || lastFocus !== cam.focusDistance || lastFov !== camera.fov) {
           lastCam.copy(camera.matrixWorld); lastAperture = cam.bokehSize; lastFocus = cam.focusDistance; lastFov = camera.fov;
           tracer.updateCamera();

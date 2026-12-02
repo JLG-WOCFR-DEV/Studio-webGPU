@@ -11,7 +11,7 @@ import {
 } from './surface.js';
 import { GlassLightingModel, type FoilDirect } from './GlassLightingModel.js';
 import { liquidCoordinate } from './liquidSurface.js';
-import { buildGlassBackdrop } from './transmissionNodes.js';
+import { buildGlassBackdrop, type BackdropInputs } from './transmissionNodes.js';
 import { octEncode } from './glassOptics.js';
 import { createGlassUniforms, GLASS_DEFAULTS, type GlassMedium, type GlassParams, type GlassUniforms } from './uniforms.js';
 
@@ -26,6 +26,9 @@ export interface GlassMaterialOptions {
   shared?: GlassUniforms;
   /** Interne : épaisseur effective (backsideThickness pour la passe arrière). */
   thicknessNode?: Node<'float'>;
+  /** A liquid with objects inside samples its clean capture at their submerged surface. */
+  stopAtInterior?: boolean;
+  interior?: BackdropInputs['interior'];
   side?: Side;
   /**
    * Interne : 'back' = matériau de la passe arrière. Il écrit la distance caméra → face arrière dans la
@@ -124,6 +127,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
   readonly farEnabled = uniform(0);
   readonly role: 'front' | 'back';
   private readonly thicknessInput: Node<'float'>;
+  private readonly stopAtInterior: boolean;
+  private readonly interior: BackdropInputs['interior'];
   private _samples: GlassSamples;
   private _mediumGraph = true;
   private _scatterGraph = true;
@@ -158,6 +163,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
     this.type = 'GlassMaterial';
     this.glass = options.shared ?? createGlassUniforms();
     this.thicknessInput = options.thicknessNode ?? this.glass.thickness;
+    this.stopAtInterior = options.stopAtInterior ?? false;
+    this.interior = options.interior;
     this.backdropTextureNode = texture(placeholderTexture());
     // Texture de remplacement DISTINCTE de celle du backdrop : deux TextureNode dont les valeurs ont le
     // même uuid fusionnent en un seul uniform à la construction du shader (getUniformHash = uuid), et le
@@ -520,6 +527,8 @@ export class GlassMaterial extends MeshPhysicalNodeMaterial {
       () => buildGlassBackdrop({
         u: this.glass,
         thicknessNode: this.thicknessInput,
+        stopAtInterior: this.stopAtInterior,
+        interior: this.interior,
         backdrop: this.backdropTextureNode,
         // Compensation TRAA : faces avant seulement (la passe arrière et la capture sont non décalées).
         jitterUV: this.role === 'front' ? this.glass.jitterUV : null,

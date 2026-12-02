@@ -100,8 +100,7 @@ export class LiquidDynamics {
   reset(fill: number): void {
     // Same smoothed quadrature as solveFill (upright, calm surface): at rest the solved level gives back `fill`, not the
     // next sample layer.
-    const band = this.fillBand;
-    this.initialVolume = this.volume = this.shape.cells.reduce((s, c) => s + c.weight * clamp((fill - c.p.y) / (2 * band) + 0.5, 0, 1), 0);
+    this.initialVolume = this.volume = this.uprightVolume(fill);
     this.fill = fill; this.flow = this.exitSpeed = 0; this.running = false; this.run = 0;
     this.normal.copy(UP); this.basisX.set(1, 0, 0); this.basisZ.set(0, 0, 1);
     this.slopes.set(0, 0); this.slopeVelocity.set(0, 0); this.amplitudes.set(0, 0, 0); this.waveVelocity.set(0, 0, 0);
@@ -119,8 +118,22 @@ export class LiquidDynamics {
   }
   /** Level imposed from outside (a gush of foam emptied part of the bottle): the books start again from it. */
   setLevel(fill: number): void {
-    const band = this.fillBand, volume = this.shape.cells.reduce((s, c) => s + c.weight * clamp((fill - c.p.y) / (2 * band) + 0.5, 0, 1), 0);
+    const volume = this.uprightVolume(fill);
     this.initialVolume += volume - this.volume; this.volume = volume; this.fill = fill;
+  }
+  private uprightVolume(height: number): number {
+    const band = this.fillBand;
+    return this.shape.cells.reduce((sum, cell) => sum + cell.weight * clamp((height - cell.p.y) / (2 * band) + 0.5, 0, 1), 0);
+  }
+  /** Height after setting a tilted glass upright with the remaining contents. */
+  uprightLevel(): number {
+    if (this.containedVolume <= 1e-12) return this.shape.bottom;
+    let lo = this.shape.bottom, hi = this.shape.top;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (this.uprightVolume(mid) < this.containedVolume) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
   }
   get containedVolume(): number { return this.volume + this.spray.reduce((s, p) => s + p.volume, 0); }
   get ledger() {
@@ -304,8 +317,11 @@ export class LiquidDynamics {
     angularVelocity: Vector3, angularAcceleration: Vector3, opened: boolean): void {
     this.inertia(dt, acceleration, angularVelocity, angularAcceleration, rotation);
     this.solveFill(); this.flow = this.exitSpeed = 0;
+    const previousVolume = this.volume, previousBreaks = this.breaks;
     this.interior(dt, pose, rotation, acceleration, linearVelocity, angularVelocity, angularAcceleration, opened);
-    this.breakCrest(dt); this.solveFill();
+    this.breakCrest(dt);
+    // Returning droplets change the volume; a breaking crest also changes the wave shape.
+    if (this.volume !== previousVolume || this.breaks !== previousBreaks) this.solveFill();
     this.airTime = Math.max(0, this.airTime - dt);
     if (!opened) { this.pressureHead = 0; this.airTime = 0; }
     if (opened && this.volume > 1e-12) {

@@ -129,5 +129,25 @@ try {
   const pill = await page.locator('#fps').innerText();
   ok(`compteur : ${pill.replace(/\s+/g, ' ')}`);
   await page.screenshot({ path: 'shots/interface-compteur.png', clip: { x: 760, y: 0, width: 520, height: 60 } });
+  // Les réglages de scène suivent la navigation. Sphère et cube partagent les mêmes intérieurs.
+  await page.goto(`http://localhost:${port}/dist/studio.html?objet=cube&interieur=neon&pression-neon=60&brume-sol=1&noloop`);
+  await page.waitForFunction(() => document.documentElement.dataset.ready === '1');
+  async function chooseObject(id) {
+    await page.click('#more');
+    await page.locator(`#p-model button[data-value="${id}"]`).click();
+    await page.waitForURL(url => url.searchParams.get('objet') === id);
+    await page.waitForFunction(() => document.documentElement.dataset.ready === '1');
+    return new URL(page.url()).searchParams;
+  }
+  assert.ok(await page.locator('.live #object-tools-btn').isVisible());
+  assert.equal((await chooseObject('boule')).get('interieur'), 'neon');
+  const prism = await chooseObject('prisme');
+  assert.equal(prism.has('interieur'), false);
+  assert.equal(prism.has('pression-neon'), false);
+  assert.equal(prism.get('brume-sol'), '1');
+  const cube = await chooseObject('cube');
+  assert.equal(cube.has('verre-prisme'), false);
+  assert.equal(cube.get('brume-sol'), '1');
+  ok('barre du bas et réglages partagés ou propres à chaque objet');
   assert.deepEqual(errors, [], 'aucune erreur');
 } finally { await browser.close(); }

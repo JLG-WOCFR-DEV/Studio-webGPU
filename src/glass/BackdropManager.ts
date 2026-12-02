@@ -5,7 +5,7 @@ import {
 } from 'three/webgpu';
 import { uniform, mrt, output, vec4, length, positionView, normalWorldGeometry } from 'three/tsl';
 import { GlassMaterial, GLASS_DEPTH_OUTPUT } from './GlassMaterial.js';
-import { BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER, GLASS_FAR_LAYER } from './layers.js';
+import { AFTER_GLASS_LAYER, BACKDROP_ONLY_LAYER, CLEAN_CAPTURE_LAYER, GLASS_FAR_LAYER } from './layers.js';
 import { glassOptics, octEncode } from './glassOptics.js';
 
 export interface GlassGroupOptions {
@@ -334,6 +334,7 @@ export class BackdropManager {
       this.ensureSizes();
       for (const g of groups) g.mesh.visible = false; // TOUS les verres, quel que soit le groupe
       camera.layers.enable(this.options.backdropOnlyLayer);
+      camera.layers.disable(AFTER_GLASS_LAYER);
       if (this.debugFailAfterMutation) throw new Error('erreur injectée (test de restauration)');
 
       // 1. Captures clean : une par clé utilisée par au moins un groupe visible.

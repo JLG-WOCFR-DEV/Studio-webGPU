@@ -131,6 +131,8 @@ export interface OilLampHost {
 }
 
 export class OilLamp {
+  /** Épaisseur de la paroi du verre dans les unités du Studio. */
+  readonly wallThickness = LAMP.wall * SCALE;
   readonly group = new Group();
   readonly light = new PointLight(new Color(1, 0.6, 0.28), 0, 0, 2);
   smoke: SmokeVolume | null = null;

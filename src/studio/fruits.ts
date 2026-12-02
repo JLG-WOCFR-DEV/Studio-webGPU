@@ -622,15 +622,24 @@ function vineLeaf(part: Part, stems: Part, rng: () => number, center: Vector3, R
  * Tranche d'agrume : deux faces coupées (carte des quartiers en projection plane) et l'écorce sur la tranche.
  * `facing` : normale de la face avant. Une tranche debout face au contre-jour est traversée sur toute son épaisseur.
  */
-function citrusSlice(face: Part, rind: Part, rng: () => number, center: Vector3, facing: Vector3, R: number, thick: number, zest: Color, segments: number): void {
+function citrusSlice(face: Part, rind: Part, rng: () => number, center: Vector3, facing: Vector3, R: number, thick: number, zest: Color, segments: number, rimNotch = false): void {
   const n = facing.clone().normalize();
   const a0 = Math.abs(n.y) < 0.9 ? new Vector3(0, 1, 0).cross(n).normalize() : new Vector3(1, 0, 0).cross(n).normalize();
   const b0 = new Vector3().crossVectors(n, a0);
   // Quartiers tournés au hasard dans le plan de la tranche.
-  const spin = rng() * TAU, a = a0.clone().multiplyScalar(Math.cos(spin)).addScaledVector(b0, Math.sin(spin));
+  const spin = rimNotch ? 0 : rng() * TAU;
+  const a = a0.clone().multiplyScalar(Math.cos(spin)).addScaledVector(b0, Math.sin(spin));
   const b = new Vector3().crossVectors(n, a);
   const [p1, p2] = [rng() * TAU, rng() * TAU];
   const outline = (ang: number): number => 1 + 0.012 * Math.sin(3 * ang + p1) + 0.008 * Math.sin(5 * ang + p2);
+  const edge = (ang: number): number => {
+    const r = R * outline(ang);
+    if (!rimNotch) return r;
+    // Slit centred on the lower edge so the slice straddles the glass wall.
+    const fromSlit = Math.abs(Math.atan2(Math.cos(ang), -Math.sin(ang)));
+    const cut = Math.max(0, Math.min(1, (0.19 - fromSlit) / 0.127));
+    return r + (16 * MM - r) * cut;
+  };
   const hash = rng();
   // Coupe : la pulpe de chaque quartier gonfle entre ses membranes (1 mm environ, un peu plus ou un peu moins d'un quartier
   // à l'autre), l'albédo reste à plat et le bord de l'écorce est chanfreiné : la face n'est plus un disque. Les reflets du
@@ -647,11 +656,15 @@ function citrusSlice(face: Part, rind: Part, rng: () => number, center: Vector3,
     const start = face.count;
     // Angle parcouru à l'envers pour la face avant : l'enroulement des triangles suit la normale (matière simple face).
     face.grid(120, 24, (u, v, out) => {
-      const ang = (side > 0 ? -u : u) * TAU, r = v * R * outline(ang);
-      out.copy(center).addScaledVector(a, r * Math.cos(ang)).addScaledVector(b, r * Math.sin(ang)).addScaledVector(n, side * (thick / 2 + relief(ang, v)));
+      const ang = (side > 0 ? -u : u) * TAU, outer = R * outline(ang), radius = edge(ang);
+      const r = v * radius;
+      const pulp = relief(ang, radius === outer ? v : r / outer);
+      const bevel = radius < outer ? Math.max(0, (v - 0.88) / 0.12) ** 2 : 0;
+      const height = pulp * (1 - bevel) - CITRUS_CHAMFER * bevel;
+      out.copy(center).addScaledVector(a, r * Math.cos(ang)).addScaledVector(b, r * Math.sin(ang)).addScaledVector(n, side * (thick / 2 + height));
     }, null, { hash, color: new Color(1, 1, 1), thickness: thick });
     for (let j = 0; j <= 24; j++) for (let i = 0; i <= 120; i++) {
-      const k = start + j * 121 + i, ang = (side > 0 ? -i : i) / 120 * TAU, r = (j / 24) * outline(ang);
+      const k = start + j * 121 + i, ang = (side > 0 ? -i : i) / 120 * TAU, r = (j / 24) * edge(ang) / R;
       face.tex[k * 2] = 0.5 + 0.5 * r * Math.cos(ang);
       face.tex[k * 2 + 1] = 0.5 + 0.5 * r * Math.sin(ang);
       // Normales de la grille (relief des quartiers) ; au centre, dégénérées : celle de la face.
@@ -662,7 +675,7 @@ function citrusSlice(face: Part, rind: Part, rng: () => number, center: Vector3,
   }
   // Écorce : bande sur le pourtour, légèrement bombée.
   rind.grid(120, 6, (u, v, out) => {
-    const ang = u * TAU, r = R * outline(ang) * (1 + 0.025 * Math.sin(Math.PI * v));
+    const ang = u * TAU, r = edge(ang) * (1 + 0.025 * Math.sin(Math.PI * v));
     out.copy(center).addScaledVector(a, r * Math.cos(ang)).addScaledVector(b, r * Math.sin(ang)).addScaledVector(n, (v - 0.5) * (thick - 2 * CITRUS_CHAMFER));
   }, center, { hash, color: zest, thickness: 2.5 * MM });
 }
@@ -1355,7 +1368,7 @@ function raspberryPores(m: SubsurfaceMaterial): void {
  * (les sacs de jus, plus clairs sur la carte, dépassent), coupe inégale de quelques millimètres, grain fin. Le film de
  * jus (vernis) suit ce relief en l'adoucissant et porte des gouttelettes d'un demi-millimètre qui accrochent les reflets.
  */
-function juiceFilm(m: SubsurfaceMaterial, height: Texture): void {
+function juiceFilm(m: MeshPhysicalNodeMaterial, height: Texture): void {
   const p = positionGeometry as T;
   // Carte de hauteur des vésicules (citrusTexture) : 0,25 mm du fond d'un quartier au sommet d'une vésicule.
   const sacs = (texture(height, uv()) as T).r;
@@ -1371,7 +1384,7 @@ function juiceFilm(m: SubsurfaceMaterial, height: Texture): void {
  * plus mats que le zeste lisse et brillant qui les entoure ; peau bosselée à l'échelle de quelques millimètres. Sous le
  * pixel, les pores se fondent (pas de fourmillement de loin).
  */
-function citrusPeel(m: SubsurfaceMaterial): void {
+function citrusPeel(m: MeshPhysicalNodeMaterial): void {
   const p = positionGeometry as T, q = p.mul(250 / 1.15) as T;
   const seen = smoothstep(1.5, 0.3, length(fwidth(q)));
   const pit = float(1).sub(smoothstep(0.06, 0.42, mx_worley_noise_float(q))).mul(seen) as T;
@@ -1380,6 +1393,41 @@ function citrusPeel(m: SubsurfaceMaterial): void {
   m.roughnessNode = mix(float(m.roughness), float(0.66), pit);
   const blotch = mx_noise_float(p.mul(38).add(11.7)).mul(0.06).add(1);
   m.colorNode = (materialColor as T).mul(float(1).sub(pit.mul(0.3))).mul(blotch) as Node<'vec3'>;
+}
+
+/** Reuse the fruit display's cut faces and zest in the cocktail lighting. */
+export function createCitrusGarnish(kind: 'lemon' | 'lime'): Group {
+  const lemon = kind === 'lemon';
+  const look = CITRUS[kind], seed = kind.length * 31 + 7;
+  const face = new Part(), rind = new Part();
+  const radius = (lemon ? 24 : 17) * MM, thickness = (lemon ? 6.5 : 6) * MM;
+  const zest = new Color(look.zest);
+  citrusSlice(face, rind, mulberry(seed), new Vector3(), new Vector3(0, 0, 1), radius, thickness, zest, look.segments, lemon);
+  const { map, height } = citrusTexture(look, seed);
+  const pulp = new MeshPhysicalNodeMaterial({ map, roughness: 0.18, clearcoat: 0.75, clearcoatRoughness: 0.12 });
+  juiceFilm(pulp, height);
+  pulp.emissiveNode = (texture(map, uv()) as T).rgb.mul(0.16);
+  const [r, g, b] = look.flesh;
+  const flesh = new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace);
+  pulp.userData.subsurfaceLook = (o: OpenPBR, tex: (t: Texture, srgb: boolean) => NonNullable<OpenPBR['map']>): void => {
+    o.map = tex(map, true);
+    o.subsurfaceWeight = 0.14;
+    o.subsurfaceColor = [flesh.r, flesh.g, flesh.b];
+    o.subsurfaceRadius = 0.5 * MM;
+  };
+  pulp.addEventListener('dispose', () => { map.dispose(); height.dispose(); });
+  const skin = new MeshPhysicalNodeMaterial({ color: zest, roughness: 0.34, clearcoat: 0.2 });
+  citrusPeel(skin);
+  skin.emissive.copy(zest).multiplyScalar(0.08);
+
+  const fruit = new Group();
+  fruit.name = lemon ? 'Tranche de citron' : 'Tranche de citron vert';
+  const cut = new Mesh(face.geometry(), pulp);
+  cut.name = 'Pulpe';
+  const peel = new Mesh(rind.geometry(), skin);
+  peel.name = 'Écorce';
+  fruit.add(cut, peel);
+  return fruit;
 }
 
 /**

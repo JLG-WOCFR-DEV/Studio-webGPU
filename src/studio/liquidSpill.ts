@@ -237,7 +237,7 @@ export class LiquidSpill {
   /** Absorption coefficient of the liquid (1/unit), from its colour after `liquidDistance`. */
   private sigma = uniform(new Vector3());
   private foamColor = uniform(new Color(1, 1, 1));
-  constructor(private scene: Scene, envMap: Texture | null = null) {
+  constructor(private scene: Scene, envMap: Texture | null = null, bodyColor?: Color) {
     // Water: F0 = 0.02 and refraction n = 1.33 (cosine of the refracted ray, whose path sets the absorption).
     const cosV = abs(dot(normalView, positionViewDirection)).max(1e-3);
     const fresnel = cosV.oneMinus().pow(5).mul(0.98).add(0.02);
@@ -250,6 +250,15 @@ export class LiquidSpill {
     jetFilter.colorNode = chord.mul(fresnel.oneMinus().pow(2)); filtering(jetFilter);
     const jetLit = new MeshPhysicalNodeMaterial({ roughness: 0.05, ior: 1.33 });
     jetLit.colorNode = chord.mul(GLOW); adding(jetLit);
+    // Coconut pulp scatters light over a few millimetres. A deep stream looks
+    // creamy while a very thin film still shows the wood beneath it.
+    const pulp = bodyColor ? uniform(bodyColor) : null;
+    if (pulp) {
+      const through = exp(attribute('thick', 'float').mul(2).mul(cosT).mul(-135));
+      jetFilter.colorNode = jetFilter.colorNode.mul(through);
+      jetLit.colorNode = mix(pulp, jetLit.colorNode, through);
+      jetLit.roughness = 0.22;
+    }
 
     // Pools: light crosses the film down to the support and back up to the eye.
     // spill: wetness of the support, film thickness, foam cover, fresh part; spillShape: seed, flatness (0 on the steep
@@ -297,6 +306,11 @@ export class LiquidSpill {
     filtering(poolFilter);
     const poolLit = new MeshPhysicalNodeMaterial({ ior: 1.33, envMap });
     poolLit.colorNode = this.foamColor.mul(mix(float(1), float(0.8), gaps)).mul(cream);
+    if (pulp) {
+      const through = exp(film.mul(float(1).div(cosT).add(1.5)).mul(-135));
+      poolFilter.colorNode = poolFilter.colorNode.mul(mix(float(1), through, mask));
+      poolLit.colorNode = poolLit.colorNode.add(pulp.mul(through.oneMinus()).mul(cream.oneMinus()));
+    }
     poolLit.roughnessNode = mix(float(0.02), float(0.62), foam);
     // Wet bubble caps: bump from their height (Mikkelsen, screen derivatives), varnish and sheen on the foam only.
     const height = caps.mul(foam).add(dome), dpdx = dFdx(positionView), dpdy = dFdy(positionView);

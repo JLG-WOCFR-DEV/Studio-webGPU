@@ -1,4 +1,4 @@
-import { mountLightPainter } from './lightPainter.js';
+import { mountSceneTools } from './sceneTools.js';
 import { advancedRendering, localRenderModes, changeRenderMode, takeRenderSnapshot } from '../render/render-mode.js';
 import { studioReflectionsFactory, studioReflectionsLimits } from '../render/scene-reflections.js';
 // Page Studio (C18) : la bouteille givrée en plein écran, un panneau « LIVE STUDIO » (givre, CO₂, rétroéclairage) et une
@@ -6,7 +6,7 @@ import { studioReflectionsFactory, studioReflectionsLimits } from '../render/sce
 // Temps simulé : la page avance sur `simT` (secondes simulées). En direct, simT suit le temps réel (dt borné) ; les
 // tests et la capture vidéo appellent `advance` (pas fixes, sans horloge murale), ce qui rend les résultats reproductibles.
 import {
-  WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, Raycaster, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type ToneMapping, MeshBasicNodeMaterial, type Object3D,
+  WebGPURenderer, Scene, PerspectiveCamera, Color, Vector2, Vector3, Quaternion, Raycaster, Plane, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, type ToneMapping, MeshBasicNodeMaterial, type Object3D,
 } from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
@@ -14,6 +14,8 @@ import {
 } from './assemble.js';
 import { BOTTLE_MODELS, createBottle, type BottleModel } from './bottle.js';
 import { CEDEA_LABELS, isCedea, isSparkling, prepareCedeaLogos } from './cedea.js';
+import { mountLightPainter } from './lightPainter.js';
+import { mountCedeaSoftbox } from './cedeaSoftbox.js';
 import { PLATES, plateLook, type PlateId } from './plates.js';
 import { prepareStagerTextile } from './stager-textiles.js';
 import { prepareSatin } from './satin.js';
@@ -40,6 +42,7 @@ import {
 import { LENSES } from '../render/lens.js';
 import { createFreeCamera, FREE_CAMERA_HELP } from '../render/freeCamera.js';
 import { STUDIO_OBJECTS, createStudioObject, type StudioObject, type StudioObjectId } from './objects.js';
+import { BAR_STRIP_LIGHTS } from './barware.js';
 import { FRUIT_DEFAULTS } from './fruits.js';
 import { createFruitSoftness, type FruitSoftness } from './fruitSoft.js';
 import { createFruitPeeling, type FruitPeeling } from './fruitPeel.js';
@@ -53,6 +56,7 @@ import { StudioLightmap, LIGHTMAP_QUALITY, type LightmapQuality } from './lightm
 import { mountImportedObjects } from './importedObjectControls.js';
 import { Polarizer } from '../render/polarizer.js';
 import { GpuFrameTime, timestampOptions } from '../render/gpuFrameTime.js';
+import { interiorColors, type InteriorMode } from './glassInterior.js';
 import { createPrismEnvironment, PRISM_BOXES } from './prismStudio.js';
 import { ImportedSkin } from './importedSkin.js';
 import { PRISM_DEFAULT_GLASS, PRISM_GLASSES, PRISM_HAZE, TILT_RANGE, minimumDeviationTilt, type PrismTrace } from './prismBeam.js';
@@ -224,7 +228,6 @@ if (decor === 'bokeh') scene.background = new Color('#020607');
 // ?ombres=haute : ombres et caustiques en haute définition (volet Graphismes) ; tailles des cartes fixées à la construction.
 const SHADOWS_HQ = qs.get('ombres') === 'haute';
 const decorSun = decorDef(decor).sun;
-const settings: StudioSettings = decorSun ? { ...base4, sun: { ...decorSun } } : base4;
 // ?objet=… : objet du lab à la place de la bouteille (catégorie « Objets du lab », src/studio/objects.ts).
 const qObject = qs.get('objet') as StudioObjectId | null;
 const DRAGON_URL = (document.querySelector('meta[name="dragon-url"]') as HTMLMetaElement | null)?.content ?? 'dragon.bin';
@@ -232,6 +235,11 @@ let object: StudioObject | null = null;
 if (qObject && STUDIO_OBJECTS.some((o) => o.id === qObject)) {
   try { object = await createStudioObject(qObject, DRAGON_URL); } catch (e) { console.warn(`Objet « ${qObject} » indisponible : ${(e as Error).message}`); }
 }
+const settings: StudioSettings = {
+  ...base4,
+  sun: decorSun ?? base4.sun,
+  envBoxes: object?.barContents && base4.envBoxes.length ? [...base4.envBoxes, ...BAR_STRIP_LIGHTS] : base4.envBoxes,
+};
 // Lampe à pétrole : fumée sur des grilles de moitié sur un GPU modeste (oilLamp.ts).
 if (object?.lamp) object.lamp.modest = gpuTier.tier === 'modeste';
 // ?reference=… : référence réelle (C23, src/studio/reference.ts ; fiches et photos dans assets/references/, hors dépôt) :
@@ -256,10 +264,11 @@ const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
 const skin = new ImportedSkin(renderer, bs.image, bs.key);
 // Construct before asynchronous panel setup: the existing pop-button timer can run during asset loading.
 const manipulation = new ObjectManipulation(bs, scene, camera, renderer.domElement, controls, suspend,
-  () => !object?.fruit && !object?.cake && !object?.lettering && !object?.prism && !pt.active && !exrBusy && !S.free && !S.camera && !!(document.getElementById('label-opts') as HTMLElement).hidden,
+  () => !object?.fruit && !object?.cake && !object?.lettering && !object?.prism && !object?.aim && !object?.inflatable && !pt.active && !exrBusy && !S.free && !S.camera && !!(document.getElementById('label-opts') as HTMLElement).hidden,
   () => setHandling(true));
 /** Fruits scannés mous sous le pointeur (src/studio/fruitSoft.ts) ; null hors des scènes qui en contiennent. */
 let fruitSoft: FruitSoftness | null = null;
+let loupeHeld = false;
 /** Agrume à éplucher (src/studio/fruitPeel.ts) ; null hors de sa scène. */
 let fruitPeel: FruitPeeling | null = null;
 /** Haut de l'objet au-dessus du socle, capot compris (tour de la chorégraphie). */
@@ -293,7 +302,8 @@ const DEFAULT_LENS = 'ef50';
  * Givre à l'ouverture : coupé (l'interrupteur de la bande le rétablit), sauf une bière, servie fraîche : buée et gouttes
  * dès l'ouverture ; ?c18 garde le givre de master (avant/après).
  */
-const FROST_DEFAULT = qs.has('c18') ? settings.frost : object?.id.startsWith('biere-') ? 0.4 : 0;
+const FROST_DEFAULT = object?.barContents ? 0.6 : qs.has('c18') || object?.id.startsWith('biere-') ? settings.frost : 0;
+const CO2_DEFAULT = object?.barContents?.bubbles ? 0.58 : settings.co2;
 /** Vitesse maximale du plateau tournant (tr/min), celle des curseurs `c-turn` et `c-live-turn` du gabarit. */
 const TURN_MAX = 10;
 /** Résolution de rendu : part de la résolution native (densité de l'écran bornée à 2). */
@@ -312,7 +322,7 @@ const S = {
     brightness: num('paillettes-brillance', BOKEH_DEFAULTS.brightness, 0, BOKEH_MAX.brightness),
   },
   raking: rakingFromURL,
-  frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', gpuTier.tier === 'modeste' ? 0 : 1, 0, 1), co2: num('co2', settings.co2, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
+  frost: num('givre', FROST_DEFAULT, 0, 1), res: num('res', gpuTier.tier === 'modeste' ? 0 : 1, 0, 1), co2: num('co2', CO2_DEFAULT, 0, 1), backlight: num('retro', settings.backlight, 0, 2),
   light: num('lum', object?.fruit ? 0.6 : 1, 0, 2), azimuth: num('dir', settings.sun.az, -180, 180), warmth: num('teinte', 0, -1, 1), ambient: num('amb', AMBIENT_DEFAULT, 0, 2),
   fog: qs.get('buee') !== '0',
   // Fruits : secs par défaut (les perles d'eau sont un choix de prise de vue).
@@ -373,7 +383,7 @@ const URL_KEYS: [string, () => string, string][] = [
   ['paillettes-flou', () => String(S.bokeh.blur), String(BOKEH_DEFAULTS.blur)],
   ['paillettes-brillance', () => String(S.bokeh.brightness), String(BOKEH_DEFAULTS.brightness)],
   ['eclairage', () => S.raking ? 'rasant' : '', ''],
-  ['givre', () => String(S.frost), String(FROST_DEFAULT)], ['res', () => String(S.res), gpuTier.tier === 'modeste' ? '0' : '1'], ['co2', () => String(S.co2), String(settings.co2)],
+  ['givre', () => String(S.frost), String(FROST_DEFAULT)], ['res', () => String(S.res), gpuTier.tier === 'modeste' ? '0' : '1'], ['co2', () => String(S.co2), String(CO2_DEFAULT)],
   ['retro', () => String(S.backlight), String(settings.backlight)], ['lum', () => String(S.light), '1'],
   ['dir', () => String(S.azimuth), String(settings.sun.az)], ['teinte', () => String(S.warmth), '0'], ['amb', () => String(S.ambient), String(AMBIENT_DEFAULT)],
   ['buee', () => (S.fog ? '1' : '0'), '1'], ['gouttes', () => (S.drops ? '1' : '0'), object?.fruit ? '0' : '1'],
@@ -414,6 +424,7 @@ function applyResolution(): void {
 applyResolution();
 bs.setBokehSettings(S.bokeh);
 bs.setCO2(S.co2);
+if (object?.barContents?.bubbles) bs.bubbles.update(3);
 bs.wet.params.scale = S.dropScale;
 bs.setIceMelt(S.melt);
 bs.setBacklight(S.backlight);
@@ -452,6 +463,8 @@ let inPopShot = false;
 
 /** Suspend la chorégraphie : orbite, molette, glisser d'un curseur. */
 function suspend(): void { suspendedUntil = simT + SUSPEND_S; }
+const hasCedeaSoftbox = !object && isCedea(bs.bottle.model);
+const editingSoftbox = (): boolean => hasCedeaSoftbox && !nativeOptions.hidden && !objectOptions.hidden;
 controls.addEventListener('start', suspend);
 
 /** Enveloppe de l'apparition du givre (0 → 1 en FROST_RAMP_S, lissée). */
@@ -535,9 +548,12 @@ function frostNow(dt: number): number {
 /** Un pas de temps simulé : givre, caméra, objectif, surface mouillée, flaque, bulles, mise au point. */
 function step(dt: number, liquidDt = dt): void {
   simT += dt;
+  sceneTools.tick(dt, S.ambient * 0.46 + S.light * 0.24);
+  // TAAU « mouvement net » : réglages du repos seulement si rien ne tourne ni n'est tenu sous la caméra (pipeline.ts).
+  bs.image.stillScene = S.turn === 0 && !manipulation.enabled && !clothDrag?.held && !loupeHeld && !bs.object?.inflatable?.held;
   // Tiroir de l'étiquette ouvert : la chorégraphie reste suspendue (la bouteille ne tourne pas sous le pointeur).
   // Caméra libre : de même, la chorégraphie ne reprend la main qu'au retour à l'orbite (premier pas : pose de départ).
-  if (!labelOpts.hidden || painter.active || (S.free && simT > 0) || manipulation.enabled || clothDrag?.held || compare.active) suspend();
+  if (!labelOpts.hidden || editingSoftbox() || painter.active || sceneTools.placingLight || (S.free && simT > 0) || manipulation.enabled || clothDrag?.held || loupeHeld || bs.object?.inflatable?.held || compare.active) suspend();
   if (popDueAt >= 0 && simT >= popDueAt) { popDueAt = -1; bs.pop(); }
   if (autoPopAt >= 0 && simT >= autoPopAt) { autoPopAt = -1; requestPop(); }
   const e = rampK(), frost = frostNow(dt);
@@ -552,6 +568,8 @@ function step(dt: number, liquidDt = dt): void {
   // Caméra libre : OrbitControls bornerait la distance et l'angle (sous la cible, la caméra sauterait).
   if (S.free) camera.lookAt(controls.target); else controls.update();
   applyLens(dt);
+  // La saisie et les projections écran peuvent précéder le prochain rendu.
+  camera.updateMatrixWorld();
   bs.simulate(dt, camera, renderer.domElement.height);
   manipulation.update(liquidDt);
   fruitSoft?.update(dt);
@@ -559,7 +577,7 @@ function step(dt: number, liquidDt = dt): void {
   if (manipulation.enabled) paintHandlingState();
   // Plateau tournant : objet et socle autour de l'axe vertical (vélocité par objet : flou de mouvement, TRAA). La
   // carte d'ombre suit ; caustiques et captures du verre suivent par leurs traqueurs. Arrêté pendant la manipulation.
-  if (S.turn > 0 && !manipulation.enabled && !bs.object?.cake?.gripping) {
+  if (S.turn > 0 && !manipulation.enabled && !loupeHeld && !bs.object?.cake?.gripping) {
     const da = (S.turn * 2 * Math.PI / 60) * dt;
     bs.root.rotation.y += da;
     bs.stage.socle.rotation.y += da;
@@ -630,7 +648,15 @@ function recork(): void {
 const popWarn = document.getElementById('pop-warn') as HTMLElement;
 const warnPop = (on: boolean): void => { popWarn.hidden = !on; popBtn.setAttribute('aria-expanded', String(on)); };
 popBtn.addEventListener('click', () => { warnPop(!!popWarn.hidden); if (!popWarn.hidden) (document.getElementById('pop-yes') as HTMLButtonElement).focus(); });
-document.getElementById('pop-yes')!.addEventListener('click', () => { warnPop(false); if (manipulation.enabled) setHandling(false); else recork(); });
+document.getElementById('pop-yes')!.addEventListener('click', () => {
+  warnPop(false);
+  if (manipulation.enabled) setHandling(false); else recork();
+  if (bs.object?.barContents) {
+    setFillFraction(1);
+    bs.object.barContents.resetPieces();
+    document.getElementById('c-fill')!.dispatchEvent(new Event('paint'));
+  }
+});
 document.getElementById('pop-no')!.addEventListener('click', () => { warnPop(false); popBtn.focus(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !popWarn.hidden) { warnPop(false); popBtn.focus(); } });
 document.addEventListener('pointerdown', (e) => { if (!popWarn.hidden && !popWarn.contains(e.target as Node) && !popBtn.contains(e.target as Node)) warnPop(false); });
@@ -848,6 +874,22 @@ const MODEL_LABELS: Record<BottleModel, string> = {
 };
 const more = document.getElementById('more') as HTMLButtonElement;
 const opts = document.getElementById('opts') as HTMLElement;
+const objectOptions = document.getElementById('object-options')!;
+const nativeOptions = document.getElementById('native-options')!;
+const objectToolsBtn = document.getElementById('object-tools-btn') as HTMLButtonElement;
+/** Bouton « Réglages » de la barre du bas : caché quand l'objet n'a aucun réglage propre. */
+const objectTools = objectToolsBtn;
+const assetStatus = document.getElementById('asset-status')!;
+const assetPicker = assetStatus.parentElement!;
+function refreshObjectTools(): void {
+  const available = Array.from(nativeOptions.querySelectorAll<HTMLElement>(':scope > [data-summary]:not([hidden])'));
+  const summary = nativeOptions.hidden ? 'Pièces et finitions' : available.map(el => el.dataset.summary).join(' · ');
+  objectTools.hidden = !summary;
+  // Un seul groupe : le bouton dit ce qu'il règle (« Flamme et fumée ») ; plusieurs : « Réglages », le détail en infobulle.
+  document.getElementById('object-options-summary')!.textContent = nativeOptions.hidden || available.length === 1 ? summary : 'Réglages';
+  objectToolsBtn.title = summary ? `Réglages de l’objet : ${summary.toLowerCase()}` : '';
+  if (!summary && !objectOptions.hidden) openDrawer(null);
+}
 const labelBtn = document.getElementById('label-btn') as HTMLButtonElement;
 const labelOpts = document.getElementById('label-opts') as HTMLElement;
 // Les tiroirs (volet de gauche) s'arrêtent au-dessus de la bande : sa hauteur réelle dépend de la largeur d'écran.
@@ -858,12 +900,12 @@ const camOpts = document.getElementById('cam-opts') as HTMLElement;
 const sceneBtn = document.getElementById('scene-btn') as HTMLButtonElement;
 const sceneOpts = document.getElementById('scene-opts') as HTMLElement;
 /**
- * Tiroirs à gauche : un seul ouvert à la fois, à la même place. Objet et Étiquette (barre du bas), Appareil photo et Scène
- * (barre de vue, en haut).
+ * Le sélecteur, les tiroirs de vue et les réglages propres à l’objet partagent la navigation au clavier.
  */
-const DRAWERS: [HTMLButtonElement, HTMLElement][] = [[more, opts], [labelBtn, labelOpts], [camBtn, camOpts], [sceneBtn, sceneOpts]];
+const DRAWERS: [HTMLButtonElement, HTMLElement][] = [[more, opts], [labelBtn, labelOpts], [camBtn, camOpts], [sceneBtn, sceneOpts], [objectToolsBtn, objectOptions]];
 /** Ouvre le tiroir `el` et ferme les autres (null : tous fermés). */
 function openDrawer(el: HTMLElement | null): void {
+  (el === objectOptions && nativeOptions.hidden ? objectOptions : assetPicker).append(assetStatus);
   for (const [b, d] of DRAWERS) { d.hidden = d !== el; b.setAttribute('aria-expanded', String(d === el)); }
 }
 for (const [btn, el] of DRAWERS) if (btn !== camBtn) btn.addEventListener('click', () => openDrawer(el.hidden ? el : null));
@@ -1383,14 +1425,14 @@ if (object?.lettering) {
   if (activePreset?.dataset.presetKey) managedPreset = activePreset;
   showPresetActions();
   pourButton.onclick = () => {
-    if (opts.hidden) openDrawer(null);
+    if (objectOptions.hidden) openDrawer(null);
     lettering.pour();
   };
   document.getElementById('type-clear')!.onclick = () => lettering.clear();
   await rebuildType();
 }
 const catSel = document.getElementById('o-cat') as HTMLSelectElement;
-const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['lunettes', 'Lunettes'], ['fruits', 'Fruits'], ['gateaux', 'Gâteaux'], ['objets', 'Objets du lab']] as const;
+const CATEGORIES = [['bouteilles', 'Bouteilles'], ['bieres', 'Bières'], ['bar', 'Whisky et cocktails'], ['canettes', 'Canettes'], ['parfums', 'Parfums'], ['lunettes', 'Lunettes'], ['fruits', 'Fruits'], ['gateaux', 'Gâteaux'], ['objets', 'Objets du lab']] as const;
 for (const [id, label] of CATEGORIES) catSel.add(new Option(label, id, false, id === category));
 const modelSel = document.getElementById('o-model') as HTMLSelectElement;
 if (bs.object) for (const o of STUDIO_OBJECTS.filter((x) => x.category === category)) modelSel.add(new Option(o.label, o.id, false, o.id === bs.object.id));
@@ -1408,6 +1450,14 @@ function reloadWith(objet: string | null, modele: string | null): void {
   const q = new URLSearchParams(location.search);
   if (objet) q.set('objet', objet); else q.delete('objet');
   if (modele) q.set('modele', modele);
+  if (objet !== 'cube' && objet !== 'boule') {
+    for (const key of ['interieur', 'interieur-fige', 'pression-neon', 'lumiere-orbe', 'densite-orbe']) q.delete(key);
+    for (const mode of Object.keys(interiorColors)) q.delete('couleur-' + mode);
+  }
+  if (objet !== 'prisme') {
+    for (const key of ['verre-prisme', 'source-prisme', 'inclinaison', 'orientation', 'brume', 'onde',
+      'largeur-faisceau', 'puissance-prisme', 'projection']) q.delete(key);
+  }
   if (modele && isCedea(modele)) { q.delete('boisson'); q.delete('co2'); }
   location.search = q.toString();
 }
@@ -1415,13 +1465,13 @@ catSel.addEventListener('change', () => reloadWith(STUDIO_OBJECTS.find((o) => o.
 modelSel.addEventListener('change', () => (bs.object ? reloadWith(modelSel.value, null) : reloadWith(null, modelSel.value)));
 if (bs.object) {
   // Objet ou verre à bière : ni débouchage, ni étiquette. CO₂ : seulement pour un contenu à bulles (bière).
-  if (!bs.object.medium?.bubbles) (document.getElementById('c-co2') as HTMLElement).closest<HTMLElement>('.ctl')!.style.display = 'none';
+  if (!bs.object.medium?.bubbles && !bs.object.barContents?.bubbles) (document.getElementById('c-co2') as HTMLElement).closest<HTMLElement>('.ctl')!.style.display = 'none';
   labelBtn.hidden = true;
 }
 // Remplissage : bouteilles, et objets à contenu liquide visible (bière, parfum).
-if (!bs.object || (manipulation.hasLiquid && (category === 'bieres' || category === 'parfums'))) (document.getElementById('g-fill') as HTMLElement).style.display = '';
+if (!bs.object || (manipulation.hasLiquid && (category === 'bieres' || category === 'parfums' || category === 'bar'))) document.getElementById('g-fill')!.hidden = false;
 // Glaçons (canette dans le bac) : curseur de fonte, à la place du CO₂.
-if (bs.hasIce) (document.getElementById('g-melt') as HTMLElement).style.display = '';
+if (bs.hasIce) document.getElementById('g-melt')!.hidden = false;
 // Givre et gouttes : sur ce qui sort du frigo (bouteilles, bières, canettes) et sur la peau des fruits. Un flacon de parfum
 // n'en sort pas : ni givre, ni gouttes, donc jamais d'eau à son pied. Objet du lab, lunettes : ni givre ni CO₂. La bande
 // ne montre que les curseurs qui agissent sur l'objet.
@@ -2468,6 +2518,39 @@ const mutracer = createPathTracer(ptContext);
 const threeGpu = createThreeGpuTracer(ptContext, mutracer.convertScene);
 /** Lancer de rayons choisi : le panneau, le badge et l'écran de chargement suivent ce moteur. */
 let pt: PathTracer = mutracer;
+const renderSleep = new RenderSleep(qs.get('veille') !== '0');
+const painter = mountLightPainter({
+  viewport: host, root: bs.root, stage: bs.stage, camera,
+  ndc: (x, y) => bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y),
+  panel: showLight, notice: toast,
+  available: () => !pt.active && !exrBusy && !S.free && !S.camera && bs.root.visible,
+  changed() {
+    const pos = bs.stage.rectLights[0]!.position;
+    bs.bubbles.setLightDirection({ x: pos.x, y: pos.y - bs.stage.socleTop, z: pos.z });
+    bs.scheduler.invalidate(); bs.image.reflections?.invalidate(); renderSleep.wake(); suspend();
+  },
+});
+const sceneTools = mountSceneTools({
+  prism: bs.object?.prism, objectRoot: bs.root,
+  scene, camera, viewport: host, floor: bs.stage.socleTop,
+  ndc: (x, y) => bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y),
+  panel: open => openDrawer(open ? sceneOpts : null),
+  changed() { bs.scheduler.invalidate(); bs.image.reflections?.invalidate(); renderSleep.wake(); suspend(); },
+  notice: (text) => toast(text),
+});
+document.getElementById('placed-shortcut')!.addEventListener('click', () => {
+  showLight(false); openDrawer(sceneOpts); document.getElementById('placed-add')!.focus();
+});
+
+if (hasCedeaSoftbox) {
+  mountCedeaSoftbox(document.getElementById('cedea-softbox')!, (x, z, w, h, yaw) => {
+    bs.stage.setLeftSoftbox(x, z, w, h, yaw);
+    bs.bubbles.setLightDirection({ x, y: bs.stage.rectLights[0]!.position.y - bs.stage.socleTop, z });
+    bs.image.reflections?.invalidate();
+    bs.scheduler.invalidate();
+    if (editingSoftbox()) suspend();
+  });
+}
 if (object?.lettering) {
   const lettering = object.lettering;
   let pointer: number | null = null;
@@ -2511,6 +2594,157 @@ if (object?.lettering) {
   window.addEventListener('blur', finish);
   document.addEventListener('visibilitychange', () => { if (document.hidden) finish(); });
 }
+if (bs.glassInterior) {
+  const interior = bs.glassInterior, mesh = bs.glassMesh;
+  const mode = document.querySelector<HTMLSelectElement>('#interior-mode')!;
+  const pressure = document.querySelector<HTMLInputElement>('#interior-pressure')!;
+  const color = document.querySelector<HTMLInputElement>('#interior-color')!;
+  const spill = document.querySelector<HTMLInputElement>('#interior-spill')!;
+  const density = document.querySelector<HTMLInputElement>('#interior-density')!;
+  const pause = document.querySelector<HTMLInputElement>('#interior-pause')!;
+  document.getElementById('glass-interior')!.hidden = false;
+  const initial = qs.get('interieur');
+  const toMode = (s: string | null): InteriorMode => s === 'neon' || s === 'brume' || s === 'aurore' ? s : 'clair';
+  mode.value = toMode(initial);
+  const colors = { ...interiorColors } as Record<keyof typeof interiorColors, string>;
+  for (const key of Object.keys(colors) as (keyof typeof colors)[]) {
+    const saved = qs.get('couleur-' + key);
+    if (saved && /^[0-9a-f]{6}$/i.test(saved)) colors[key] = '#' + saved;
+  }
+  spill.valueAsNumber = num('lumiere-orbe', 100, 0, 200);
+  density.valueAsNumber = num('densite-orbe', 100, 20, 200);
+  pressure.valueAsNumber = num('pression-neon', 35, 0, 100);
+  pause.checked = qs.get('interieur-fige') === '1';
+  function apply(save: boolean): void {
+    const choice = toMode(mode.value);
+    if (choice !== 'clair') color.value = colors[choice];
+    interior.configure(choice, color.value, spill.valueAsNumber / 100, density.valueAsNumber / 100);
+    document.getElementById('interior-settings')!.hidden = choice === 'clair';
+    for (const ctl of [spill, density]) {
+      document.getElementById(ctl.id + '-value')!.textContent = ctl.value + ' %';
+      ctl.style.setProperty('--t', String((ctl.valueAsNumber - Number(ctl.min)) / (Number(ctl.max) - Number(ctl.min))));
+    }
+    interior.pressure.value = pressure.valueAsNumber / 100;
+    interior.paused = pause.checked;
+    document.getElementById('interior-pressure-row')!.hidden = choice !== 'neon';
+    document.getElementById('interior-pause-row')!.hidden = choice === 'clair';
+    document.getElementById('interior-gesture')!.hidden = choice !== 'brume' || pause.checked;
+    document.getElementById('interior-pressure-value')!.textContent = pressure.value + ' %';
+    pressure.style.setProperty('--t', String(interior.pressure.value));
+    if (save) {
+      const url = new URL(location.href);
+      if (choice !== 'clair') {
+        if (color.value === interiorColors[choice]) url.searchParams.delete('couleur-' + choice);
+        else url.searchParams.set('couleur-' + choice, color.value.slice(1));
+      }
+      for (const [key, ctl] of [['lumiere-orbe', spill], ['densite-orbe', density]] as const) {
+        if (ctl.value === '100') url.searchParams.delete(key); else url.searchParams.set(key, ctl.value);
+      }
+      if (choice === 'clair') url.searchParams.delete('interieur'); else url.searchParams.set('interieur', choice);
+      if (pressure.value === '35') url.searchParams.delete('pression-neon'); else url.searchParams.set('pression-neon', pressure.value);
+      if (pause.checked) url.searchParams.set('interieur-fige', '1'); else url.searchParams.delete('interieur-fige');
+      history.replaceState(null, '', url); bs.scheduler.invalidate(); suspend(); renderSleep.wake();
+    }
+  }
+  apply(false);
+  color.addEventListener('input', () => {
+    const choice = toMode(mode.value);
+    if (choice !== 'clair') colors[choice] = color.value;
+    apply(true);
+  });
+  for (const control of [mode, pressure, pause, spill, density]) control.addEventListener('input', () => apply(true));
+
+  const hitPoint = new Vector3(), lastPoint = new Vector3(), travel = new Vector3();
+  let lastPointer = -1, touch = -1;
+  const canStir = () => interior.mode.value === 2 && !interior.paused && !pt.active && !S.free && !S.camera && bs.root.visible;
+  function pick(e: PointerEvent): boolean {
+    const r = canvasEl.getBoundingClientRect();
+    const x = (e.clientX-r.left)/r.width, y = (e.clientY-r.top)/r.height;
+    ray.setFromCamera(bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y), camera);
+    mesh.updateWorldMatrix(true, false);
+    const hit = ray.intersectObject(mesh, false)[0];
+    if (hit) mesh.worldToLocal(hitPoint.copy(hit.point));
+    return !!hit;
+  }
+  // Capture sur le parent avant les gestes de prise et d’orbite du canevas.
+  host.addEventListener('pointerdown', e => {
+    if (e.target !== canvasEl || e.pointerType === 'mouse' || !e.isPrimary || !canStir() || !pick(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    touch = lastPointer = e.pointerId; lastPoint.copy(hitPoint);
+    canvasEl.setPointerCapture(touch); suspend();
+  }, true);
+  host.addEventListener('pointermove', e => {
+    if (touch === e.pointerId) e.stopPropagation();
+    if (e.target !== canvasEl || !e.isPrimary || !canStir() || (e.buttons && touch !== e.pointerId) || !pick(e)) {
+      lastPointer = -1; return;
+    }
+    if (lastPointer === e.pointerId) {
+      travel.subVectors(hitPoint, lastPoint).clampLength(0, interior.halfSize * 0.4);
+      interior.stir(hitPoint, travel); suspend();
+    }
+    lastPoint.copy(hitPoint); lastPointer = e.pointerId;
+  }, true);
+  for (const event of ['pointerup','pointercancel','lostpointercapture'] as const) {
+    host.addEventListener(event, e => {
+      if (e.pointerId !== touch) return;
+      touch = lastPointer = -1; e.stopPropagation();
+      if (canvasEl.hasPointerCapture(e.pointerId)) canvasEl.releasePointerCapture(e.pointerId);
+    }, true);
+  }
+  canvasEl.addEventListener('pointerleave', () => { lastPointer = -1; });
+}
+if (object?.aim) {
+  const lens = bs.glassMesh, frame = bs.root.getObjectByName('capot')!;
+  const gesture = document.getElementById('loupe-gesture') as HTMLSelectElement;
+  document.getElementById('loupe-controls')!.hidden = false;
+  document.getElementById('loupe-reset')!.addEventListener('click', () => {
+    if (pt.active || exrBusy) return;
+    bs.setLoupePose(); suspend();
+  });
+  const right = new Vector3(), up = new Vector3(), towards = new Vector3();
+  let drag: { id: number; x: number; y: number; mode: string; depth: number } | null = null;
+  const available = () => !pt.active && !exrBusy && !S.free && !S.camera && bs.root.visible && labelOpts.hidden;
+  canvasEl.addEventListener('pointerdown', e => {
+    if (drag || !available() || !e.isPrimary || e.button !== 0) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
+    camera.updateMatrixWorld(); bs.root.updateWorldMatrix(true, true);
+    ray.setFromCamera(bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y), camera);
+    const hit = ray.intersectObjects([lens, frame], false)[0];
+    if (!hit) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    const basis = bs.root.getWorldQuaternion(new Quaternion()).invert().multiply(camera.getWorldQuaternion(new Quaternion()));
+    right.set(1, 0, 0).applyQuaternion(basis); up.set(0, 1, 0).applyQuaternion(basis); towards.set(0, 0, 1).applyQuaternion(basis);
+    const depth = -camera.worldToLocal(hit.point.clone()).z;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: e.shiftKey ? 'rotate' : e.altKey ? 'depth' : gesture.value, depth };
+    loupeHeld = true; canvasEl.setPointerCapture(e.pointerId); suspend();
+  }, { capture: true });
+  canvasEl.addEventListener('pointermove', e => {
+    if (drag?.id !== e.pointerId) return;
+    e.stopImmediatePropagation();
+    if (!available()) { canvasEl.releasePointerCapture(e.pointerId); return; }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY;
+    const position = lens.position.clone(), quaternion = lens.quaternion.clone();
+    const scale = 2 * drag.depth * Math.tan(camera.getEffectiveFOV() * Math.PI / 360) / canvasEl.clientHeight;
+    if (drag.mode === 'rotate' || drag.mode === 'roll') {
+      const axis = drag.mode === 'roll' ? towards.clone().multiplyScalar(-dx) : right.clone().multiplyScalar(dy).addScaledVector(up, dx);
+      const angle = axis.length() * Math.PI / 240;
+      if (angle > 0) quaternion.premultiply(new Quaternion().setFromAxisAngle(axis.normalize(), angle));
+    } else if (drag.mode === 'depth') {
+      const offset = Math.min(drag.depth - camera.near * 3, dy * scale);
+      position.addScaledVector(towards, offset); drag.depth -= offset;
+    } else position.addScaledVector(right, dx * scale).addScaledVector(up, -dy * scale);
+    bs.setLoupePose({ position, quaternion }); suspend();
+  }, { capture: true });
+  for (const event of ['pointercancel', 'pointerup', 'lostpointercapture'] as const) {
+    canvasEl.addEventListener(event, e => {
+      if (drag?.id !== e.pointerId) return;
+      e.stopImmediatePropagation(); drag = null; loupeHeld = false;
+      if (canvasEl.hasPointerCapture(e.pointerId)) canvasEl.releasePointerCapture(e.pointerId);
+    }, { capture: true });
+  }
+}
 // Prisme (prismBeam.ts) : verre, inclinaison de la lampe, orientation (curseur, ou glisser le prisme sur sa table), brume.
 // Le verre choisi devient celui de la scène (indice et dispersion) : réfraction, caustiques, lanceurs de rayons et faisceau
 // le partagent. Réglages gardés dans l'adresse.
@@ -2520,6 +2754,15 @@ if (object?.prism) {
   const tilt = document.getElementById('prism-tilt') as HTMLInputElement;
   const turn = document.getElementById('prism-turn') as HTMLInputElement;
   const haze = document.getElementById('prism-haze') as HTMLInputElement;
+  const source = document.getElementById('prism-source') as HTMLSelectElement;
+  const laserControls = document.getElementById('prism-laser-controls')!;
+  const optics = [
+    { id: 'wavelength', param: 'onde', initial: 532, unit: 'nm' },
+    { id: 'width', param: 'largeur-faisceau', initial: 100, unit: '%' },
+    { id: 'power', param: 'puissance-prisme', initial: 100, unit: '%' },
+    { id: 'spot', param: 'projection', initial: 100, unit: '%' },
+  ].map(spec => ({ ...spec, input: document.getElementById(`prism-${spec.id}`) as HTMLInputElement }));
+  const [wave, width, power, spot] = optics.map(control => control.input) as [HTMLInputElement, HTMLInputElement, HTMLInputElement, HTMLInputElement];
   const readout = document.getElementById('prism-readout')!;
   document.getElementById('prism-controls')!.hidden = false;
   const glassOf = (id: string | null) => PRISM_GLASSES.find((g) => g.id === id) ?? PRISM_GLASSES.find((g) => g.id === PRISM_DEFAULT_GLASS)!;
@@ -2528,6 +2771,9 @@ if (object?.prism) {
     const v = Number(qs.get(name));
     input.valueAsNumber = qs.has(name) && Number.isFinite(v) ? Math.min(Number(input.max), Math.max(Number(input.min), v)) : fallback;
   };
+  const savedSource = qs.get('source-prisme');
+  source.value = savedSource === 'raies' || savedSource === 'laser' ? savedSource : 'blanc';
+  for (const control of optics) numberParam(control.param, control.input, control.initial);
   numberParam('inclinaison', tilt, Number((minimumDeviationTilt(glassOf(glassId).nd) * 180 / Math.PI).toFixed(1)));
   numberParam('orientation', turn, 0);
   numberParam('brume', haze, PRISM_HAZE * 100);
@@ -2542,8 +2788,8 @@ if (object?.prism) {
   const fr = (v: number, digits: number) => v.toFixed(digits).replace('.', ',');
   const showTrace = (t: PrismTrace) => {
     readout.textContent = t.missed ? 'Le faisceau manque le prisme.'
-      : [t.deviation === null ? null : `Déviation ${fr(t.deviation, 1)}° à 588 nm`,
-        t.spread === null ? null : `spectre ouvert sur ${fr(t.spread, 2)}° de 400 à 700 nm`,
+      : [t.deviation === null ? null : `Déviation ${fr(t.deviation, 1)}° à ${beam.source === 'blanc' ? 588 : beam.source === 'laser' ? beam.wavelength : 532} nm`,
+        t.spread === null ? null : `spectre ouvert sur ${fr(t.spread, 2)}° (${beam.source === 'raies' ? '450–638' : '400–700'} nm)`,
         t.totalReflection ? `réflexion totale de ${Math.round(t.totalReflection[0])} à ${Math.round(t.totalReflection[1])} nm` : null,
       ].filter(Boolean).join(' · ');
   };
@@ -2551,7 +2797,7 @@ if (object?.prism) {
   showTrace(beam.trace);
   function paint(): void {
     for (const b of buttons) b.setAttribute('aria-pressed', String(b.dataset.value === glassId));
-    for (const [input, text] of [[tilt, `${fr(tilt.valueAsNumber, 1)}°`], [turn, `${fr(turn.valueAsNumber, 1)}°`], [haze, `${haze.value} %`]] as const) {
+    for (const [input, text] of [...optics.map(({ input, unit }) => [input, `${input.value} ${unit}`] as const), [tilt, `${fr(tilt.valueAsNumber, 1)}°`], [turn, `${fr(turn.valueAsNumber, 1)}°`], [haze, `${haze.value} %`]] as const) {
       const fraction = (input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min));
       input.style.setProperty('--t', String(fraction));
       document.getElementById(`${input.id}-value`)!.textContent = text;
@@ -2562,6 +2808,12 @@ if (object?.prism) {
     const g = glassOf(glassId);
     bs.glass.setIOR(g.nd);
     bs.glass.glass.dispersion.value = 20 / g.abbe;
+    beam.source = source.value === 'raies' || source.value === 'laser' ? source.value : 'blanc';
+    laserControls.hidden = beam.source !== 'laser';
+    beam.wavelength = wave.valueAsNumber;
+    beam.waist.value = 0.01 * width.valueAsNumber / 100;
+    beam.setPower(power.valueAsNumber / 100);
+    beam.projection.value = spot.valueAsNumber / 100;
     beam.tilt = (tilt.valueAsNumber * Math.PI) / 180;
     prism.rotation.y = (turn.valueAsNumber * Math.PI) / 180;
     beam.haze.value = haze.valueAsNumber / 100;
@@ -2569,11 +2821,27 @@ if (object?.prism) {
     bs.scheduler.invalidate();
     paint();
     const url = new URL(location.href);
+    if (source.value === 'blanc') url.searchParams.delete('source-prisme');
+    else url.searchParams.set('source-prisme', source.value);
+    for (const { input, param, initial } of optics) {
+      if (input.valueAsNumber === initial) url.searchParams.delete(param);
+      else url.searchParams.set(param, input.value);
+    }
     url.searchParams.set('verre-prisme', glassId); url.searchParams.set('inclinaison', tilt.value);
     url.searchParams.set('orientation', turn.value); url.searchParams.set('brume', haze.value);
     history.replaceState(null, '', url);
   }
-  for (const input of [tilt, turn, haze]) input.addEventListener('input', () => { suspend(); apply(); });
+  source.addEventListener('change', () => { suspend(); apply(); });
+  document.getElementById('prism-reset')!.addEventListener('click', () => {
+    glassId = PRISM_DEFAULT_GLASS;
+    source.value = 'blanc';
+    for (const control of optics) control.input.valueAsNumber = control.initial;
+    haze.valueAsNumber = PRISM_HAZE * 100;
+    tilt.valueAsNumber = minimumDeviationTilt(glassOf(glassId).nd) * 180 / Math.PI;
+    turn.valueAsNumber = 0;
+    apply();
+  });
+  for (const input of [tilt, turn, haze, wave, width, power, spot]) input.addEventListener('input', () => { suspend(); apply(); });
   document.getElementById('prism-minimum')!.addEventListener('click', () => {
     tilt.valueAsNumber = Number((minimumDeviationTilt(glassOf(glassId).nd) * 180 / Math.PI).toFixed(1));
     turn.valueAsNumber = 0;
@@ -2607,6 +2875,66 @@ if (object?.prism) {
       drag = null;
     }, { capture: true });
   }
+}
+let endBalloonGrip: (() => void) | undefined;
+if (object?.inflatable) {
+  const balloon = object.inflatable;
+  const vent = () => {
+    if (pt.active || exrBusy || !bs.root.visible) return;
+    balloon.releaseAir();
+    renderSleep.wake();
+  };
+  document.getElementById('balloon-controls')!.hidden = false;
+  document.getElementById('balloon-vent')!.addEventListener('click', vent);
+  const plane = new Plane(), point = new Vector3(), direction = new Vector3();
+  let pointer: number | null = null;
+  const available = () => !S.free && !S.camera && !pt.active && !exrBusy && bs.root.visible && labelOpts.hidden;
+  function cast(e: PointerEvent): void {
+    const rect = canvasEl.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width, y = (e.clientY - rect.top) / rect.height;
+    camera.updateMatrixWorld();
+    ray.setFromCamera(bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y), camera);
+  }
+  function end(): void {
+    if (pointer === null) return;
+    const id = pointer;
+    pointer = null;
+    balloon.release();
+    if (canvasEl.hasPointerCapture(id)) canvasEl.releasePointerCapture(id);
+  }
+  canvasEl.addEventListener('pointerdown', e => {
+    if (pointer !== null || !e.isPrimary || e.button !== 0 || !available()) return;
+    cast(e);
+    balloon.mesh.updateWorldMatrix(true,false);
+    const hit = ray.intersectObject(balloon.mesh,false)[0];
+    if (!hit?.face) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    plane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(direction),hit.point);
+    const {a,b,c,normal} = hit.face;
+    balloon.grab(balloon.mesh.worldToLocal(hit.point.clone()),normal,[a,b,c],balloon.group.worldToLocal(hit.point));
+    pointer = e.pointerId;
+    canvasEl.setPointerCapture(pointer);
+    suspend(); renderSleep.wake();
+  }, { capture:true });
+  canvasEl.addEventListener('pointermove', e => {
+    if (pointer !== e.pointerId) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!available()) { end(); return; }
+    cast(e);
+    if (ray.ray.intersectPlane(plane,point)) balloon.drag(balloon.group.worldToLocal(point));
+    suspend();
+  }, { capture:true });
+  for (const event of ['pointerup','pointercancel','lostpointercapture'] as const) {
+    canvasEl.addEventListener(event, e => {
+      if (pointer === e.pointerId) { e.stopImmediatePropagation(); end(); }
+    }, { capture:true });
+  }
+  endBalloonGrip = end;
+  window.addEventListener('blur',end);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) end(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') end(); });
+  navSel.addEventListener('change',end);
+  camSw.addEventListener('change',end);
 }
 // Lampe à pétrole (oilLamp.ts, smoke.ts) : fumée (émission de suie), éclat de la flamme, air remis au calme.
 if (object?.lamp?.smoke) {
@@ -2670,6 +2998,7 @@ for (const button of sealEngines) {
   });
 }
 async function selectRenderer(mode: 'temps-reel' | 'advanced' | 'lightmap' | 'mutracer' | 'three-gpu'): Promise<void> {
+  endBalloonGrip?.();
   clothDrag?.end();
   if ((mode === 'advanced') !== advancedRendering && bs.importedRoot.children.length === 0) {
     saveState();
@@ -2740,6 +3069,11 @@ quick.slider(ptImage, 'Bloom', 0, 1, 0.01, () => pt.bloom, (v) => { pt.bloom = v
 function paintEngineChoice(): void {
   paintLightmapCompare();
   const on = pt.active;
+  if (bs.glassInterior) {
+    for (const control of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#glass-interior input, #glass-interior select')) control.disabled = on;
+    document.getElementById('interior-renderer')!.hidden = !on;
+  }
+  if (object?.inflatable) (document.getElementById('balloon-vent') as HTMLButtonElement).disabled = on;
   const mode = on ? (pt === threeGpu ? 'three-gpu' : 'mutracer') : (lightmap.active ? 'lightmap' : 'temps-reel');
   for (const button of sealEngines) button.setAttribute('aria-pressed', String(button.value === mode));
   lmSec.hidden = on || !lightmap.active;
@@ -3131,7 +3465,8 @@ function paletteCommands(): Command[] {
     { group: 'Action', label: 'Plein écran', keywords: 'fullscreen', run: () => { void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()); } },
     { group: 'Action', label: 'Raccourcis et gestes', shortcut: '?', run: () => help.show() },
     { group: 'Volet', label: 'Scène', run: () => openDrawer(sceneOpts) },
-    { group: 'Volet', label: 'Objet', run: () => openDrawer(opts) },
+    { group: 'Volet', label: 'Changer d’objet', run: () => openDrawer(opts) },
+    ...(!objectTools.hidden ? [{ group: 'Volet', label: 'Réglages de l’objet', run: () => openDrawer(objectOptions) }] : []),
     { group: 'Volet', label: 'Étiquette', run: () => { if (!labelBtn.hidden) openDrawer(labelOpts); } },
     { group: 'Volet', label: 'Appareil photo', run: () => { if (!S.camera) toggle(camSw); openDrawer(camOpts); } },
     { group: 'Volet', label: 'Lumière', run: () => showLight(true) },
@@ -3211,6 +3546,7 @@ function setHandling(on: boolean): void {
   // La caméra libre reste telle quelle : on y débouche au bouton, et les gestes reviennent avec la caméra orbitale.
   if (on) { popDueAt = -1; popShotAt = -1; autoPopAt = -1; }
   manipulation.setEnabled(on);
+  if (!on && bs.object?.barContents) document.getElementById('c-fill')!.dispatchEvent(new Event('paint'));
   handlingHelp.hidden = !on;
   // Le plateau s'arrête pendant la manipulation : ses curseurs restent en place, grisés, plutôt que d'agir dans le vide.
   for (const id of ['c-turn', 'c-live-turn']) {
@@ -3306,6 +3642,7 @@ if (qs.get('renderer') === 'three-gpu') await selectRenderer('three-gpu');
 // La dernière image du préchauffage montre ses contenus temporaires : une image propre avant de révéler le canevas.
 if (!pt.active) draw();
 boot.ready();
+refreshObjectTools();
 document.documentElement.dataset.ready = '1';
 settingsHistory.reset();
 layersShown = JSON.stringify(layers);
@@ -3321,18 +3658,6 @@ if (startQuality && gpuTier.tier === 'modeste' && !qQuality) {
 
 // Mise en veille (src/studio/idle.ts) : vue fixe, scène calme et aucun geste depuis 3 s → plus aucun rendu, le canevas
 // garde la dernière image (TRAA et caustiques ont convergé entre-temps). ?veille=0 la coupe (mesures de cadence).
-const renderSleep = new RenderSleep(qs.get('veille') !== '0');
-const painter = mountLightPainter({
-  viewport: host, root: bs.root, stage: bs.stage, camera,
-  ndc: (x, y) => bs.image.currentFlags?.lens ? LENS.imageToNdc(x, y) : new Vector2(2*x-1, 1-2*y),
-  panel: showLight, notice: toast,
-  available: () => !pt.active && !exrBusy && !S.free && !S.camera && bs.root.visible,
-  changed() {
-    const pos = bs.stage.rectLights[0]!.position;
-    bs.bubbles.setLightDirection({ x: pos.x, y: pos.y - bs.stage.socleTop, z: pos.z });
-    bs.scheduler.invalidate(); bs.image.reflections?.invalidate(); renderSleep.wake(); suspend();
-  },
-});
 const viewState = new Float64Array(16 + 8);
 /** État de la vue : pose de la caméra, optique, taille du tampon, rotation du plateau. */
 function viewSignature(): Float64Array {
@@ -3343,10 +3668,10 @@ function viewSignature(): Float64Array {
   return viewState;
 }
 /** La chorégraphie reste suspendue tant que dure cet état (mêmes conditions que dans `step`, plus les vues figées). */
-const cameraHeld = (): boolean => !labelOpts.hidden || painter.active || S.free || manipulation.enabled || !!clothDrag?.held || compare.active
+const cameraHeld = (): boolean => !labelOpts.hidden || editingSoftbox() || painter.active || sceneTools.placingLight || S.free || manipulation.enabled || !!clothDrag?.held || compare.active
   || bs.importedRoot.children.length > 0 || suspendedUntil === Infinity;
 /** Rien ne bouge de lui-même : scène (bulles, mousse, coulures, décor animé…), page (plateau, givre, fonte, débouchage). */
-const sceneCalm = (): boolean => bs.quiet() && IMG.ready && lightmap.settled && S.turn === 0 && !manipulation.enabled
+const sceneCalm = (): boolean => !sceneTools.moving && bs.quiet() && IMG.ready && lightmap.settled && S.turn === 0 && !manipulation.enabled
   && !bs.object?.cake?.moving && !clothDrag?.held && !fruitSoft?.busy && !fruitPeel?.busy && !frostEase && simT > FROST_RAMP_S && !blend
   && popDueAt < 0 && autoPopAt < 0 && !inPopShot && !(S.meltAuto && bs.hasIce && S.melt < 1);
 /** Compteur affiché en « veille ». */
@@ -3460,6 +3785,10 @@ mountImportedObjects(bs.stage.socleTop, {
     } else if (assetView.sample) importedLight(assetView.light);
     assetView.sample = !!example;
     bs.root.visible = false;
+    nativeOptions.hidden = true;
+    refreshObjectTools();
+    if (!opts.hidden) { openDrawer(objectOptions); objectToolsBtn.focus(); }
+    bs.glassInterior?.setPresent(false);
     bs.caustics.enabled = false;
     bs.importedRoot.add(asset.group);
     if (skin.mount(asset)) void bs.image.prepare();
@@ -3479,6 +3808,13 @@ mountImportedObjects(bs.stage.socleTop, {
     prismsOn = false;
     prismBackground(false);
     bs.root.visible = true;
+    nativeOptions.hidden = false;
+    refreshObjectTools();
+    if (!objectOptions.hidden) {
+      openDrawer(objectTools.hidden ? opts : null);
+      (objectTools.hidden ? more : objectToolsBtn).focus();
+    }
+    bs.glassInterior?.setPresent(true);
     bs.caustics.enabled = assetView.caustics;
     bs.stage.backlight.disk.visible = assetView.diskVisible;
     if (assetView.sample) importedLight(assetView.light);

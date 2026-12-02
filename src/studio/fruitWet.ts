@@ -25,7 +25,7 @@ const hash = (c: V3, k: readonly [number, number, number]): F => fract(sin(dot(c
  */
 const nearestDrop = Fn(([p, amount, rMax]: [V3, F, F]) => {
   const ip = floor(p), fp = fract(p);
-  const best = vec4(1e3, 0, 0, 0).toVar('wetBest');
+  const best = vec4(1e3, 0, 0, 0).toVar();
   // Peau sèche (curseur à 0 : quantité nulle partout) : la boucle est sautée.
   If(amount.greaterThan(0), () => {
   Loop({ start: int(0), end: int(27), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {

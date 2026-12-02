@@ -27,6 +27,8 @@ import { Cake, CAKE_OBJECTS, type CakeId } from './cakes.js';
 import { BufferAttribute, BufferGeometry, Color, LatheGeometry, SphereGeometry, TorusKnotGeometry, Vector2, type MeshPhysicalNodeMaterial } from 'three/webgpu';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { LiquidType } from './liquidType.js';
+import { Inflatable } from './inflatable.js';
+import { createBarGlass, type BarContents, type BarGlassId } from './barware.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { loadDragon, DRAGON_CREDIT } from '../lab/dragon.js';
 import { createCan, createIceTray, type Can, type CanFinish, type IceTray } from './can.js';
@@ -45,8 +47,8 @@ export type StudioBeerId = 'biere-blonde' | 'biere-blanche' | 'biere-ambree' | '
 export type StudioCanId = 'canette-glacons' | 'canette' | 'canette-alu' | 'canette-alu-glacons';
 export type StudioPerfumeId = 'parfum-for-her' | 'parfum-for-her-edp' | 'parfum-for-her-diamonds';
 export type StudioLadyId = 'lady-million' | 'lady-million-royal';
-export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | 'lampe-petrole' | StudioBeerId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId | CakeId;
-export type StudioCategory = 'objets' | 'bieres' | 'canettes' | 'parfums' | 'lunettes' | 'fruits' | 'gateaux';
+export type StudioObjectId = 'typographie' | 'dragon' | 'boule' | 'cube' | 'noeud' | 'loupe' | 'prisme' | 'lampe-petrole' | 'ballon' | StudioBeerId | BarGlassId | StudioCanId | StudioPerfumeId | StudioLadyId | EyewearId | StudioFruitId | CakeId;
+export type StudioCategory = 'objets' | 'bieres' | 'bar' | 'canettes' | 'parfums' | 'lunettes' | 'fruits' | 'gateaux';
 
 /** Objets proposés, par catégorie, dans l'ordre des menus. */
 export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; category: StudioCategory }[] = [
@@ -58,10 +60,16 @@ export const STUDIO_OBJECTS: readonly { id: StudioObjectId; label: string; categ
   { id: 'loupe', label: 'Loupe', category: 'objets' },
   { id: 'prisme', label: 'Prisme', category: 'objets' },
   { id: 'lampe-petrole', label: 'Lampe à pétrole', category: 'objets' },
+  { id: 'ballon', label: 'Ballon gonflable', category: 'objets' },
   { id: 'typographie', label: 'Typographie liquide', category: 'objets' },
   { id: 'biere-blonde', label: 'Blonde', category: 'bieres' }, { id: 'biere-blanche', label: 'Blanche', category: 'bieres' },
   { id: 'biere-ambree', label: 'Ambrée', category: 'bieres' }, { id: 'biere-rousse', label: 'Rousse', category: 'bieres' },
   { id: 'biere-brune', label: 'Brune', category: 'bieres' },
+  { id: 'whisky', label: 'Whisky sur glace', category: 'bar' },
+  { id: 'martini', label: 'Martini à l’olive', category: 'bar' },
+  { id: 'coupe-cocktail', label: 'Cosmopolitan en coupe', category: 'bar' },
+  { id: 'pina-colada', label: 'Piña colada', category: 'bar' },
+  { id: 'mojito', label: 'Mojito', category: 'bar' },
   { id: 'canette-glacons', label: 'Imprimée, bac à glaçons', category: 'canettes' },
   { id: 'canette', label: 'Imprimée', category: 'canettes' },
   { id: 'canette-alu', label: 'Aluminium brut', category: 'canettes' },
@@ -141,6 +149,8 @@ export interface StudioAim {
 }
 
 export interface StudioObject {
+  readonly barContents?: BarContents;
+  readonly inflatable?: Inflatable;
   readonly lettering?: LiquidType;
   /** Prisme : faisceau de la lampe et spectre, tracés sur le verre de la scène. */
   readonly prism?: PrismBeam;
@@ -357,6 +367,11 @@ export async function createStudioObject(id: StudioObjectId, dragonUrl: string):
     };
   }
   switch (id) {
+    case 'whisky': case 'martini': case 'coupe-cocktail': case 'pina-colada': case 'mojito':
+      return createBarGlass(id);
+    case 'ballon':
+      return { id, inflatable: new Inflatable(), geometry: new SphereGeometry(0.001, 4, 3),
+        y: 0, rotationY: 0, height: 1.95, orbit: 4.75, wrapU: false, credit: null, background: '#505b75', plate: 'beton' };
     case 'typographie':
       return { id, lettering: new LiquidType(), geometry: new SphereGeometry(0.001, 4, 3),
         y: 0, rotationY: 0, height: 0.55, orbit: 2.45, wrapU: false, credit: null, background: '#493b43' };

@@ -32,9 +32,13 @@ export function createSubmissionBatch(renderer) {
   }
   // These operations may destroy resources or start mapAsync before returning.
   for (const name of ['destroyTexture', 'destroyUniformBuffer', 'destroyAttribute', 'destroyCanvasTarget',
-    'copyTextureToBuffer', 'getArrayBufferAsync', 'resolveTimestampsAsync', 'resolveOccludedAsync', 'dispose']) {
+    'copyTextureToBuffer', 'getArrayBufferAsync', 'initTimestampQuery', 'resolveTimestampsAsync', 'resolveOccludedAsync', 'dispose']) {
     intercept(backend, name, original => function(...args) {
-      flush(); const previous = paused; paused = true;
+      // Ordinary timestamp allocation records no commands. On pool rollover it
+      // submits a copy and calls mapAsync directly. Let that submit flush earlier
+      // passes and run immediately, before the result buffer becomes unavailable.
+      if (name !== 'initTimestampQuery') flush();
+      const previous = paused; paused = true;
       try { return original.apply(this, args); } finally { paused = previous; }
     });
   }

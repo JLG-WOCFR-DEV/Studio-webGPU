@@ -18,6 +18,8 @@ type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 interface Ctl { key: string; el: Field | HTMLElement; radio: boolean }
 
 const MAX_ENTRIES = 200;
+/** Deux ajustements du même réglage à moins de ce délai (ms) font une seule entrée (flèches du clavier, molette). */
+const MERGE_MS = 800;
 
 /** Libellé lisible d'un contrôle : son <label>, son aria-label, la ligne de panneau, sinon sa clé. */
 export function labelOf(el: HTMLElement): string {
@@ -40,6 +42,8 @@ export class SettingsHistory {
   /** Geste en cours (événements `input` depuis la dernière photo) : la photo de début de geste attend. */
   private dirty = false;
   private pending = 0;
+  /** Dernière entrée née d'un geste, pour y fondre l'ajustement suivant du même réglage. */
+  private last: { entry: HistoryEntry; changes: [string, string, string][]; t: number } | null = null;
   /** Appelé après chaque changement de la pile (boutons Annuler et Rétablir). */
   onChange: () => void = () => {};
 
@@ -134,9 +138,24 @@ export class SettingsHistory {
     for (const [k, v] of now) { const old = this.baseline.get(k); if (old !== undefined && old !== v) changes.push([k, old, v]); }
     this.baseline = now;
     if (!changes.length) return;
+    // Même réglage ajusté coup sur coup (une flèche du clavier émet `change` à chaque appui) : une seule entrée, qui
+    // garde la valeur d'avant le premier appui. Sans cela, Annuler ne défaisait qu'un cran, selon la vitesse de frappe.
+    const t = performance.now(), L = this.last;
+    if (L && this.undoStack.at(-1) === L.entry && t - L.t < MERGE_MS && L.changes.length === changes.length
+      && changes.every(([k]) => L.changes.some(([lk]) => lk === k))) {
+      for (const [k, , v] of changes) L.changes.find(([lk]) => lk === k)![2] = v;
+      L.t = t;
+      // Retour à la valeur de départ (interrupteur basculé deux fois) : l'entrée n'a plus rien à annuler.
+      if (L.changes.every(([, old, v]) => old === v)) { this.undoStack.pop(); this.last = null; }
+      this.redoStack.length = 0;
+      this.onChange();
+      return;
+    }
     const first = this.controls().find((c) => c.key === changes[0]![0]);
     const label = first ? labelOf(first.el) + (changes.length > 1 ? ` (+${changes.length - 1})` : '') : 'Réglage';
-    this.push(this.entry(label, changes));
+    const entry = this.entry(label, changes);
+    this.push(entry);
+    this.last = { entry, changes, t };
   }
 
   private entry(label: string, changes: [string, string, string][]): HistoryEntry {

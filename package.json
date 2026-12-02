@@ -12,6 +12,7 @@
     "export:eyewear": "node tools/export-eyewear.mjs",
     "typecheck": "tsc -p .",
     "test:cedea": "node tools/run-tests.mjs tools/tests-cedea.mjs",
+    "test:cedea-softbox": "node tools/run-tests.mjs tools/tests-cedea-softbox.mjs",
     "three:dev": "node tools/three-dev.mjs",
     "thumbs:decors": "node tools/decor-thumbnails.mjs",
     "build": "node tools/build.mjs",

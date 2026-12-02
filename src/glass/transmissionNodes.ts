@@ -15,6 +15,7 @@ import { cauchyIor, fresnelDielectric, glassOptics, octDecode, spectralRGB, SPEC
 const { diffuseContribution, specularColorBlended } = TSL;
 
 export interface BackdropInputs {
+  interior?: { mode: Node<'float'>; sample(direction: Node<'vec3'>): Node<'vec4'> };
   u: GlassUniforms;
   /** Épaisseur effective (thickness pour les faces avant, backsideThickness pour la passe arrière). */
   thicknessNode: Node<'float'>;
@@ -54,6 +55,7 @@ export interface BackdropInputs {
      */
     far: { texture: TextureNode; size: UniformNode<'vec2', Vector2>; enabled: UniformNode<'float', number> };
   } | null;
+  stopAtInterior?: boolean;
   /**
    * Décalage TRAA de la frame (UV, C16 option C) : null = pas de compensation (passe arrière, graphe v2.6).
    * Non nul (faces avant) : les lectures du décor capturé (non décalé) sont décalées de −jitter. Avec jitter = 0,
@@ -169,6 +171,31 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
     };
 
     // --- Milieu composite (C10), faces avant seulement -----------------------------------------
+    if (inp.stopAtInterior && inp.clean) {
+      // Ice or an olive can interrupt the refracted ray before it reaches the
+      // far side of the drink. Read the depth of the same capture as the colour.
+      const clean = inp.clean, offset = rayOffset(ior).toVar();
+      const front = length(positionView);
+      const hitAt = (t: Node<'float'>) => {
+        const step = offset.mul(t), sample = projectUV(step);
+        const px = ivec2(clamp(floor(sample.mul(clean.size)), vec2(0), clean.size.sub(1)));
+        const depth = clean.depth.load(px).g;
+        return depth.greaterThan(front.add(0.0001)).and(positionWorld.add(step).sub(cameraPosition).length().greaterThanEqual(depth));
+      };
+      const fraction = float(1).toVar();
+      Loop({ start: int(1), end: int(9), type: 'int', condition: '<' }, ({ i }: { i: Node<'int'> }) => {
+        const t = float(i).div(8);
+        If(hitAt(t), () => { fraction.assign(min(fraction, t)); });
+      });
+      If(fraction.lessThan(1), () => {
+        const low = fraction.sub(0.125).toVar();
+        Loop({ start: int(0), end: int(3), type: 'int', condition: '<' }, () => {
+          const mid = low.add(fraction).mul(0.5).toVar();
+          If(hitAt(mid), () => { fraction.assign(mid); }).Else(() => { low.assign(mid); });
+        });
+        thickVec.mulAssign(fraction);
+      });
+    }
     // Tout ce qui sert dans et hors d'une branche est déclaré ici, AVANT la branche (piège 1, _COMMUN.md).
     // Premier passage : segment avec l'ior du verre (inchangé). Puis, si le milieu est actif, fraction du segment
     // sous la surface du liquide (y affine le long du segment), ior effectif, longueurs par milieu.
@@ -424,6 +451,24 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       uvGd.assign(select(hidden(uvGd).and(classic), screenUVTrue, uvGd));
     }
 
+    if (inp.stopAtInterior && clean) {
+      // Ice and citrus are visible both directly and through the drink. Composite them at the
+      // same pixel on either side of the waterline, while refracting the scenery.
+      // Check both footprints so a refracted tap cannot create a second outline.
+      const marker = (p: Node<'vec2'>) => clean.depth.load(ivec2(clamp(p, vec2(0), clean.size.sub(1)))).b;
+      const hasOutline = (uv: Node<'vec2'>) => {
+        const p = floor(uv.mul(clean.size).sub(0.5));
+        return min(min(marker(p), marker(p.add(vec2(1, 0)))), min(marker(p.add(vec2(0, 1))), marker(p.add(vec2(1, 1))))).lessThan(-0.1);
+      };
+      // The hit depth jumps at object edges. Its UV derivative would select a
+      // coarse background mip containing the object even on rays that missed it.
+      lod.assign(clamp(lodRough, 0, mipCount.sub(1)));
+      const crossesOutline = hasOutline(screenUVTrue).or(hasOutline(uvG));
+      If(crossesOutline, () => {
+        uvR.assign(screenUVTrue); uvG.assign(screenUVTrue); uvGd.assign(screenUVTrue); uvB.assign(screenUVTrue);
+      });
+    }
+
     // --- Échantillonnage -------------------------------------------------------------------
     const acc = vec3(0.0).toVar('glassAcc');
     const accA = float(0.0).toVar('glassAccA');
@@ -498,6 +543,15 @@ export function buildGlassBackdrop(inp: BackdropInputs): Node<'vec4'> {
       F.oneMinus().mul(transmittance).mul(acc).mul(exitW),
       accA.oneMinus().mul(meanT).oneMinus(),
     ).toVar('glassBackdrop');
+
+    if (inp.interior) {
+      const interior = inp.interior;
+      If(interior.mode.greaterThan(0.5), () => {
+        const ray = normalize(refract(v.negate(), n, float(1).div(iorG)));
+        const volume = interior.sample(ray).toVar();
+        out.assign(vec4(out.rgb.mul(volume.a).add(volume.rgb.mul(F.oneMinus())), out.a));
+      });
+    }
 
     if (inp.medium) {
       // Mousse : une couche de densité optique foamDensity × longueur dans la bande. Elle masque le fond traversé

@@ -99,3 +99,57 @@ Non-régression après ces changements, GPU matériel, journaux dans `../upscale
 `tests-manipulation` réussies. Contrôle dans le navigateur intégré : le réglage passe à 67 % puis à Auto sans erreur de
 console, l'adresse suit (`res=0.67`, `res=0`), le volet affiche la taille de la scène et la méthode.
 Non relancées : fluides, gestes, lightmaps, GI, Three GPU, démarrage (elles n'utilisent pas ce réglage).
+
+## TAAU « Mouvement net » caméra immobile — 2 décembre 2026
+
+Le mode « Mouvement net » (Graphismes → Qualité → TAAU à résolution réduite, `?taau=mouvement`, nœud de
+three-advanced-techniques) est plus net en orbite que « Standard », mais il variait davantage d'une image à l'autre
+caméra fixe. Il change maintenant de réglages selon que la caméra bouge ou non (`src/render/pipeline.ts`, `TAAU_MOTION`
+et `TAAU_REST`). Ce sont des uniformes du nœud : basculer ne recompile rien.
+
+- **Repos :** caméra immobile depuis 3 images (pose et projection, hors décalage sous-pixel), et la page ne signale
+  aucun mouvement d'objet (`stillScene` : plateau tournant à l'arrêt, rien en main).
+- **Mouvement :** les réglages d'avant, inchangés, dès que la caméra bouge.
+
+Ce qui change au repos, par ordre d'effet :
+
+1. **Tolérance de profondeur à 10 % au lieu de 2 %.** Sur les silhouettes, la profondeur dilatée change d'un décalage à
+   l'autre. Ces pixels passaient pour découverts à chaque image, perdaient leur verrou et repartaient de l'image
+   courante : c'étaient les lignes qui clignotaient sur le dragon en verre.
+2. **Poids de l'image courante 0,01 (au lieu de 0,05), accumulation jusqu'à 48 images, boîte de couleur RGB seule.** La
+   boîte YCoCg en plus rognait l'historique un peu autrement à chaque décalage.
+3. **Verrou des détails fins sans test de forme**, jamais levé par un changement de luminance (reflets fins du verre).
+4. **Noyau de reconstruction un peu plus large** : σ de 0,6 pixel de sortie au lieu de 0,47. L'image courante varie
+   moins d'un décalage à l'autre, et le détail revient par l'accumulation.
+
+**Banc** (`tools/bench-taau-stability.mjs`) : 1280 × 720, RTX 4080, Chrome, boucle réelle de la page (`BENCH_LIVE=1`),
+caméra libre immobile, 16 images consécutives relues dans la tâche de rendu.
+- **Stabilité :** PSNR entre deux images consécutives.
+- **Justesse :** PSNR de leur moyenne contre la pleine résolution (100 %, TRAA).
+- **Scintillement :** écart type par pixel ; pires pixels = 99,9e centile, en niveaux sur 255.
+
+| À 67 % | Stabilité, avant → après (Standard) | Pires pixels, avant → après (Standard) | Justesse, après (Standard) |
+| --- | ---: | ---: | ---: |
+| Dragon | 50,1 → 60,7 dB (57,9) | 8,0 → 2,3 (3,4) | 36,9 dB (36,0) |
+| Bouteille | 58,6 → 62,2 dB (62,1) | 3,3 → 1,3 (1,8) | 45,1 dB (43,6) |
+| Boule | 60,8 → 68,2 dB (65,5) | 1,9 → 0,9 (1,3) | 47,3 dB (45,1) |
+| Prisme | 59,8 → 63,3 dB (63,4) | 1,8 → 0,9 (1,2) | 48,6 dB (46,6) |
+| Lampe à pétrole | — → 57,3 dB (56,4) | — → 8,1 (8,9) | 41,3 dB (40,4) |
+
+Au repos, « Mouvement net » est désormais au moins aussi stable que « Standard » sur ces cinq scènes, et plus proche de
+la pleine résolution. Le scintillement moyen est divisé par 2 à 3 par rapport à « Standard ».
+
+**Fumée de la lampe :** elle n'écrit pas de vecteur de mouvement. Avec l'historique plus long, elle ne traîne pas au
+repos (planches comparées à « Standard » et au 100 %).
+
+En mode `noloop` (tests, captures), les deux modes étaient déjà stables à moins d'un niveau sur 255. L'écart vient
+de la boucle réelle : effets animés, temps qui avance.
+
+**Vérifications :**
+- `tsc` : 0 erreur.
+- `tests-upscale` 7/7, `tests-interface`, `tests-veille` et `tests-features` : toutes réussies.
+- Bascule contrôlée dans la page :
+  - orbite (chorégraphie) : réglages de mouvement ;
+  - caméra libre immobile : repos ;
+  - glisser : mouvement pendant le geste, repos ensuite ;
+  - plateau tournant : mouvement.

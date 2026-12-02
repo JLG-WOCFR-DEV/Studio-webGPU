@@ -195,11 +195,12 @@ export class ObjectManipulation {
 
   private makeCells(bounds: Box3): void {
     const bs = this.bs, md = bs.glass.glass.medium;
-    if ((md.enabled.value as number) < 0.5 || bs.object?.can) return;
-    const profile = bs.object?.medium?.bubbles?.profile ?? (!bs.object ? bs.bottle.profile : null);
+    const bar = bs.object?.barContents;
+    if ((!bar && (md.enabled.value as number) < 0.5) || bs.object?.can) return;
+    const profile = bar?.profile ?? bs.object?.medium?.bubbles?.profile ?? (!bs.object ? bs.bottle.profile : null);
     const base = bs.glassMesh.position.y;
     const bottom = Math.max(bounds.min.y + 0.012, md.liquidBottom.value as number);
-    const top = bounds.max.y - 0.006;
+    const top = bar ? base + bar.profile[bar.profile.length - 1]!.y : bounds.max.y - 0.006;
     this.initialFill = md.fillHeight.value as number;
     const fallbackRadius = Math.max(bounds.max.x - bounds.min.x, bounds.max.z - bounds.min.z) * 0.46;
     const radiusAt = (y: number) => {
@@ -210,7 +211,7 @@ export class ObjectManipulation {
         if (y >= Math.min(a.y, b.y) && y <= Math.max(a.y, b.y) && Math.abs(b.y - a.y) > 1e-7)
           radius = Math.max(radius, a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y));
       }
-      return Math.max(0.004, radius - 0.003);
+      return Math.max(0.004, radius - (bar ? 0.0004 : 0.003));
     };
     const dy = (top - bottom) / 48;
     const cells: VolumeCell[] = [];
@@ -251,13 +252,16 @@ export class ObjectManipulation {
       this.reset();
       if (this.hasLiquid) this.bs.glass.glass.medium.motion.value = 1;
     } else {
+      if (this.bs.object?.barContents && this.fluid) this.initialFill = this.fluid.uprightLevel();
       this.reset(); this.enabled = false;
       const md = this.bs.glass.glass.medium;
       md.motion.value = 0; md.inverseMotion.value.identity(); md.surfaceNormal.value.copy(UP);
       md.waveAmplitudes.value.set(0, 0, 0);
       md.fillHeight.value = this.initialFill; md.foamTopAmount.value = this.foamAmount; md.foamThickness.value = this.foamBase;
-      this.bs.bubbles.mesh.visible = this.bubbleVisible;
-      this.bs.bubbles.setFillHeight(this.bubbleRest);
+      if (!this.bs.object?.barContents?.bubbles) {
+        this.bs.bubbles.mesh.visible = this.bubbleVisible;
+        this.bs.bubbles.setFillHeight(this.bubbleRest);
+      }
       if (this.foamHead) this.foamHead.visible = true;
       this.canvas.style.touchAction = this.previousTouchAction;
     }
@@ -269,7 +273,13 @@ export class ObjectManipulation {
    * and it becomes the volume the scene goes back to when it is reset.
    */
   setFill(height: number): boolean {
-    if (!this.enabled) return false;
+    const bar = this.bs.object?.barContents;
+    if (!this.enabled && !bar) return false;
+    if (bar) {
+      const base = this.bs.glassMesh.position.y;
+      height = clamp(height, base + bar.profile[0]!.y, base + bar.profile[bar.profile.length - 1]!.y);
+      bar.setSurface(height - base, UP);
+    }
     this.bubbleRest += height - this.initialFill; this.initialFill = height;
     // The medium takes it at once (the panel reads it back); the liquid model then keeps it up to date.
     this.fluid?.setLevel(height); this.bs.glass.glass.medium.fillHeight.value = height;
@@ -291,12 +301,13 @@ export class ObjectManipulation {
     this.item.updateMatrixWorld(true); this.fluid?.reset(this.initialFill); this.spill?.clear();
     this.interior?.clear(); this.lace?.clear(); this.audio.silence();
     if (this.fluid) this.previous.copy(this.fluid.origin).applyMatrix4(this.bs.root.matrixWorld);
-    this.opened = !!this.bs.object?.medium && !this.bs.object.cap;
+    this.opened = !!this.bs.object?.barContents || (!!this.bs.object?.medium && !this.bs.object.cap);
     this.bs.setHandlingOpen(false);
     this.bs.glass.glass.medium.fillHeight.value = this.initialFill;
     if (this.enabled) this.bs.glass.glass.medium.foamThickness.value = this.foamBase;
     this.bs.glass.glass.medium.inverseMotion.value.identity();
     this.bs.glass.glass.medium.surfaceNormal.value.copy(UP);
+    this.bs.object?.barContents?.setSurface(this.initialFill - this.bs.glassMesh.position.y, UP);
     this.bs.glass.glass.medium.waveAmplitudes.value.set(0, 0, 0);
     this.bs.scheduler.invalidate(); this.bs.key.shadow.needsUpdate = true;
   }
@@ -381,7 +392,7 @@ export class ObjectManipulation {
     f.spray.push(crest(-1), ...Array.from({ length: 7 }, () => crest(1)));
     f.air.push({ p: at.clone(), radius: 0.01, age: 0 }); f.foam.push({ p: at.clone(), radius: 0.01, age: 0 });
     for (const film of f.films) film.deposit(0.3, 0.3, 1e-3, 1e-4, 0, 0, 0);
-    this.spill = new LiquidSpill(this.scene, bs.stage.materials.socle.envMap);
+    this.spill = new LiquidSpill(this.scene, bs.stage.materials.socle.envMap, bs.object?.barContents?.spillBodyColor);
     this.interior = new LiquidInterior(this.scene, md.liquidColor.value as Color);
     this.spill.update(f, md.liquidColor.value as Color, md.liquidDistance.value as number, md.foamTopColor.value as Color);
     this.interior.update(f, bs.root.matrixWorld, md.liquidColor.value as Color);
@@ -604,6 +615,7 @@ export class ObjectManipulation {
     this.gushing = gushing;
     if (f) {
       const s = this.shown;
+      const bar = bs.object?.barContents;
       md.inverseMotion.value.copy(bs.root.matrixWorld).invert(); md.surfaceNormal.value.copy(s.normal);
       md.waveOrigin.value.copy(s.origin); md.waveBasisX.value.copy(s.basisX); md.waveBasisZ.value.copy(s.basisZ);
       md.waveNumbers.value.copy(s.waveNumbers); md.waveAmplitudes.value.copy(s.amplitudes);
@@ -612,23 +624,26 @@ export class ObjectManipulation {
         // (a band left above an empty glass drew a hollow tube of foam inside it).
         const depth = Math.max(0, s.fill - (md.liquidBottom.value as number));
         md.fillHeight.value = s.fill; md.foamThickness.value = Math.min(this.foamBase + this.pressure * PRESSURE_FOAM, depth);
+        bar?.setSurface(f.volume <= 1e-12 ? -1 : s.fill - bs.glassMesh.position.y * s.normal.y, s.normal);
         // The bottle shows its pressure: foam and bubbles build up under the cap.
         const co2 = Math.max(bs.foam.params.pressure, this.pressure);
-        if (!bs.foam.isPopped && Math.abs(co2 - this.co2Shown) > 0.02) { bs.bubbles.setCO2(co2); this.co2Shown = co2; }
+        if (!bar?.bubbles && !bs.foam.isPopped && Math.abs(co2 - this.co2Shown) > 0.02) { bs.bubbles.setCO2(co2); this.co2Shown = co2; }
       }
       md.foamTopAmount.value = 1;
       if (this.foamHead) this.foamHead.visible = false;
       // Bubbles rise along the axis of the vessel: drawn while it stands upright and holds liquid, from the level that is
       // left (they used to go for good once 2 % had been poured, which changed the look of a beer). Hysteresis on the tilt:
       // a sloshing surface does not blink them.
-      this.bubblesUpright = f.normal.y > (this.bubblesUpright ? 0.99 : 0.998);
-      const bubbling = this.bubbleVisible && this.bubblesUpright && f.fill - (md.liquidBottom.value as number) > 0.02;
-      if (bubbling && !(Math.abs(f.fill - this.bubbleFill) <= 0.004)) {
-        this.bubbleFill = f.fill; bs.bubbles.setFillHeight(this.bubbleRest + f.fill - this.initialFill);
+      if (!bar?.bubbles) {
+        this.bubblesUpright = f.normal.y > (this.bubblesUpright ? 0.99 : 0.998);
+        const bubbling = this.bubbleVisible && this.bubblesUpright && f.fill - (md.liquidBottom.value as number) > 0.02;
+        if (bubbling && !(Math.abs(f.fill - this.bubbleFill) <= 0.004)) {
+          this.bubbleFill = f.fill; bs.bubbles.setFillHeight(this.bubbleRest + f.fill - this.initialFill);
+        }
+        bs.bubbles.mesh.visible = bubbling;
       }
-      bs.bubbles.mesh.visible = bubbling;
       if (!this.spill && (f.parcels.length || f.splashes.length || f.films.some(m => m.active)))
-        this.spill = new LiquidSpill(this.scene, bs.stage.materials.socle.envMap);
+        this.spill = new LiquidSpill(this.scene, bs.stage.materials.socle.envMap, bs.object?.barContents?.spillBodyColor);
       this.spill?.update(f, md.liquidColor.value as Color, md.liquidDistance.value as number,
         bs.object?.medium?.foamColor ?? md.foamTopColor.value as Color);
       if (!this.interior && (f.spray.length || f.air.length || f.foam.length))

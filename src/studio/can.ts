@@ -591,6 +591,10 @@ function iceCube(s: number, rand: () => number): BufferGeometry {
   return g;
 }
 
+export function createIceCube(size: number, seed: number): BufferGeometry {
+  return iceCube(size, rng(seed));
+}
+
 /**
  * Bac et glaçons autour d'une canette de rayon `canRadius` posée au centre. Chaque glaçon tombe au point le plus bas
  * parmi 28 essais (carte de hauteur 96², empreinte ≈ 0,6 s), s'y enfonce un peu (empilement), avec un lacet quelconque

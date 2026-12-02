@@ -14,7 +14,7 @@ try {
     window.assetGpuErrors = [];
     s.renderer.backend.device.addEventListener('uncapturederror', e => window.assetGpuErrors.push(e.error.message));
   });
-  await page.locator('#more').click();
+  const openPicker = async () => { if (!await page.locator('#opts').isVisible()) await page.locator('#more').click(); };
   const sample = page.locator('#asset-sample'), part = page.locator('#asset-part'), finish = page.locator('#asset-finish');
   const capture = async () => page.evaluate(async () => {
     const s = window.__studio;
@@ -24,6 +24,7 @@ try {
   });
   const pictures = [];
   for (const id of ['flacon', 'etui', 'medaillon', 'carte']) {
+    await openPicker();
     await sample.selectOption(id);
     const title = await page.locator('#asset-name').textContent();
     const image = await capture();
@@ -146,6 +147,7 @@ try {
   await page.waitForFunction(() => document.getElementById('asset-name').textContent === 'deuxieme-objet.glb');
   await save.click();
   await page.waitForFunction(() => document.getElementById('asset-library').options.length === 3);
+  await openPicker();
   await library.selectOption({ label: 'atelier-test.glb' });
   await page.waitForFunction(() => document.getElementById('asset-name').textContent === 'atelier-test.glb');
   await page.locator('#asset-size').fill('195');
@@ -155,7 +157,7 @@ try {
 
   await page.reload();
   await page.waitForFunction(() => document.getElementById('asset-name').textContent === 'atelier-test.glb');
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   assert.equal(await library.locator('option').count(), 3);
   assert.equal(await page.locator('#asset-size').inputValue(), '195');
   assert.deepEqual(await page.evaluate(() => {
@@ -226,6 +228,7 @@ try {
   assert.equal(await page.evaluate(() => window.__studio.bs.root.visible), true);
   assert.deepEqual(await page.evaluate(() => window.assetGpuErrors), []);
   assert.deepEqual(logs.filter(line => /\[error\]|\[pageerror\]|Error while parsing WGSL/.test(line)), []);
+  await openPicker();
   await sample.selectOption('medaillon');
   assert.equal(await part.inputValue(), '1');
   const subjectFile = page.locator('#asset-volume-file');

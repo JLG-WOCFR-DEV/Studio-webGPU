@@ -31,6 +31,23 @@ try {
   assert.ok(drop > 15 && drop < 35, 'chute lisible depuis une prise immobile');
   advance(720);
   assert.ok(!fruit.busy && Math.abs(state().atMm[1] - 40) < 5, 'retour au repos sur la planche');
+
+  const restY = state().atMm[1];
+  await fruit.carry(0, 0, 0.8, 0);
+  advance(60);
+  await fruit.carry(0, 0.4, 1.15, 0);
+  for (let i = 0; i < 7; i++) fruit.update(1 / 120);
+  fruit.release();
+  const heights = [];
+  for (let i = 0; i < 240; i++) {
+    fruit.update(1 / 120);
+    heights.push(state().atMm[1]);
+  }
+  const impact = heights.findIndex(y => y < restY);
+  assert.ok(impact > 0, 'le lancer atteint la planche');
+  const rebound = Math.max(...heights.slice(impact)) - restY;
+  console.log({ firstReboundAboveRestMm: rebound });
+  assert.ok(rebound < 12, 'après le choc, le centre du fruit reste près de sa hauteur de repos');
 } finally {
   fruit.dispose();
   geometry.dispose();

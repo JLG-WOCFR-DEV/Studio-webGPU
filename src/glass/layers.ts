@@ -17,3 +17,6 @@ export const CLEAN_CAPTURE_LAYER = 29;
  * shafts.ts), qui se dessineraient dans cette passe ; 27 est celle du miroir du support, 29 et 30 sont prises.
  */
 export const GLASS_FAR_LAYER = 26;
+
+/** Lumière composée après le verre, testée contre la profondeur du décor sans verre. */
+export const AFTER_GLASS_LAYER = 25;

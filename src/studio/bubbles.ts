@@ -18,11 +18,23 @@
 // Les bulles sont sur BACKDROP_ONLY_LAYER (couche 30) : elles n'existent que dans les captures du BackdropManager,
 // donc vues et réfractées à travers le verre, et absentes du rendu principal.
 
-import { InstancedBufferAttribute, InstancedMesh, Matrix4, MeshBasicNodeMaterial, SphereGeometry, Vector3, type Texture } from 'three/webgpu';
+import { InstancedBufferAttribute, InstancedMesh, Matrix4, MeshBasicNodeMaterial, SphereGeometry, Vector3, type Mesh, type Object3D, type Texture } from 'three/webgpu';
+import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 import { Fn, attribute, clamp, cameraPosition, dot, float, mix, normalize, normalWorld, pmremTexture, pow, positionWorld, reflect, uniform, vec3 } from 'three/tsl';
 import { BACKDROP_ONLY_LAYER } from '../glass/layers.js';
 
+export interface BubbleSupport {
+  /** Rigid piece in drink-local coordinates and the part of its surface to sample. */
+  body: Object3D;
+  mesh: Mesh;
+  count: number;
+  /** Place the bead on the other side of a double-sided sheet. */
+  reverseNormal?: boolean;
+  inGlass: () => boolean;
+}
+
 export interface BubblesOptions {
+  supports?: BubbleSupport[];
   /** Échelle de la bouteille (défaut 4, comme `createBottle`). Les dimensions en mm sont multipliées par elle. */
   scale?: number;
   /** Épaisseur nominale de la paroi, en mm × échelle (défaut 3). */
@@ -59,7 +71,9 @@ export interface BubblesOptions {
 }
 
 interface Site { y: number; d: number; th: number; r: number; away: boolean; timer: number }
-interface Free { y: number; d: number; th: number; r0: number; r: number; age: number; wob: number; freq: number; phase: number; jit: number }
+interface Free { y: number; d: number; th: number; r0: number; r: number; age: number; wob: number; freq: number; phase: number; jit: number;
+  release?: { position: Vector3; outward: Vector3 } }
+interface GarnishSite { center: Vector3; normal: Vector3; radius: number; recovery: number; wet: boolean }
 
 const MM = 1e-3;
 const TWO_PI = Math.PI * 2;
@@ -96,6 +110,7 @@ export class Bubbles {
 
   private co2 = 0;
   private fill: number;
+  private surfaceNormal: Vector3 | null = null;
   private env: Texture | null;
   private readonly rnd: () => number;
   private readonly scale: number;
@@ -131,6 +146,9 @@ export class Bubbles {
   private streams: { y: number; d: number; th: number }[] = [];
   private streamNext = 0;
   private readonly m = new Matrix4();
+  private readonly point = new Vector3();
+  private readonly surfaceDirection = new Vector3();
+  private readonly supports: { support: BubbleSupport; first: number; sites: GarnishSite[] }[] = [];
 
   constructor(profile: readonly { readonly x: number; readonly y: number }[], fillHeight: number, opts: BubblesOptions = {}) {
     this.scale = opts.scale ?? 4;
@@ -170,11 +188,35 @@ export class Bubbles {
     this.material.depthWrite = false;
     this.buildMaterialNodes();
 
+    // Reserve extra instances after the free bubbles. Sample the actual triangles once,
+    // so the pattern follows each piece through rotation, melting and refilling.
+    let capacity = max;
+    const sampleRandom = mulberry32((opts.seed ?? 1) + 531);
+    for (const support of opts.supports ?? []) {
+      const { body, mesh, count } = support;
+      mesh.updateWorldMatrix(true, false);
+      const toBody = body.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+      const sampler = new MeshSurfaceSampler(mesh).build();
+      // Three exposes this method at runtime, but the installed declarations omit it.
+      (sampler as MeshSurfaceSampler & { setRandomGenerator(rng: () => number): void }).setRandomGenerator(sampleRandom);
+      const normal = new Vector3();
+      const sites = Array.from({ length: count }, () => {
+        const center = new Vector3();
+        sampler.sample(center, normal);
+        if (support.reverseNormal) normal.negate();
+        const radius = (0.27 + 0.53 * sampleRandom() ** 1.5) * MM * this.scale;
+        center.applyMatrix4(toBody).addScaledVector(normal.transformDirection(toBody), radius * 0.72);
+        return { center, normal: normal.clone(), radius, recovery: 0, wet: false };
+      });
+      this.supports.push({ support, first: capacity, sites });
+      capacity += count;
+    }
+
     const geo = new SphereGeometry(1, 12, 8);
     geo.name = 'bulle';
-    this.fade = new InstancedBufferAttribute(new Float32Array(max).fill(1), 1);
+    this.fade = new InstancedBufferAttribute(new Float32Array(capacity).fill(1), 1);
     geo.setAttribute('aFade', this.fade);
-    this.mesh = new InstancedMesh(geo, this.material, max);
+    this.mesh = new InstancedMesh(geo, this.material, capacity);
     this.mesh.name = 'bulles-co2';
     this.mesh.layers.set(BACKDROP_ONLY_LAYER);
     this.mesh.frustumCulled = false;
@@ -246,6 +288,15 @@ export class Bubbles {
     this.write();
   }
 
+  /** Follow the free surface of a drink represented by a separate liquid mesh. */
+  setLiquidSurface(level: number, normal: Vector3, hasLiquid: boolean): void {
+    if (this.mesh.visible === hasLiquid && level === this.fill && this.surfaceNormal?.equals(normal)) return;
+    this.fill = level;
+    (this.surfaceNormal ??= new Vector3()).copy(normal);
+    this.mesh.visible = hasLiquid;
+    if (hasLiquid) this.write(); else this.clear();
+  }
+
   /** Direction vers la lumière principale (repère de la bouteille, ou monde : le maillage n'a pas de rotation). */
   setLightDirection(d: { readonly x: number; readonly y: number; readonly z: number }): void {
     this.lightU.value.set(d.x, d.y, d.z).normalize();
@@ -269,7 +320,7 @@ export class Bubbles {
 
   /** Avance la simulation de dt secondes (par pas ≤ 1/60 s). Sans effet à CO₂ = 0. */
   update(dt: number): void {
-    if (this.co2 <= 0) return;
+    if (this.co2 <= 0 || (this.surfaceNormal && !this.mesh.visible)) return;
     let left = Math.max(0, dt);
     while (left > 1e-9) {
       const h = Math.min(STEP_MAX, left);
@@ -373,12 +424,15 @@ export class Bubbles {
   private clear(): void {
     this.free.fill(null);
     for (const s of this.sites) { s.away = false; s.timer = 0; }
+    for (const group of this.supports) for (const site of group.sites) site.recovery = 0;
     this.birthAcc = 0;
     this.write();
   }
 
   private step(h: number): void {
     const fill = this.fill, co2 = this.co2;
+    const n = this.surfaceNormal, rim = this.ys[this.ys.length - 1]!;
+    const depth = n ? rim - this.spawnY : fill - this.spawnY;
     // Naissances (taux × CO₂, plafonnées par les emplacements libres) : au hasard sur le fond, ou à tour de rôle sur les
     // sites de nucléation (trains de bulles).
     this.birthAcc += this.birthRate * co2 * h;
@@ -410,12 +464,54 @@ export class Bubbles {
       const b = this.free[k];
       if (!b) continue;
       b.age += h;
-      const frac = Math.min(1, Math.max(0, (b.y - this.spawnY) / (fill - this.spawnY)));
+      if (b.release && n) {
+        const { position, outward } = b.release;
+        // Peel off along the face normal, then accelerate towards the free surface.
+        const peel = Math.exp(-b.age * 11);
+        const travel = this.speed(b) * h;
+        position.addScaledVector(outward, travel * 0.85 * peel);
+        position.addScaledVector(n, travel * (0.95 - 0.72 * peel));
+        b.y = position.y;
+        const radial = Math.hypot(position.x, position.z);
+        const limit = Math.max(0, this.innerRadius(b.y) - b.r);
+        if (radial > limit) { position.x *= limit / radial; position.z *= limit / radial; }
+        if (position.dot(n) + b.r >= fill || b.y + b.r >= rim || b.y - b.r <= this.ys[0]!) {
+          this.free[k] = null;
+          this.onPop?.(fill, b.r);
+        }
+        continue;
+      }
+      const frac = Math.min(1, Math.max(0, (b.y - this.spawnY) / depth));
       b.r = b.r0 * (1 + GROWTH * frac);
       b.y += this.speed(b) * h;
-      if (b.y + b.r >= fill) {
+      const surfaceDistance = n ? b.y * n.y + b.d * (Math.cos(b.th) * n.x + Math.sin(b.th) * n.z) : b.y;
+      if (surfaceDistance + b.r >= fill || (n && b.y + b.r >= rim)) {
         this.free[k] = null;
         this.onPop?.(fill, b.r);
+      }
+    }
+    if (n) this.releaseFromGarnishes(h, n);
+  }
+
+  private releaseFromGarnishes(dt: number, up: Vector3): void {
+    const chance = this.detachRate * this.co2 * dt;
+    for (const { support, sites } of this.supports) {
+      for (const site of sites) {
+        if (site.recovery > 0) { site.recovery = Math.max(0, site.recovery - dt); continue; }
+        if (!site.wet || this.rnd() >= chance) continue;
+        const { body } = support;
+        const radius = site.radius * body.scale.x;
+        const center = this.point.copy(site.center).applyMatrix4(body.matrix);
+        if (this.fill - center.dot(up) < 4 * radius) continue;
+        const outward = site.normal.clone().transformDirection(body.matrix);
+        // Only release from surfaces with a clear upward tangent or outward path.
+        if (outward.dot(up) < -0.05) continue;
+        const slot = this.free.indexOf(null);
+        if (slot < 0) return;
+        const bubble = this.newFree(center.y, Math.hypot(center.x, center.z), Math.atan2(center.z, center.x), radius);
+        bubble.release = { position: center.clone(), outward };
+        this.free[slot] = bubble;
+        site.recovery = 1.5 + this.rnd() * 2.5;
       }
     }
   }
@@ -432,10 +528,43 @@ export class Bubbles {
     for (let k = 0; k < this.free.length; k++) {
       const b = this.free[k];
       if (!b || !on) { this.place(S + k, 0, 0, 0, 0, 0, 0); continue; }
+      if (b.release) {
+        const p = b.release.position;
+        const wet = this.surfaceNormal && p.dot(this.surfaceNormal) + b.r < this.fill;
+        this.writeSphere(S + k, p.x, p.y, p.z, wet ? b.r : 0);
+        continue;
+      }
       const sway = b.wob * Math.sin(TWO_PI * b.freq * b.age + b.phase);
       this.place(S + k, b.d, sway, b.th, b.y, b.r, b.r);
     }
-    this.mesh.count = on ? this.mesh.instanceMatrix.count : 0;
+    this.syncSurfaceSites();
+    this.mesh.count = on && (!this.surfaceNormal || this.mesh.visible) ? this.mesh.instanceMatrix.count : 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.fade.needsUpdate = true;
+  }
+
+  /** Refresh attached bubbles immediately when the bar moves or scales a garnish. */
+  syncSurfaceSites(): void {
+    if (!this.supports.length) return;
+    const n = this.surfaceNormal;
+    for (const { support, first, sites } of this.supports) {
+      const { body } = support;
+      body.updateMatrix();
+      const wet = n && this.mesh.visible && body.visible && support.inGlass();
+      for (const [i, site] of sites.entries()) {
+        const p = this.point.copy(site.center).applyMatrix4(body.matrix);
+        const r = site.radius * body.scale.x;
+        site.wet = !!wet && r > 0 && i + 0.5 <= this.co2 * sites.length && p.dot(n) + r < this.fill
+          && Math.hypot(p.x, p.z) + r <= this.innerRadius(p.y)
+          && p.y - r >= this.ys[0]! && p.y + r <= this.ys[this.ys.length - 1]!;
+        // A fresh bead grows at the same pore during the last second of recovery.
+        const growth = Math.max(0, 1 - site.recovery);
+        if (growth > 0 && growth < 1) {
+          p.addScaledVector(this.surfaceDirection.copy(site.normal).transformDirection(body.matrix), (growth - 1) * r * 0.72);
+        }
+        this.writeSphere(first + i, p.x, p.y, p.z, site.wet ? r * growth : 0);
+      }
+    }
     this.mesh.instanceMatrix.needsUpdate = true;
     this.fade.needsUpdate = true;
   }
@@ -459,6 +588,12 @@ export class Bubbles {
     const rmax = Math.max(0, this.innerRadius(y) - rBubble);
     const rad = Math.hypot(x, z);
     if (rad > rmax && rad > 0) { const f = rmax / rad; x *= f; z *= f; }
+    const n = this.surfaceNormal;
+    if (n && y * n.y + x * n.x + z * n.z + rBubble >= this.fill) scale = 0;
+    this.writeSphere(i, x, y, z, scale);
+  }
+
+  private writeSphere(i: number, x: number, y: number, z: number, scale: number): void {
     this.m.makeScale(scale, scale, scale);
     this.m.setPosition(x, y, z);
     this.mesh.setMatrixAt(i, this.m);

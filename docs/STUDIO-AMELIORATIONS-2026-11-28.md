@@ -78,6 +78,8 @@ Non fait, volontairement :
 
 ## Rendu
 
+- [ ] **Améliorer le TAAU du Studio.** Comparer notre reconstruction temporelle à la référence à résolution interne identique. Mesurer le temps GPU, les traînées au passage d’un objet et la stabilité des détails fins pendant une orbite, notamment sur le verre et les filaments lumineux. [Référence Three Advanced Techniques](https://three-advanced-techniques.com/rendering/taau/)
+
 - **Bokeh à couches avant / arrière séparées** (`src/render/lens.ts`, `?bokehsplit=0/1`, actif par défaut ;
   `BOKEH_SPLIT_DEFAULT`, lens.ts:33) : l'avant-plan est « devant le plan net et devant le pixel », CoC exacte en demi-
   résolution, couleur des points flous pondérée seule, bord intérieur de l'avant-plan translucide. Plus de franges autour

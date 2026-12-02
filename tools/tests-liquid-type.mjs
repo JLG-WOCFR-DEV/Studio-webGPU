@@ -37,7 +37,7 @@ try {
   });
   assert.ok(discharge.count > 1 && discharge.remaining === 0 && Math.abs(discharge.volume - 180) < 1e-5 &&
     discharge.diameterMm <= 3.31, JSON.stringify(discharge));
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   await page.locator('#type-face').selectOption('fraunces');
   await page.locator('#type-word').fill('ONDE');
   await page.locator('#type-weight').fill('688');
@@ -93,7 +93,7 @@ try {
   await presetName.press('Escape');
   assert.equal(await customPreset.count(), 1);
   await presets.getByRole('button', { name: 'Sirop' }).click();
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   if (process.env.TYPE_SHOT) await page.screenshot({ path: process.env.TYPE_SHOT });
   const flow = await page.evaluate(() => {
     const t = window.__studio.bs.object.lettering;
@@ -112,11 +112,11 @@ try {
   const settled = await state();
   assert.equal(settled.drops + settled.strands, 0);
   assert.ok(settled.wet >= pouring.wet && settled.pool > 0);
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   await page.locator('#type-clear').click();
   const clean = await state();
   assert.equal(clean.wet + clean.wrap + clean.pool + clean.drops + clean.strands, 0);
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   const spot = await page.evaluate(() => {
     const { camera, renderer, bs } = window.__studio;
     const type = bs.object.lettering;
@@ -134,7 +134,7 @@ try {
   await page.evaluate(() => window.__studio.advance(20));
   const localSettled = await state();
   assert.equal(localSettled.drops + localSettled.strands, 0);
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   assert.equal(await viscosity.inputValue(), '50');
   assert.equal(await rate.inputValue(), '50');
   const sample = () => page.evaluate(() => {
@@ -176,12 +176,12 @@ try {
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1');
   assert.equal(await page.locator('#type-viscosity').inputValue(), '100');
   assert.equal(await page.locator('#type-flow').inputValue(), '0');
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   assert.equal(await presets.getByRole('button', { pressed: true }).count(), 0);
   await presets.getByRole('button', { name: 'Goudron' }).click();
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1');
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   assert.equal(await presets.getByRole('button', { name: 'Goudron', pressed: true }).count(), 1);
   await customPreset.click();
   assert.equal(await customPreset.getAttribute('aria-pressed'), 'true');
@@ -226,7 +226,7 @@ try {
   assert.equal(await timeLeft(), duration);
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1');
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   await presets.getByRole('button', { name: 'Sirop', exact: true }).click();
   assert.equal(await actions.isVisible(), false);
   await renamed.click();
@@ -255,7 +255,7 @@ try {
   assert.equal(await rate.inputValue(), '18');
   await page.reload();
   await page.waitForFunction(() => document.documentElement.dataset.ready === '1');
-  await page.locator('#more').click();
+  await page.locator('#object-tools-btn').click();
   assert.equal(await legacyPreset.count() + await renamed.count(), 0);
   assert.equal(await customPreset.count(), 1);
 
@@ -263,7 +263,7 @@ try {
   other.on('pageerror', e => errors.push(e.message));
   await other.goto(page.url());
   await other.waitForFunction(() => document.documentElement.dataset.ready === '1');
-  await other.locator('#more').click();
+  await other.locator('#object-tools-btn').click();
   const incomingPresets = other.getByRole('group', { name: 'Préréglages du liquide' });
   const input = other.locator('#type-preset-import');
   const file = { name: download.suggestedFilename(), mimeType: 'application/json', buffer: archive };
@@ -290,7 +290,7 @@ try {
   assert.equal(await incomingPresets.getByRole('button', { name: 'Ne pas importer' }).count(), 0);
   await other.reload();
   await other.waitForFunction(() => document.documentElement.dataset.ready === '1');
-  await other.locator('#more').click();
+  await other.locator('#object-tools-btn').click();
   await incomingPresets.getByRole('button', { name: 'COULÉE LENTE (2)', exact: true }).click();
   assert.equal(await other.locator('#type-viscosity').inputValue(), '20');
   assert.equal(await other.locator('#type-flow').inputValue(), '91');
