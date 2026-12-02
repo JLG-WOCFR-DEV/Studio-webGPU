@@ -1,8 +1,8 @@
 import {
-  OrthographicCamera, RenderTarget, Vector2, HalfFloatType, FloatType, RGBAFormat, NearestFilter, LinearFilter, Scene, Mesh,
+  OrthographicCamera, PerspectiveCamera, Box3, RenderTarget, Vector2, HalfFloatType, FloatType, RGBAFormat, NearestFilter, LinearFilter, Scene, Mesh,
   InstancedBufferGeometry, BufferAttribute, StorageBufferAttribute, MeshBasicNodeMaterial, QuadMesh, NoBlending, AdditiveBlending,
   BackSide, FrontSide, DoubleSide, Color, Vector3, Matrix4, TSL,
-  type WebGPURenderer, type DirectionalLight, type Object3D, type Material, type Node, type Texture, type ComputeNode,
+  type WebGPURenderer, type DirectionalLight, type PointLight, type Object3D, type Material, type Node, type Texture, type ComputeNode,
 } from 'three/webgpu';
 import {
   Fn, If, vec2, vec3, vec4, float, uniform, texture, positionWorld, normalWorld, refract, normalize, dot,
@@ -94,9 +94,9 @@ function passMaterial(output: Node, side: typeof FrontSide | typeof BackSide = F
 interface SourcePass { front: MeshBasicNodeMaterial; frontParams: MeshBasicNodeMaterial; tint: MeshBasicNodeMaterial; back: MeshBasicNodeMaterial; backNormal: MeshBasicNodeMaterial }
 
 /**
- * Caustiques par carte de lumière (une lumière directionnelle).
+ * Caustiques par carte de lumière (directionnelle ou ponctuelle).
  *
- * Par frame, depuis la lumière (caméra orthographique) :
+ * Par frame, depuis la lumière :
  *   1. récepteurs : position monde de la première surface opaque (verres masqués)
  *   2. verres, faces avant : position ; normale + ior ; teinte
  *   3. verres, faces arrière : position ; normale (orientée vers l'intérieur)
@@ -110,6 +110,7 @@ interface SourcePass { front: MeshBasicNodeMaterial; frontParams: MeshBasicNodeM
 export class CausticsManager {
   readonly options: CausticsOptions;
   readonly camera = new OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
+  readonly pointCamera: PerspectiveCamera | null;
   readonly receivers: RenderTarget;
   readonly frontPos: RenderTarget;
   readonly frontNrm: RenderTarget;
@@ -126,6 +127,8 @@ export class CausticsManager {
 
   // Uniforms lus par le compute des rayons : groupe de rendu (rafraîchis à chaque appel, voir pièges du projet).
   private readonly lightDir = uniform(new Vector3(0, -1, 0)).setGroup(renderGroup);
+  private readonly lightOrigin = uniform(new Vector3()).setGroup(renderGroup);
+  private readonly tanHalfFov = uniform(0).setGroup(renderGroup);
   private readonly lightView = uniform(new Matrix4()).setGroup(renderGroup);
   /** Direction d'incidence des rayons dans le splat (perturbée dans le cône) ; lightDir reste l'axe de la caméra de lumière. */
   private readonly lightInc = uniform(new Vector3(0, -1, 0)).setGroup(renderGroup);
@@ -170,7 +173,8 @@ export class CausticsManager {
   private readonly savedVis: boolean[] = [];
   private readonly clear = new Color();
 
-  constructor(readonly renderer: WebGPURenderer, options: Partial<CausticsOptions> = {}) {
+  constructor(readonly renderer: WebGPURenderer, options: Partial<CausticsOptions> = {}, pointSource = false) {
+    this.pointCamera = pointSource ? new PerspectiveCamera(95, 1, 0.01, 50) : null;
     this.options = { ...DEFAULTS, ...options, center: (options.center ?? DEFAULTS.center).clone() };
     const s = this.options.mapSize;
     const f32 = renderer.hasFeature('float32-filterable');
@@ -286,7 +290,8 @@ export class CausticsManager {
     const tex = (t: Texture, p: Node<'vec2'>): Node<'vec4'> => texture(t, p).level(float(0));
     const toTex = (P: Node<'vec3'>): Node<'vec2'> => {
       const c = this.lightVP.mul(vec4(P, 1.0));
-      return vec2(c.x.mul(0.5).add(0.5), c.y.mul(0.5).add(0.5).oneMinus());
+      const ndc = this.pointCamera ? c.xy.div(max(c.w, 1e-4)) : c.xy;
+      return vec2(ndc.x.mul(0.5).add(0.5), ndc.y.mul(0.5).add(0.5).oneMinus());
     };
     // Schlick, annulé quand F0 = 0 (ior = 1 : aucune interface, donc aucune réflexion même rasante).
     const schlick = (cosT: Node<'float'>, f0: Node<'float'>): Node<'float'> =>
@@ -314,7 +319,8 @@ export class CausticsManager {
         const iorM = NP.w.div(max(F.w, 1e-4));
         const h = iorM.sub(1.0).mul(this.dispersionU).mul(0.025);
         const ior = max(iorM.add(h.mul(k)), 1.0);
-        const d1 = normalize(refract(Li, nF, float(1.0).div(ior)));
+        const incidence = this.pointCamera ? normalize(Fp.sub(this.lightOrigin)) : Li;
+        const d1 = normalize(refract(incidence, nF, float(1.0).div(ior)));
         // Sortie : intersection du rayon réfracté avec la face arrière, par point fixe sur la carte des faces
         // arrière vue depuis la lumière (même méthode que pour les récepteurs). Une estimation à la profondeur du
         // point d'entrée seulement est fausse près du bord et produit de fausses réflexions totales internes.
@@ -337,16 +343,34 @@ export class CausticsManager {
         for (let i = 0; i < 3; i++) {
           Q.assign(exitP.add(d2.mul(max(dot(geo(this.receivers.texture, toTex(Q)).sub(exitP), L), 0.0).div(denom))));
         }
-        newXY.assign(this.lightView.mul(vec4(Q, 1.0)).xy);
+        if (this.pointCamera) {
+          const clip = this.lightVP.mul(vec4(Q, 1.0));
+          newXY.assign(clip.xy.div(max(clip.w, 1e-4)));
+        } else newXY.assign(this.lightView.mul(vec4(Q, 1.0)).xy);
         // Transmission : Fresnel (Schlick) aux deux interfaces, Beer-Lambert sur le trajet intérieur, teinte.
         const f0 = pow(ior.sub(1.0).div(ior.add(1.0)), 2.0);
-        const T1 = schlick(dot(Li.negate(), nF), f0).oneMinus();
+        const T1 = schlick(dot(incidence.negate(), nF), f0).oneMinus();
         const T2 = schlick(dot(d2, nB.negate()), f0).oneMinus();
         const sigma = log(max(this.attColor as unknown as Node<'vec3'>, vec3(1e-4))).negate().div(max(float(this.attDist), 1e-4));
         const absorb = select(this.attOn.greaterThan(0.5), exp(sigma.negate().mul(t)), vec3(1.0));
         const tint = geo(this.frontTint.texture, gt);
-        const hasR = tex(this.receivers.texture, toTex(Q)).w.greaterThan(0.5);
-        w.assign(select(tir.or(hasR.not()), vec3(0.0), vec3(tint).mul(absorb).mul(T1.mul(T2))));
+        let hasR = tex(this.receivers.texture, toTex(Q)).w.greaterThan(0.5);
+        let transmission = vec3(tint).mul(absorb).mul(T1.mul(T2));
+        if (this.pointCamera) {
+          const T = toTex(Q);
+          const R = geo(this.receivers.texture, T);
+          // La carte perspective représente des angles solides. Corriger le rapport d'aires des
+          // triangles par le jacobien de projection, proportionnel à cos³ de l'angle à l'axe.
+          const fov2 = this.tanHalfFov.mul(this.tanHalfFov);
+          const projectedArea = (p: Node<'vec2'>) => dot(p, p).mul(fov2).add(1);
+          transmission = transmission.mul(pow(projectedArea(newXY).div(projectedArea(oldXY)), 1.5));
+          hasR = hasR.and(tir.not()).and(abs(newXY.x).lessThan(1)).and(abs(newXY.y).lessThan(1))
+            .and(dot(Q.sub(this.lightOrigin), L).greaterThan(0))
+            .and(length(R.sub(Q)).lessThan(length(Q.sub(this.lightOrigin)).mul(0.05)));
+          // Éviter les triangles géants d'un rayon perdu qui traverse la limite de la carte.
+          newXY.assign(select(hasR, newXY, oldXY));
+        }
+        w.assign(select(tir.or(hasR.not()), vec3(0.0), transmission));
         diag.assign(select(tir, vec3(0, 0, 1), select(hasR, vec3(0, 1, 0), vec3(1, 0, 0))));
       });
       const wOut = select(this.debugUnitWeight.greaterThan(0.5), select(w.x.add(w.y).add(w.z).greaterThan(0.0), vec3(1.0), vec3(0.0)), w);
@@ -432,21 +456,41 @@ export class CausticsManager {
   private hideAllSources(extra: readonly Object3D[]): void { for (const o of extra) o.visible = false; }
 
   /** Calcule la carte E. `hide` : objets à masquer pendant la passe récepteurs (tous les verres, natifs compris). */
-  update(scene: Scene, light: DirectionalLight, hide: readonly Object3D[] = []): void {
+  update(scene: Scene, light: DirectionalLight | PointLight, hide: readonly Object3D[] = []): void {
     const r = this.renderer;
     this.enabledU.value = this.enabled ? 1 : 0;
     if (!this.enabled || this.sources.length === 0) { this.wasEnabled = false; return; }
     const o = this.options;
-    // Caméra de lumière : orthographique, centrée sur la zone, alignée sur la direction de la lumière.
-    const dir = new Vector3().subVectors(light.target.getWorldPosition(new Vector3()), light.getWorldPosition(new Vector3())).normalize();
-    (this.lightDir.value as Vector3).copy(dir);
-    (this.lightColor.value as Color).copy(light.color).multiplyScalar(light.intensity);
-    const cam = this.camera;
-    cam.left = -o.extent; cam.right = o.extent; cam.top = o.extent; cam.bottom = -o.extent;
-    cam.near = 0.1; cam.far = o.extent * 8;
-    cam.position.copy(o.center).addScaledVector(dir, -o.extent * 4);
+    const origin = light.getWorldPosition(new Vector3());
+    const cam = this.pointCamera ?? this.camera;
+    let dir: Vector3;
+    if (cam instanceof PerspectiveCamera) {
+      // Visée sur le verre courant, avec une marge pour le trajet après réfraction.
+      const bounds = new Box3();
+      for (const mesh of this.sources) bounds.expandByObject(mesh);
+      const center = bounds.getCenter(new Vector3());
+      dir = center.sub(origin);
+      const distance = dir.length();
+      if (distance > 1e-4) dir.divideScalar(distance);
+      else dir.set(0, -1, 0);
+      const radius = bounds.getSize(new Vector3()).length() / 2;
+      const halfAngle = Math.asin(Math.min(0.98, radius / Math.max(distance, 1e-4)));
+      cam.fov = Math.max(100, Math.min(160, (halfAngle * 180 / Math.PI + 10) * 2));
+      cam.near = 0.01; cam.far = 50;
+      cam.position.copy(origin);
+      this.lightOrigin.value.copy(origin);
+      this.tanHalfFov.value = Math.tan(cam.fov * Math.PI / 360);
+    } else {
+      const sun = light as DirectionalLight;
+      dir = sun.target.getWorldPosition(new Vector3()).sub(origin).normalize();
+      cam.left = -o.extent; cam.right = o.extent; cam.top = o.extent; cam.bottom = -o.extent;
+      cam.near = 0.1; cam.far = o.extent * 8;
+      cam.position.copy(o.center).addScaledVector(dir, -o.extent * 4);
+    }
+    this.lightDir.value.copy(dir);
+    this.lightColor.value.copy(light.color).multiplyScalar(light.intensity);
     cam.up.set(Math.abs(dir.y) > 0.99 ? 1 : 0, Math.abs(dir.y) > 0.99 ? 0 : 1, 0);
-    cam.lookAt(o.center);
+    cam.lookAt(cam.position.clone().add(dir));
     cam.updateMatrixWorld(); cam.updateProjectionMatrix();
     // La caméra de lumière reste sur la direction NOMINALE (receiverNode() lit la carte avec lightVP) ; seule la
     // direction d'incidence des rayons du splat est tirée dans le cône.

@@ -15,6 +15,7 @@ import { PRISM_DEFAULT_GLASS, PRISM_GLASSES } from './prismBeam.js';
 import { GlassMaterial, BackdropManager, applyGlassScatter, type GlassGroup } from '../glass/index.js';
 import { WetGlass } from '../surface/WetGlass.js';
 import { CausticsManager } from '../caustics/CausticsManager.js';
+import { PlacedLightCaustics } from '../caustics/PlacedLightCaustics.js';
 import { FrameScheduler } from '../render/FrameScheduler.js';
 import { ImagePipeline, type ImageFlags } from '../render/pipeline.js';
 import { RectAreaLightShadow } from 'three-advanced-techniques';
@@ -532,12 +533,17 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   caustics.options.accumulate = true;
   // Spectre continu : franges en dégradé au lieu de trois liserés rouge, vert, bleu, pour le même nombre de tracés.
   caustics.options.spectrum = true;
-  stage.materials.socle.emissiveNode = add(caustics.receiverNode() as TslNode<'vec3'>, stage.puddle.glow.mul(SET.puddleGlow));
-  stage.materials.cyclorama.emissiveNode = caustics.receiverNode();
+  const placedCaustics = causticsOff ? null : new PlacedLightCaustics(renderer);
+  const receiverCaustics = () => {
+    const sun = caustics.receiverNode() as TslNode<'vec3'>;
+    return placedCaustics ? add(sun, placedCaustics.receiverNode()) : sun;
+  };
+  stage.materials.socle.emissiveNode = add(receiverCaustics(), stage.puddle.glow.mul(SET.puddleGlow));
+  stage.materials.cyclorama.emissiveNode = receiverCaustics();
   // Autres décors : mur, sol et piédestal à la place du cyclorama, du socle et du disque de rétroéclairage.
   let decorSet: DecorSet | null = null;
   if (opts.decor && opts.decor !== 'studio') {
-    decorSet = createDecorSet(opts.decor, stage.socleTop, () => caustics.receiverNode());
+    decorSet = createDecorSet(opts.decor, stage.socleTop, receiverCaustics);
     stage.group.add(decorSet.group);
     stage.cyclorama.visible = false;
     stage.socle.visible = false;
@@ -1166,6 +1172,8 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       shafts.setEnabled(image.currentFlags?.godrays ?? false);
       if (image.shafts) image.shafts.mediumStart.value = shafts.mediumStart;
       scheduler.run();
+      placedCaustics?.update(sceneNow, glassMesh, caustics.enabled && root.visible && glassMesh.visible,
+        scheduler.changed('glass'));
       for (const rs of rectShadowList) rs.render(renderer, sceneNow, cam);
       // Miroir du support : capture du verre pour sa caméra, son rendu, puis la capture de la vue principale.
       // Les captures du verre suivent l'échelle de rendu de la scène (suréchantillonnage temporel).
@@ -1220,6 +1228,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
       foamHead?.dispose();
       foam.dispose();
       labelLayers.dispose();
+      placedCaustics?.dispose();
       caustics.dispose();
       manager.removeGroup(group);
       glass.dispose();
