@@ -707,6 +707,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     // Reflets du verre (boîte frontale comprise) : une face plate tournée vers la caméra (bande sertie de « Pure
     // Diamonds ») reflétait sinon le devant sombre de la scène et virait au brun.
     if (stage.highlightEnvironment) capMatObj.envMap = stage.highlightEnvironment;
+    if (obj.prism) capMatObj.emissiveNode = receiverCaustics();
     if (C.engrave) { capBrand = C.engrave(capMatObj); capBrand.setText(C.brand ?? ''); }
     objCap = new Mesh(C.geometry, capMatObj);
     objCap.name = 'capot';
