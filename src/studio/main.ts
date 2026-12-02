@@ -406,7 +406,7 @@ function syncPixelRatio(): void {
 }
 /** Applique S.res. Peut reconstruire le graphe d'image : l'appelant attend `bs.image.prepare()` avant de s'y fier. */
 function applyResolution(): void {
-  bs.image.setUpscaling(S.res < 1);
+  bs.image.setUpscaling(S.res < 1, qs.get('taau') === 'mouvement');
   if (resAuto()) dynRes.reset();
   bs.image.setRenderScale(resAuto() ? dynRes.scale : S.res);
   syncPixelRatio();
@@ -2791,6 +2791,15 @@ quick.segmented(qSec, 'Résolution de rendu', [{ value: 0, label: 'Auto' }, ...[
     applyResolution();
     saveState();
     IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Résolution : graphe d’image non compilé', e));
+  });
+quick.segmented(qSec, 'TAAU à résolution réduite', [{ value: 'standard', label: 'Standard' }, { value: 'mouvement', label: 'Mouvement net' }] as const,
+  () => qs.get('taau') === 'mouvement' ? 'mouvement' : 'standard', (mode) => {
+    const url = new URL(location.href);
+    if (mode === 'mouvement') { qs.set('taau', mode); url.searchParams.set('taau', mode); }
+    else { qs.delete('taau'); url.searchParams.delete('taau'); }
+    history.replaceState(history.state, '', url);
+    applyResolution();
+    IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, console.warn);
   });
 quick.readout(qSec, 'Image calculée', () => {
   const d = renderer.getDrawingBufferSize(new Vector2());

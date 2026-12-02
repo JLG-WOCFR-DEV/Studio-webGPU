@@ -22,6 +22,7 @@ import {
   uv, vec2, vec3, float, int, smoothstep, step, abs, max, select, materialClearcoat, materialClearcoatRoughness, texture, Fn, mix, screenUV, builtinShadowContext, builtinAOContext, context, rtt,
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { taau as motionTaau } from 'three-advanced-techniques/rendering/taau/TAAUNode.js';
 import { taau } from 'three/addons/tsl/display/TAAUNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { ssr as stockSSR } from 'three/addons/tsl/display/SSRNode.js';
@@ -207,6 +208,7 @@ export class ImagePipeline {
   private traaNode: TraaInternals | null = null;
   /** Suréchantillonnage demandé (`setUpscaling`) et échelle de rendu demandée (`setRenderScale`). */
   private upscaling = false;
+  private motionReconstruction = false;
   private scale = 1;
   /** Entrée de la TAAU (passe de scène ou composition), dont la taille fixe le décalage ; null sans TAAU. */
   private taauInput: Scalable | null = null;
@@ -364,8 +366,9 @@ export class ImagePipeline {
    * Suréchantillonnage temporel : la TAAU remplace la TRAA et la scène est rendue à `renderScale`. Sans l'étage `traa`,
    * la demande est gardée mais reste sans effet. Changer cet état reconstruit le graphe (une compilation, puis `prepare`).
    */
-  setUpscaling(on: boolean): void {
-    if (this.upscaling === on) return;
+  setUpscaling(on: boolean, motionReconstruction = false): void {
+    if (this.upscaling === on && this.motionReconstruction === motionReconstruction) return;
+    this.motionReconstruction = motionReconstruction;
     this.upscaling = on;
     if (this.flags?.traa) this.build(this.flags);
   }
@@ -597,9 +600,21 @@ export class ImagePipeline {
           input = c as unknown as Node<'vec4'>;
         }
         this.taauInput = this.composite ?? (sp as unknown as Scalable);
-        t = taau(input as unknown as Parameters<typeof taau>[0], depth, sp.getTextureNode('velocity'), this.camera) as unknown as TraaInternals;
-        // Lu à la compilation du nœud (constante du shader).
-        (t as unknown as { currentFrameWeight: number }).currentFrameWeight = TAAU_FRAME_WEIGHT;
+        if (this.motionReconstruction) {
+          const resolve = motionTaau(input as Parameters<typeof motionTaau>[0], depth, sp.getTextureNode('velocity'), this.camera as Parameters<typeof motionTaau>[3],
+            { currentFrameWeight: TAAU_FRAME_WEIGHT, jitterPhases: HALTON.length });
+          // Glass captures need the same phase before the resolve applies its camera offset.
+          const phase = resolve as typeof resolve & { clearViewOffset(): void };
+          const clear = phase.clearViewOffset.bind(phase);
+          let index = 0;
+          phase.clearViewOffset = () => { clear(); index = (index + 1) % HALTON.length; };
+          t = { get _jitterIndex() { return index; }, getTextureNode: () => resolve.getTextureNode() as Node<'vec4'>,
+            dispose: () => resolve.dispose() };
+        } else {
+          t = taau(input as unknown as Parameters<typeof taau>[0], depth, sp.getTextureNode('velocity'), this.camera) as unknown as TraaInternals;
+          // Lu à la compilation du nœud (constante du shader).
+          (t as unknown as { currentFrameWeight: number }).currentFrameWeight = TAAU_FRAME_WEIGHT;
+        }
       } else {
         const traaInput = this.mrtNewtonSSR && f.ssr && node !== color
           ? rtt(node, null, null, { type: HalfFloatType })
