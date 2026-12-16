@@ -198,6 +198,7 @@
   .l-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   /* Carte holographique (holoCardControls.ts) : vignettes des surfaces et sections repliables à la manière de holo.spot. */
   #asset-options.holo-mode > :not(.l-head):not(#asset-light-field):not(#asset-card):not(#asset-save) { display: none; }
+  #asset-discard { border-left: 2px solid currentColor; padding-left: 10px; margin: 6px 0 10px; }
   .holo-panel { display: grid; gap: 10px; }
   .holo-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .holo-tile { display: grid; justify-items: center; gap: 3px; padding: 8px 4px 7px; border-radius: 10px; cursor: pointer;
@@ -873,6 +874,10 @@
       </div>
       <div id="asset-options" hidden>
         <div class="l-head"><strong id="asset-name"></strong><button class="btn" type="button" id="asset-close">Revenir au modèle</button></div>
+        <div id="asset-discard" role="alertdialog" aria-labelledby="asset-discard-text" hidden>
+          <p class="note" id="asset-discard-text"></p>
+          <div class="chips"><button type="button" id="asset-discard-confirm">Abandonner les modifications</button><button type="button" id="asset-discard-keep">Garder l’objet</button></div>
+        </div>
         <label id="asset-gltf-variant-field" hidden>Variante du fichier <select class="txt" id="asset-gltf-variant"></select></label>
         <label id="asset-light-field">Reflets de l’objet
           <select class="txt" id="asset-light"><option value="studio">Studio</option><option value="prismes">Prismes, décor gardé</option><option value="prismes-sombre">Prismes, fond sombre</option></select>
@@ -886,8 +891,9 @@
             <label class="btn file">Matière MaterialX…<input type="file" id="asset-mtlx-file" accept=".mtlx,.zip,image/png,image/jpeg,image/webp" multiple></label>
             <button class="btn" type="button" id="asset-mtlx-remove" hidden>Matière du modèle</button>
           </div>
+          <button class="btn" type="button" id="asset-mtlx-partial" hidden>Appliquer sans ces images</button>
           <label id="asset-mtlx-choice-field" hidden>Matière du document <select class="txt" id="asset-mtlx-choice"></select></label>
-          <p class="note" id="asset-mtlx-note">Un .mtlx seul, un .mtlx avec ses images (sélection multiple) ou une archive .mtlx.zip.</p>
+          <p class="note" id="asset-mtlx-note" role="status">Un .mtlx seul, un .mtlx avec ses images (sélection multiple) ou une archive .mtlx.zip.</p>
         </div>
         <div class="row2">
           <label>Finition <select class="txt" id="asset-finish"><option value="">Matériau d’origine</option></select></label>

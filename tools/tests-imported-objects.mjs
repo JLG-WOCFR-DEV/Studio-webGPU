@@ -132,6 +132,9 @@ try {
     return ['Façade', 'Contreplaque'].map(n => root.getObjectByName(n).material.look.variant);
   }), [3, 1]);
   await file.setInputFiles({ name: 'illisible.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from('invalid') });
+  // Des finitions non enregistrées : le volet demande confirmation avant d'ouvrir un autre fichier.
+  assert.equal(await page.$eval('#asset-discard', e => e.hidden), false);
+  await page.$eval('#asset-discard-confirm', b => b.click());
   await page.waitForFunction(() => document.getElementById('asset-status').textContent.includes('valide'));
   assert.equal(await page.locator('#asset-name').textContent(), 'atelier-test.glb');
 

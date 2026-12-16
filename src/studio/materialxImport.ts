@@ -93,3 +93,15 @@ export async function loadMaterialX(chosen: readonly File[]): Promise<MaterialXD
     for (const url of urls.values()) URL.revokeObjectURL(url);
   }
 }
+
+const MISSING_IMAGE = /Failed to load texture "([^"]+)"/;
+
+/** Images du document que le chargeur n'a pas trouvées (noms de fichier). */
+export function missingImages(doc: MaterialXDocument): string[] {
+  return [...doc.errors, ...doc.warnings].flatMap(m => MISSING_IMAGE.exec(m)?.[1] ?? []).map(uri => uri.slice(uri.lastIndexOf('/') + 1));
+}
+
+/** Erreurs de traduction qui rendent la matière inutilisable (nœud inconnu, graphe cassé) : tout sauf les images manquantes. */
+export function blockingErrors(doc: MaterialXDocument): string[] {
+  return doc.errors.filter(m => !MISSING_IMAGE.test(m));
+}

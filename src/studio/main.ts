@@ -3827,6 +3827,7 @@ mountImportedObjects(bs.stage.socleTop, {
     if (reopen) reopenTracer();
   },
   changed: updateImportedRender,
+  history: settingsHistory,
   light(asset, choice) {
     const prisms = choice !== 'studio';
     const reopen = prisms !== prismsOn && pt.active;

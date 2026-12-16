@@ -19,6 +19,14 @@ import type { MaterialXDocument } from './materialxImport.js';
 /** Matière d'un document MaterialX posée sur une pièce à la place de celle du modèle. */
 export interface PartMaterialX { doc: MaterialXDocument; name: string }
 
+/** État modifiable d'une pièce : matière de fond (MaterialX), finition par-dessus, relief. */
+export interface PartState { look: ObjectFoilLook | null; relief: PartRelief | null; materialX: PartMaterialX | null }
+/**
+ * État complet d'un objet importé (historique, réouverture). Les valeurs sont gardées par référence : chaque
+ * modification crée de nouveaux objets, donc la comparaison par identité suffit.
+ */
+export interface ObjectState { variant: number; sizeMM: number; parts: PartState[] }
+
 interface Part {
   mesh: Mesh;
   slot: number;
@@ -137,9 +145,11 @@ export class ImportedObject {
   private readonly variants: GltfVariants | null;
   private readonly defaults = new Map<Part, Material>();
   variant = -1;
-  /** Documents MaterialX chargés pour cet objet ; `pinned` reste vivant même sans pièce (choix en cours du volet). */
+  /**
+   * Documents MaterialX chargés pour cet objet. Gardés jusqu'à sa fermeture, même sans pièce qui s'en serve : une entrée
+   * d'historique (Annuler) ou la liste du volet peut encore y revenir.
+   */
   private readonly materialXDocs = new Set<MaterialXDocument>();
-  private pinned: MaterialXDocument | null = null;
 
   constructor(readonly name: string, model: Object3D, socle: number) {
     this.group.name = name;
@@ -278,23 +288,36 @@ export class ImportedObject {
       part.materialX = choice ? { ...choice } : null;
       this.rebuild(part, choice ? null : part.foil?.look ?? null, part.relief);
     }
-    this.releaseMaterialX();
   }
 
-  /** Garde un document en vie sans pièce qui s'en serve (null : aucun). */
-  pinMaterialX(doc: MaterialXDocument | null): void {
-    if (doc) this.materialXDocs.add(doc);
-    this.pinned = doc;
-    this.releaseMaterialX();
+  /** Confie un document à l'objet, qui le libérera à sa fermeture. */
+  retainMaterialX(doc: MaterialXDocument): void {
+    this.materialXDocs.add(doc);
   }
 
-  private releaseMaterialX(): void {
-    const used = new Set(this.parts.map(p => p.materialX?.doc));
-    for (const doc of this.materialXDocs) {
-      if (used.has(doc) || doc === this.pinned) continue;
-      this.materialXDocs.delete(doc);
-      doc.dispose();
-    }
+  state(): ObjectState {
+    return { variant: this.variant, sizeMM: this.sizeMM,
+      parts: this.parts.map(p => ({ look: p.foil?.look ?? null, relief: p.relief, materialX: p.materialX })) };
+  }
+
+  /**
+   * Remet un état (Annuler, Rétablir, réouverture) en une passe : matière de fond, finition et relief de chaque pièce
+   * sont posés ensemble, donc une finition sur une matière MaterialX survit (setMaterialX, lui, retire la finition).
+   */
+  restore(state: ObjectState): void {
+    if (state.parts.length !== this.parts.length) throw new Error('Les pièces enregistrées ne correspondent plus au modèle.');
+    if (state.variant !== this.variant) this.setVariant(state.variant);
+    const resized = Number.isFinite(state.sizeMM) && state.sizeMM >= 5 && state.sizeMM <= 5000 && state.sizeMM !== this.sizeMM;
+    if (resized) this.sizeMM = state.sizeMM;
+    state.parts.forEach((wanted, i) => {
+      const part = this.parts[i]!;
+      const mtlx = wanted.materialX && wanted.materialX.doc.materials.has(wanted.materialX.name) ? wanted.materialX : null;
+      const sameMaterial = mtlx?.doc === part.materialX?.doc && mtlx?.name === part.materialX?.name;
+      if (!resized && sameMaterial && wanted.look === (part.foil?.look ?? null) && wanted.relief === part.relief) return;
+      if (mtlx) this.materialXDocs.add(mtlx.doc);
+      part.materialX = mtlx;
+      this.rebuild(part, wanted.look, wanted.relief);
+    });
   }
 
   setSizeMM(size: number): void {
@@ -311,8 +334,8 @@ export class ImportedObject {
     for (const part of this.parts) if (part.edited) this.rebuild(part, null, null);
     // Les pièces reviennent à leur matière d'origine avant la libération des documents MaterialX.
     for (const part of this.parts) if (part.materialX) { part.materialX = null; this.show(part, part.original); }
-    this.pinned = null;
-    this.releaseMaterialX();
+    for (const doc of this.materialXDocs) doc.dispose();
+    this.materialXDocs.clear();
     this.holo?.dispose();
     this.group.removeFromParent();
     release(this.group, this.originalGeometries, [...this.parts.map(p => p.original), ...this.defaults.values(), ...this.variantMaterials()]);

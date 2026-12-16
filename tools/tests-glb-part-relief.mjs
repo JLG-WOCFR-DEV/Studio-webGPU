@@ -41,7 +41,8 @@ try {
     await page.waitForFunction(() => document.querySelector('#asset-status').textContent.includes('sauvegardé sur'));
     await page.reload();
     await page.waitForFunction(() => document.querySelector('#asset-name').textContent === 'plaques.glb');
-    if (!await part.isVisible()) await page.locator('#more').click();
+    // Depuis le 2 décembre, les pièces sont dans le tiroir de l'objet, pas dans « Plus ».
+    if (!await part.isVisible()) await page.locator('#object-tools-btn').click();
   }
 
   await page.locator('#more').click();
@@ -123,7 +124,7 @@ try {
     });
   });
   await page.reload(); await page.waitForFunction(() => document.querySelector('#asset-name').textContent === 'plaques.glb');
-  if (!await part.isVisible()) await page.locator('#more').click();
+  if (!await part.isVisible()) await page.locator('#object-tools-btn').click();
   await part.selectOption('0'); assert.match(await trigger.innerText(), /Aucun/i);
   assert.deepEqual(logs.filter(s => /\[pageerror\]|Error while parsing WGSL/.test(s)), []);
   console.log('PASS coutures de matériau partagé, deux reliefs indépendants, réglages et motif restaurés, suppression ciblée, ancienne sauvegarde.');

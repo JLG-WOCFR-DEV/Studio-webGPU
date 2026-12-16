@@ -86,6 +86,17 @@ export class SettingsHistory {
     this.onChange();
   }
 
+  /** Retire des entrées devenues sans objet (objet importé refermé) : Annuler ne doit pas annoncer un geste sans effet. */
+  forget(test: (entry: HistoryEntry) => boolean): void {
+    const before = this.undoStack.length + this.redoStack.length;
+    for (const stack of [this.undoStack, this.redoStack]) {
+      const kept = stack.filter((e) => !test(e));
+      stack.splice(0, stack.length, ...kept);
+    }
+    if (this.last && test(this.last.entry)) this.last = null;
+    if (this.undoStack.length + this.redoStack.length !== before) this.onChange();
+  }
+
   undo(): string | null {
     const e = this.undoStack.pop();
     if (!e) return null;
