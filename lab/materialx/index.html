@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Essai MaterialXLoader</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 13px system-ui, sans-serif; overflow: hidden; }
+  canvas { display: block; }
+  #etiquettes span { position: absolute; transform: translate(-50%, 0); white-space: nowrap; text-align: center; }
+  #etiquettes small { display: block; color: #e88; }
+  #etiquettes small.ok { color: #8c8; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "/vendor/three-r188/build/three.webgpu.js",
+  "three/webgpu": "/vendor/three-r188/build/three.webgpu.js",
+  "three/tsl": "/vendor/three-r188/build/three.tsl.js",
+  "three/addons/": "/vendor/three-r188/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="etiquettes"></div>
+<script type="module">
+// Banc d'essai du MaterialXLoader de three r188dev : une sphère par document .mtlx du dossier.
+import * as THREE from 'three/webgpu';
+import { MaterialXLoader } from 'three/addons/loaders/MaterialXLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const FICHIERS = ['laiton', 'or-gltf', 'peinture-vernie', 'velours',
+  'marbre-procedural', 'beton-texture', 'verre-openpbr', 'noeud-inconnu'];
+
+const test = window.__test = { ready: false, three: THREE.REVISION, results: [], gpuErrors: [] };
+
+const renderer = new THREE.WebGPURenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+await renderer.init();
+renderer.backend.device?.addEventListener?.('uncapturederror', (e) => test.gpuErrors.push(e.error.message));
+test.backend = renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x202024);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const soleil = new THREE.DirectionalLight(0xffffff, 1.5);
+soleil.position.set(3, 5, 4);
+scene.add(soleil);
+
+// Damier derrière les sphères : rend la réfraction du verre lisible.
+const damier = new THREE.CanvasTexture(Object.assign(document.createElement('canvas'), { width: 8, height: 8 }));
+{ const c = damier.image.getContext('2d'); for (let i = 0; i < 64; i++) { c.fillStyle = (i + (i >> 3)) % 2 ? '#d8d8d8' : '#333'; c.fillRect(i % 8, i >> 3, 1, 1); } }
+damier.magFilter = THREE.NearestFilter; damier.colorSpace = THREE.SRGBColorSpace;
+damier.wrapS = damier.wrapT = THREE.RepeatWrapping; damier.repeat.set(6, 3);
+const fond = new THREE.Mesh(new THREE.PlaneGeometry(12, 6), new THREE.MeshStandardNodeMaterial({ map: damier, roughness: 0.8 }));
+fond.position.z = -2.5;
+scene.add(fond);
+
+const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 50);
+camera.position.set(0, 0, 9.5);
+
+const sphere = new THREE.SphereGeometry(0.8, 96, 64);
+sphere.computeTangents?.();
+const loader = new MaterialXLoader().setPath('./');
+const etiquettes = document.getElementById('etiquettes');
+
+await Promise.all(FICHIERS.map(async (nom, i) => {
+  const x = (i % 4 - 1.5) * 2.1, y = i < 4 ? 1.05 : -1.05;
+  const r = { file: `${nom}.mtlx`, ok: false, materials: [], errors: [], warnings: [], ms: 0 };
+  test.results[i] = r;
+  const t0 = performance.now();
+  let materiau;
+  try {
+    // throwOnErrors: false pour garder le journal même quand la traduction échoue.
+    const res = await new MaterialXLoader().setPath('./').loadAsync(`${nom}.mtlx`, { throwOnErrors: false });
+    r.materials = Object.keys(res.materials);
+    r.errors = res.errors.map((e) => e.message);
+    r.warnings = res.warnings.map((w) => w.message);
+    materiau = Object.values(res.materials)[0];
+    r.type = materiau?.type;
+    r.ok = !!materiau && r.errors.length === 0;
+  } catch (e) {
+    r.errors.push(String(e.message || e));
+  }
+  r.ms = Math.round(performance.now() - t0);
+  const mesh = new THREE.Mesh(sphere, materiau || new THREE.MeshBasicNodeMaterial({ color: 0xff00ff }));
+  mesh.position.set(x, y, 0);
+  scene.add(mesh);
+  r.mesh = mesh;
+}));
+
+// Compilation par matière pour attribuer chaque erreur de shader à son fichier.
+for (const r of test.results) {
+  const t0 = performance.now();
+  try { await renderer.compileAsync(r.mesh, camera, scene); r.compiled = true; }
+  catch (e) { r.compiled = false; r.errors.push('compilation : ' + (e.message || e)); r.ok = false; }
+  r.compileMs = Math.round(performance.now() - t0);
+}
+
+function placerEtiquettes() {
+  etiquettes.innerHTML = '';
+  for (const r of test.results) {
+    const p = r.mesh.position.clone().add(new THREE.Vector3(0, -0.95, 0)).project(camera);
+    const s = document.createElement('span');
+    s.style.left = `${(p.x + 1) / 2 * innerWidth}px`;
+    s.style.top = `${(1 - p.y) / 2 * innerHeight}px`;
+    const etat = r.ok ? `${r.type} · ${r.warnings.length} avert.` : (r.errors[0] || 'échec').slice(0, 60);
+    s.innerHTML = `${r.materials[0] || r.file}<small class="${r.ok ? 'ok' : ''}">${etat}</small>`;
+    etiquettes.appendChild(s);
+  }
+}
+placerEtiquettes();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight); placerEtiquettes();
+});
+
+let frames = 0;
+renderer.setAnimationLoop(() => {
+  for (const r of test.results) r.mesh.rotation.y += 0.004;
+  renderer.render(scene, camera);
+  if (++frames === 10) test.ready = true;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <gltf_pbr name="SR_or" type="surfaceshader">
+    <input name="base_color" type="color3" value="1.0, 0.77, 0.34"/>
+    <input name="metallic" type="float" value="1"/>
+    <input name="roughness" type="float" value="0.45"/>
+  </gltf_pbr>
+  <surfacematerial name="Or brossé glTF" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_or"/>
+  </surfacematerial>
+</materialx>

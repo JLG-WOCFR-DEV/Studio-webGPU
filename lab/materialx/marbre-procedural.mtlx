@@ -1,0 +1,50 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG_marbre">
+    <position name="pos" type="vector3" space="object"/>
+    <multiply name="pos_echelle" type="vector3">
+      <input name="in1" type="vector3" nodename="pos"/>
+      <input name="in2" type="float" value="3"/>
+    </multiply>
+    <fractal3d name="bruit" type="float">
+      <input name="position" type="vector3" nodename="pos_echelle"/>
+      <input name="octaves" type="integer" value="5"/>
+    </fractal3d>
+    <extract name="px" type="float">
+      <input name="in" type="vector3" nodename="pos_echelle"/>
+      <input name="index" type="integer" value="0"/>
+    </extract>
+    <multiply name="bruit_fort" type="float">
+      <input name="in1" type="float" nodename="bruit"/>
+      <input name="in2" type="float" value="6"/>
+    </multiply>
+    <add name="phase" type="float">
+      <input name="in1" type="float" nodename="px"/>
+      <input name="in2" type="float" nodename="bruit_fort"/>
+    </add>
+    <sin name="onde" type="float">
+      <input name="in" type="float" nodename="phase"/>
+    </sin>
+    <absval name="veine" type="float">
+      <input name="in" type="float" nodename="onde"/>
+    </absval>
+    <power name="veine_fine" type="float">
+      <input name="in1" type="float" nodename="veine"/>
+      <input name="in2" type="float" value="0.25"/>
+    </power>
+    <mix name="couleur" type="color3">
+      <input name="bg" type="color3" value="0.12, 0.13, 0.16"/>
+      <input name="fg" type="color3" value="0.92, 0.91, 0.88"/>
+      <input name="mix" type="float" nodename="veine_fine"/>
+    </mix>
+    <output name="out_color" type="color3" nodename="couleur"/>
+  </nodegraph>
+  <standard_surface name="SR_marbre" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_marbre" output="out_color"/>
+    <input name="specular_roughness" type="float" value="0.12"/>
+    <input name="coat" type="float" value="0.4"/>
+  </standard_surface>
+  <surfacematerial name="Marbre procédural" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_marbre"/>
+  </surfacematerial>
+</materialx>

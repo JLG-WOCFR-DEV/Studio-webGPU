@@ -6,6 +6,7 @@ import { importVolumeSubject } from './volumeSubject.js';
 import { mountHoloCardPanel } from './holoCardControls.js';
 import { DEFAULT_PART_RELIEF, type PartRelief } from './partRelief.js';
 import { mountReliefPicker } from './reliefPicker.js';
+import { loadMaterialX, type MaterialXDocument } from './materialxImport.js';
 
 const VARIANTS: Partial<Record<ObjectFoil, readonly string[]>> = {
   holo: ['Parallèle', 'Concentrique', 'Radial'],
@@ -42,7 +43,7 @@ export function mountImportedObjects(socle: number, events: {
   const volumeFile = get<HTMLInputElement>('volume-file'), volumeName = get('volume-name');
   let selectedLook: ObjectFoilLook | null = null;
   let artRequest = 0;
-  let preparingVolume = false, preparingRelief = false;
+  let preparingVolume = false, preparingRelief = false, preparingMaterialX = false;
   let asset: ImportedObject | null = null;
   let unmountCard: (() => void) | null = null;
   const cardPanel = get('card'), light = get<HTMLSelectElement>('light'), gltfVariant = get<HTMLSelectElement>('gltf-variant');
@@ -62,6 +63,69 @@ export function mountImportedObjects(socle: number, events: {
   const strength = get<HTMLInputElement>('relief-strength'), tiling = get<HTMLInputElement>('relief-tiling');
   const layer = get<HTMLSelectElement>('relief-layer'), invert = get<HTMLInputElement>('relief-invert');
   const selectedPart = () => part.selectedIndex >= 0 ? Number(part.value) : -1;
+
+  // Matière MaterialX de la pièce choisie (« Tout l’objet » : celle de la première pièce).
+  const mtlxFile = get<HTMLInputElement>('mtlx-file'), mtlxRemove = get<HTMLButtonElement>('mtlx-remove');
+  const mtlxChoice = get<HTMLSelectElement>('mtlx-choice'), mtlxNote = get('mtlx-note');
+  const MTLX_HINT = mtlxNote.textContent ?? '';
+  let mtlxDoc: MaterialXDocument | null = null, mtlxRequest = 0;
+
+  function mtlxSummary(doc: MaterialXDocument): string {
+    const missing = [...doc.errors, ...doc.warnings].flatMap(m => /Failed to load texture "([^"]+)"/.exec(m)?.[1] ?? [])
+      .map(uri => uri.slice(uri.lastIndexOf('/') + 1));
+    if (missing.length) return `MaterialX « ${doc.name} » : ${missing.length === 1 ? 'image introuvable' : `${missing.length} images introuvables`} (${missing.join(', ')}). Sélectionnez-les avec le .mtlx, ou choisissez l’archive .mtlx.zip.`;
+    const issues = [...doc.errors, ...doc.warnings];
+    if (!issues.length) return `MaterialX « ${doc.name} »${doc.materials.size > 1 ? `, ${doc.materials.size} matières` : ''}.`;
+    return `MaterialX « ${doc.name} » : ${doc.errors.length} erreur(s), ${doc.warnings.length} avertissement(s). ${issues[0]}`;
+  }
+
+  function paintMaterialX() {
+    const index = selectedPart();
+    const current = asset ? asset.materialX(Math.max(0, index)) : null;
+    const any = !!asset && (index < 0 ? asset.parts.some((_, i) => asset!.materialX(i)) : !!current);
+    mtlxDoc = current?.doc ?? null;
+    asset?.pinMaterialX(mtlxDoc);
+    mtlxRemove.hidden = !any;
+    const names = mtlxDoc ? [...mtlxDoc.materials.keys()] : [];
+    mtlxChoice.replaceChildren(...names.map(n => new Option(n, n)));
+    if (current) mtlxChoice.value = current.name;
+    get('mtlx-choice-field').hidden = names.length < 2;
+    mtlxNote.textContent = mtlxDoc ? mtlxSummary(mtlxDoc) : MTLX_HINT;
+  }
+
+  function applyMaterialX(doc: MaterialXDocument | null, name = '') {
+    if (!asset || asset.holo) return;
+    asset.setMaterialX(selectedPart(), doc ? { doc, name } : null);
+    refresh(asset.look(selectedPart()));
+    if (selectedPart() < 0) finish.value = byPart.value;
+    paintReliefControls();
+    paintMaterialX();
+    revision++;
+    if (source?.id) status.textContent = 'Modifications à enregistrer.';
+    updateSave();
+    events.changed();
+  }
+
+  mtlxFile.addEventListener('change', async () => {
+    const chosen = [...mtlxFile.files ?? []];
+    mtlxFile.value = '';
+    if (!chosen.length || !asset) return;
+    const job = ++mtlxRequest, object = asset, objectRequest = request;
+    preparingMaterialX = true;
+    updateSave();
+    mtlxNote.textContent = 'Traduction du document MaterialX…';
+    try {
+      const doc = await loadMaterialX(chosen);
+      if (asset !== object || request !== objectRequest || job !== mtlxRequest) { doc.dispose(); return; }
+      applyMaterialX(doc, doc.materials.keys().next().value!);
+    } catch (error) {
+      if (job === mtlxRequest) mtlxNote.textContent = error instanceof Error ? error.message : 'Document MaterialX illisible.';
+    } finally {
+      if (job === mtlxRequest) { preparingMaterialX = false; updateSave(); }
+    }
+  });
+  mtlxChoice.addEventListener('change', () => { if (mtlxDoc) applyMaterialX(mtlxDoc, mtlxChoice.value); });
+  mtlxRemove.addEventListener('click', () => applyMaterialX(null));
   const readRelief = () => asset?.relief(selectedPart()) ?? DEFAULT_PART_RELIEF;
   let reliefPicker: ReturnType<typeof mountReliefPicker> | undefined;
 
@@ -165,7 +229,7 @@ export function mountImportedObjects(socle: number, events: {
 
   function updateSave() {
     save.hidden = !source;
-    save.disabled = saving || preparingVolume || preparingRelief || revision === savedRevision;
+    save.disabled = saving || preparingVolume || preparingRelief || preparingMaterialX || revision === savedRevision;
     save.textContent = saving ? 'Enregistrement…' : source?.id ? 'Mettre à jour l’objet' : 'Enregistrer l’objet';
   }
 
@@ -199,6 +263,9 @@ export function mountImportedObjects(socle: number, events: {
     part.value = String(Math.max(0, first));
     refresh(next.look(Number(part.value)));
     selectReliefPart();
+    mtlxRequest++;
+    preparingMaterialX = false;
+    paintMaterialX();
     status.textContent = `${next.parts.length} ${next.parts.length === 1 ? 'pièce' : 'pièces'}${source?.id ? ' · objet sauvegardé' : ''}`;
     // Carte holographique : son volet remplace les finitions par pièce.
     panel.classList.toggle('holo-mode', !!next.holo);
@@ -233,6 +300,19 @@ export function mountImportedObjects(socle: number, events: {
       if (Array.isArray(record.reliefs) && record.reliefs.length === next.parts.length) {
         record.reliefs.forEach((relief, i) => { if (relief) next!.setRelief(i, relief); });
       }
+      if (Array.isArray(record.materialX) && record.materialX.length === next.parts.length) {
+        // Un même document posé sur plusieurs pièces n'est traduit qu'une fois (mêmes fichiers dans l'enregistrement).
+        const docs = new Map<readonly File[], Promise<MaterialXDocument>>();
+        for (const [i, saved] of record.materialX.entries()) {
+          if (!saved) continue;
+          if (!docs.has(saved.files)) docs.set(saved.files, loadMaterialX(saved.files));
+          const doc = await docs.get(saved.files)!;
+          if (request !== job) { for (const d of docs.values()) void d.then(x => x.dispose(), () => {}); return; }
+          if (doc.materials.has(saved.material)) next.setMaterialX(i, { doc, name: saved.material });
+        }
+        // Un document dont la matière a disparu n'est tenu par aucune pièce : libéré tout de suite.
+        for (const d of docs.values()) { const doc = await d; next.pinMaterialX(doc); next.pinMaterialX(null); }
+      }
       install(next, model.sample, { model, id });
       next = undefined;
     } catch (error) {
@@ -251,6 +331,10 @@ export function mountImportedObjects(socle: number, events: {
     if (!asset || !source || save.disabled) return;
     const current = asset, currentSource = source, currentRevision = revision;
     const reliefs = current.parts.map((_, i) => current.relief(i));
+    const materialX = current.parts.map((_, i) => {
+      const choice = current.materialX(i);
+      return choice ? { files: choice.doc.files, material: choice.name } : null;
+    });
     const record: SavedObject = {
       id: currentSource.id ?? crypto.randomUUID(),
       name: current.name,
@@ -259,6 +343,7 @@ export function mountImportedObjects(socle: number, events: {
       ...(current.variant >= 0 ? { variant: current.variant } : {}),
       looks: current.parts.map((_, i) => current.look(i)),
       ...(reliefs.some(Boolean) ? { reliefs } : {}),
+      ...(materialX.some(Boolean) ? { materialX } : {}),
       updatedAt: Date.now(),
     };
     saving = true;
@@ -311,6 +396,7 @@ export function mountImportedObjects(socle: number, events: {
     if (!asset) return;
     asset.setVariant(Number(gltfVariant.value));
     refresh(asset.look(Number(part.value)));
+    paintMaterialX();
     revision++;
     if (source?.id) status.textContent = 'Modifications à enregistrer.';
     updateSave();
@@ -325,6 +411,9 @@ export function mountImportedObjects(socle: number, events: {
     asset = null;
     source = null;
     selectReliefPart();
+    mtlxRequest++;
+    preparingMaterialX = false;
+    paintMaterialX();
     activeObjectID(null);
     panel.hidden = true;
     status.textContent = '';
@@ -335,6 +424,7 @@ export function mountImportedObjects(socle: number, events: {
     refresh(asset?.look(Number(part.value)) ?? null);
     if (part.value === '-1') finish.value = byPart.value;
     selectReliefPart();
+    paintMaterialX();
   });
   function apply(look: ObjectFoilLook | null) {
     if (!asset) return;

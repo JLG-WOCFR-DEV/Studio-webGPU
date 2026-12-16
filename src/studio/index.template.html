@@ -881,6 +881,14 @@
           <label>Pièce <select class="txt" id="asset-part"></select></label>
           <label>Dimension réelle (mm) <input class="txt" type="number" id="asset-size" min="5" max="5000" step="1"></label>
         </div>
+        <div id="asset-mtlx">
+          <div class="row2">
+            <label class="btn file">Matière MaterialX…<input type="file" id="asset-mtlx-file" accept=".mtlx,.zip,image/png,image/jpeg,image/webp" multiple></label>
+            <button class="btn" type="button" id="asset-mtlx-remove" hidden>Matière du modèle</button>
+          </div>
+          <label id="asset-mtlx-choice-field" hidden>Matière du document <select class="txt" id="asset-mtlx-choice"></select></label>
+          <p class="note" id="asset-mtlx-note">Un .mtlx seul, un .mtlx avec ses images (sélection multiple) ou une archive .mtlx.zip.</p>
+        </div>
         <div class="row2">
           <label>Finition <select class="txt" id="asset-finish"><option value="">Matériau d’origine</option></select></label>
           <label id="asset-variant-field" hidden>Variante <select class="txt" id="asset-variant"></select></label>

@@ -1,0 +1,36 @@
+<?xml version="1.0"?>
+<materialx version="1.39" fileprefix="../../assets/plaques/">
+  <nodegraph name="NG_beton">
+    <texcoord name="uv" type="vector2"/>
+    <multiply name="uv_echelle" type="vector2">
+      <input name="in1" type="vector2" nodename="uv"/>
+      <input name="in2" type="float" value="2"/>
+    </multiply>
+    <image name="albedo" type="color3">
+      <input name="file" type="filename" value="concrete_floor_worn_001_diff_1k.jpg" colorspace="srgb_texture"/>
+      <input name="texcoord" type="vector2" nodename="uv_echelle"/>
+    </image>
+    <image name="rugosite" type="float">
+      <input name="file" type="filename" value="concrete_floor_worn_001_rough_1k.jpg"/>
+      <input name="texcoord" type="vector2" nodename="uv_echelle"/>
+    </image>
+    <image name="normale_tex" type="vector3">
+      <input name="file" type="filename" value="concrete_floor_worn_001_nor_gl_1k.jpg"/>
+      <input name="texcoord" type="vector2" nodename="uv_echelle"/>
+    </image>
+    <normalmap name="normale" type="vector3">
+      <input name="in" type="vector3" nodename="normale_tex"/>
+    </normalmap>
+    <output name="out_albedo" type="color3" nodename="albedo"/>
+    <output name="out_rugosite" type="float" nodename="rugosite"/>
+    <output name="out_normale" type="vector3" nodename="normale"/>
+  </nodegraph>
+  <standard_surface name="SR_beton" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_beton" output="out_albedo"/>
+    <input name="specular_roughness" type="float" nodegraph="NG_beton" output="out_rugosite"/>
+    <input name="normal" type="vector3" nodegraph="NG_beton" output="out_normale"/>
+  </standard_surface>
+  <surfacematerial name="Béton texturé" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_beton"/>
+  </surfacematerial>
+</materialx>

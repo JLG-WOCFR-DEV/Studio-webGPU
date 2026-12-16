@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <open_pbr_surface name="SR_peinture" type="surfaceshader">
+    <input name="base_color" type="color3" value="0.55, 0.03, 0.04"/>
+    <input name="base_metalness" type="float" value="0.3"/>
+    <input name="specular_roughness" type="float" value="0.35"/>
+    <input name="coat_weight" type="float" value="1"/>
+    <input name="coat_roughness" type="float" value="0.03"/>
+    <input name="coat_ior" type="float" value="1.6"/>
+  </open_pbr_surface>
+  <surfacematerial name="Peinture vernie" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_peinture"/>
+  </surfacematerial>
+</materialx>

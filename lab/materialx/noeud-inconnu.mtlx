@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodegraph name="NG_inconnu">
+    <noeud_qui_nexiste_pas name="mystere" type="color3"/>
+    <output name="out" type="color3" nodename="mystere"/>
+  </nodegraph>
+  <standard_surface name="SR_inconnu" type="surfaceshader">
+    <input name="base_color" type="color3" nodegraph="NG_inconnu" output="out"/>
+  </standard_surface>
+  <surfacematerial name="Nœud inconnu" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_inconnu"/>
+  </surfacematerial>
+</materialx>

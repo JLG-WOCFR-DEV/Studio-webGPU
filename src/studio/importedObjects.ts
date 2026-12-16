@@ -14,6 +14,10 @@ import { loadCardState } from './holoCardControls.js';
 
 import type { PartRelief } from './partRelief.js';
 import { applyPartRelief, copyPartMaterial } from './partReliefMaterial.js';
+import type { MaterialXDocument } from './materialxImport.js';
+
+/** Matière d'un document MaterialX posée sur une pièce à la place de celle du modèle. */
+export interface PartMaterialX { doc: MaterialXDocument; name: string }
 
 interface Part {
   mesh: Mesh;
@@ -25,6 +29,7 @@ interface Part {
   reliefNormal: Texture | null;
   edited: Material | null;
   domain: Vector2;
+  materialX: PartMaterialX | null;
 }
 
 /** Generate UVs for unwrapped models by projecting each triangle on its dominant plane. */
@@ -132,6 +137,9 @@ export class ImportedObject {
   private readonly variants: GltfVariants | null;
   private readonly defaults = new Map<Part, Material>();
   variant = -1;
+  /** Documents MaterialX chargés pour cet objet ; `pinned` reste vivant même sans pièce (choix en cours du volet). */
+  private readonly materialXDocs = new Set<MaterialXDocument>();
+  private pinned: MaterialXDocument | null = null;
 
   constructor(readonly name: string, model: Object3D, socle: number) {
     this.group.name = name;
@@ -151,7 +159,7 @@ export class ImportedObject {
       for (let slot = 0; slot < mats.length; slot++) {
         const mat = mats[slot]!;
         const localDomain = mats.length > 1 ? uvDomain(mesh, slot) : domain;
-        this.parts.push({ mesh, slot, original: mat, foil: null, relief: null, reliefNormal: null, edited: null,
+        this.parts.push({ mesh, slot, original: mat, foil: null, relief: null, reliefNormal: null, edited: null, materialX: null,
           domain: localDomain.x > 0 && localDomain.y > 0 ? localDomain : domain,
           name: [mesh.name || `Maillage ${this.parts.length + 1}`, mats.length > 1 ? mat.name || `Matière ${slot + 1}` : ''].filter(Boolean).join(' · ') });
       }
@@ -193,7 +201,7 @@ export class ImportedObject {
   /** Matière affichée à la place de celle d'une pièce (jumeau à diffusion, importedSkin.ts) ; l'originale reste la référence. */
   present(shown: (material: Material) => Material): void {
     this.shown = shown;
-    for (const part of this.parts) this.show(part, part.edited ?? part.original);
+    for (const part of this.parts) this.show(part, part.edited ?? this.base(part));
     if (this.environment) this.refreshEnvironment();
   }
 
@@ -240,14 +248,53 @@ export class ImportedObject {
     const unitM = this.sizeMM / (1000 * this.maxDimension);
     const width = Math.max(.001, part.domain.x * unitM), height = Math.max(.001, part.domain.y * unitM);
     const active = relief && relief.map !== 'none' && relief.strength > 0 && relief.tiling > 0;
-    const foil = look ? new ObjectFoilMaterial(look, width, height, part.original, undefined, !!active && relief.layer === 'foil') : null;
-    const edited = foil ?? (active ? copyPartMaterial(part.original) : null);
+    const foil = look ? new ObjectFoilMaterial(look, width, height, this.base(part), undefined, !!active && relief.layer === 'foil') : null;
+    const edited = foil ?? (active ? copyPartMaterial(this.base(part)) : null);
     const normal = active && edited ? applyPartRelief(edited, relief, width, height) : null;
-    this.show(part, edited ?? part.original);
+    this.show(part, edited ?? this.base(part));
     part.edited?.dispose();
     part.reliefNormal?.dispose();
     Object.assign(part, { edited, foil, relief, reliefNormal: normal });
     if (this.environment) this.refreshEnvironment();
+  }
+
+  /** Matière de départ d'une pièce : celle d'un document MaterialX si on en a posé une, sinon celle du modèle. */
+  private base(part: Part): Material {
+    return part.materialX?.doc.materials.get(part.materialX.name) ?? part.original;
+  }
+
+  materialX(index: number): PartMaterialX | null {
+    return this.parts[index]?.materialX ?? null;
+  }
+
+  /**
+   * Pose (ou retire, null) une matière MaterialX sur une pièce (−1 : toutes). Une matière posée remplace la finition
+   * (ObjectFoilMaterial ne reprend rien de la matière de base) ; le relief est gardé, appliqué sur une copie.
+   */
+  setMaterialX(index: number, choice: PartMaterialX | null): void {
+    if (choice && !choice.doc.materials.has(choice.name)) throw new Error(`Matière « ${choice.name} » absente du document.`);
+    if (choice) this.materialXDocs.add(choice.doc);
+    for (const part of index < 0 ? this.parts : this.parts.slice(index, index + 1)) {
+      part.materialX = choice ? { ...choice } : null;
+      this.rebuild(part, choice ? null : part.foil?.look ?? null, part.relief);
+    }
+    this.releaseMaterialX();
+  }
+
+  /** Garde un document en vie sans pièce qui s'en serve (null : aucun). */
+  pinMaterialX(doc: MaterialXDocument | null): void {
+    if (doc) this.materialXDocs.add(doc);
+    this.pinned = doc;
+    this.releaseMaterialX();
+  }
+
+  private releaseMaterialX(): void {
+    const used = new Set(this.parts.map(p => p.materialX?.doc));
+    for (const doc of this.materialXDocs) {
+      if (used.has(doc) || doc === this.pinned) continue;
+      this.materialXDocs.delete(doc);
+      doc.dispose();
+    }
   }
 
   setSizeMM(size: number): void {
@@ -262,6 +309,10 @@ export class ImportedObject {
     this.present(material => material);
     for (const m of this.variantMaterials()) if ('envMap' in m) m.envMap = null;
     for (const part of this.parts) if (part.edited) this.rebuild(part, null, null);
+    // Les pièces reviennent à leur matière d'origine avant la libération des documents MaterialX.
+    for (const part of this.parts) if (part.materialX) { part.materialX = null; this.show(part, part.original); }
+    this.pinned = null;
+    this.releaseMaterialX();
     this.holo?.dispose();
     this.group.removeFromParent();
     release(this.group, this.originalGeometries, [...this.parts.map(p => p.original), ...this.defaults.values(), ...this.variantMaterials()]);

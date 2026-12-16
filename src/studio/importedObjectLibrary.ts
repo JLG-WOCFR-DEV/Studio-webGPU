@@ -2,6 +2,7 @@ import type { ObjectFoilLook } from './objectFoil.js';
 import type { PartRelief } from './partRelief.js';
 
 export type SavedModel = { glb: Blob; sample?: never } | { sample: 'medaillon'; glb?: never };
+export interface SavedMaterialX { files: readonly File[]; material: string }
 export type SavedObject = SavedModel & {
   id: string;
   name: string;
@@ -10,6 +11,8 @@ export type SavedObject = SavedModel & {
   variant?: number;
   looks: (ObjectFoilLook | null)[];
   reliefs?: (PartRelief | null)[];
+  /** Matière MaterialX par pièce : fichiers du document (le .mtlx ou l'archive en tête) et matière choisie. */
+  materialX?: (SavedMaterialX | null)[];
   updatedAt: number;
 };
 
