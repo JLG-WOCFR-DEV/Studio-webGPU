@@ -174,11 +174,34 @@ export function mountImportedObjects(socle: number, events: {
     mtlxChoice.replaceChildren(...names.map(n => new Option(n, n)));
     if (current) mtlxChoice.value = current.name;
     get('mtlx-choice-field').hidden = names.length < 2;
+    paintFidelity();
     if (pendingMaterialX) return;
     const used = choices.filter(Boolean).length;
     mtlxNote.textContent = !uniform
       ? `Plusieurs matières : ${used} pièce${used > 1 ? 's' : ''} sur ${choices.length} en MaterialX. Un import ici remplace la matière des ${choices.length} pièces.`
       : mtlxDoc ? mtlxSummary(mtlxDoc) : MTLX_HINT;
+  }
+
+  // Fidélité de la matière dans chaque moteur : ce qui est rendu tel quel, approché (cuit, simplifié) ou manquant.
+  const mtlxFidelity = get('mtlx-fidelity');
+  /** Tableau de la pièce choisie ; « Tout l'objet » : celui de la matière commune, rien si les pièces diffèrent. */
+  function paintFidelity() {
+    const index = selectedPart();
+    const choices = !asset ? [] : index < 0 ? asset.parts.map((_, i) => asset!.materialX(i)) : [asset.materialX(index)];
+    const first = choices[0] ?? null;
+    const uniform = choices.every(c => c?.doc === first?.doc && c?.name === first?.name);
+    const report = asset && first && uniform ? asset.materialXReport(index < 0 ? 0 : index) : null;
+    mtlxFidelity.hidden = !report;
+    mtlxFidelity.replaceChildren(...(report ?? []).map(r => {
+      const row = document.createElement('div');
+      row.dataset.engine = r.engine;
+      row.dataset.fidelity = r.fidelity;
+      const name = document.createElement('dt'), value = document.createElement('dd');
+      name.textContent = r.label;
+      value.textContent = `${r.fidelity} — ${r.detail}`;
+      row.append(name, value);
+      return row;
+    }));
   }
 
   /** Pose une matière (null : celle du modèle) sur la pièce `index`, figée au lancement de l'import. */
@@ -366,6 +389,8 @@ export function mountImportedObjects(socle: number, events: {
     forgetObjectHistory();
     asset?.dispose();
     asset = next;
+    // Analyse ou cuisson terminée : seul le tableau change (la note peut porter un refus ou une attente à garder).
+    next.onMaterialXChange = () => { if (asset === next) paintFidelity(); };
     source = imported ?? (example === 'medaillon' ? { model: { sample: example }, id: null } : null);
     revision++;
     savedRevision = source?.id ? revision : -1;

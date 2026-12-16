@@ -61,6 +61,9 @@ try {
   await load(doc('noeud-inconnu.mtlx'));
   assert.match(await note(), /refusée.*noeud_qui_nexiste_pas/);
   assert.deepEqual(await mats(), ['laiton.mtlx', 'origine']);
+  // L'analyse du laiton pour les traceurs aboutit plus tard : elle remplit le tableau sans effacer le refus.
+  await page.waitForFunction(() => document.querySelector('#asset-mtlx-fidelity > [data-engine="mutracer"]')?.dataset.fidelity === 'fidèle', null, { timeout: 60000 });
+  assert.match(await note(), /refusée.*noeud_qui_nexiste_pas/);
   console.log('PASS document en erreur refusé, laiton conservé');
 
   // 2. Annuler / Rétablir entre deux matières, deux cycles.

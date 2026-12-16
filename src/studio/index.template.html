@@ -199,6 +199,11 @@
   /* Carte holographique (holoCardControls.ts) : vignettes des surfaces et sections repliables à la manière de holo.spot. */
   #asset-options.holo-mode > :not(.l-head):not(#asset-light-field):not(#asset-card):not(#asset-save) { display: none; }
   #asset-discard { border-left: 2px solid currentColor; padding-left: 10px; margin: 6px 0 10px; }
+  #asset-mtlx-fidelity { margin: 4px 0 8px; font-size: 11px; line-height: 1.35; }
+  #asset-mtlx-fidelity > div { display: grid; grid-template-columns: 74px 1fr; gap: 6px; padding: 2px 0; }
+  #asset-mtlx-fidelity dt { opacity: .7; }
+  #asset-mtlx-fidelity dd { margin: 0; }
+  #asset-mtlx-fidelity [data-fidelity="partiel"] dd { color: #e0a050; }
   .holo-panel { display: grid; gap: 10px; }
   .holo-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
   .holo-tile { display: grid; justify-items: center; gap: 3px; padding: 8px 4px 7px; border-radius: 10px; cursor: pointer;
@@ -894,6 +899,7 @@
           <button class="btn" type="button" id="asset-mtlx-partial" hidden>Appliquer sans ces images</button>
           <label id="asset-mtlx-choice-field" hidden>Matière du document <select class="txt" id="asset-mtlx-choice"></select></label>
           <p class="note" id="asset-mtlx-note" role="status">Un .mtlx seul, un .mtlx avec ses images (sélection multiple) ou une archive .mtlx.zip.</p>
+          <dl id="asset-mtlx-fidelity" aria-label="Fidélité de la matière par moteur" hidden></dl>
         </div>
         <div class="row2">
           <label>Finition <select class="txt" id="asset-finish"><option value="">Matériau d’origine</option></select></label>

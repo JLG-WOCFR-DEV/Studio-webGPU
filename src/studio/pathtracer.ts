@@ -29,6 +29,7 @@ import { plateLook, type PlateId } from './plates.js';
 import { LIGHT_BOXES, PLATE_NORMAL_SCALE, type EnvBox, type PlateLook } from './stage.js';
 
 import { loadMutracer, type MT } from './loadMutracer.js';
+import { traceOf, type BakedLook, type MaterialXTrace } from './materialxTrace.js';
 export type { MT };
 export type OpenPBR = InstanceType<MT['OpenPBRMaterial']>;
 type MTTexture = InstanceType<MT['Texture']>;
@@ -136,6 +137,8 @@ export interface SceneConversion {
   tick(): void;
   /** Retire de la scène tout ce que la conversion y a ajouté. */
   dispose(): void;
+  /** Matière MaterialX cuite pour Three GPU (null : pas de MaterialX, ou cuisson en cours ; elle démarre au premier appel). */
+  bakedLook(m: OpenPBR): BakedLook | null;
 }
 
 export const PT_STATUS_LABEL: Record<PathTracerStatus, string> = {
@@ -611,9 +614,29 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
       if (s.roughnessMap) m.roughnessMap = texOf(s.roughnessMap, false);
       if (s.normalMap) { m.normalMap = texOf(s.normalMap, false); m.normalScale = [s.normalScale.x, s.normalScale.y]; }
     };
+    /**
+     * Matière MaterialX d'un objet importé : constantes OpenPBR et graphe du traducteur de Mutracer, posés une fois prêts
+     * (les tableaux réécrits à chaque image relanceraient le calcul). Avant : matériau par défaut, le temps de la lecture.
+     */
+    const materialXTraces = new Map<OpenPBR, MaterialXTrace>();
+    const materialXRole = (src: Material, trace: MaterialXTrace) => {
+      let applied = false;
+      return (m: OpenPBR): void => {
+        materialXTraces.set(m, trace);
+        if (applied) return;
+        const ready = trace.mutracer(M.Texture as never);
+        if (!ready) return;
+        Object.assign(m, ready.values);
+        if (ready.graph) m.graph = ready.graph as never;
+        m.doubleSided = src.side === DoubleSide;
+        applied = true;
+      };
+    };
     const convertMaterial = (src: Material): OpenPBR | null | undefined => {
       if (src.userData.realtimeOnly || skip.has(src)) return null;
-      const role = roles.get(src) ?? (src.userData.gltfScatter ? scatterRole(src) : null) ?? ((src as { isNodeMaterial?: boolean }).isNodeMaterial ? fromNode(src) : null);
+      const trace = traceOf(src);
+      const role = roles.get(src) ?? (trace ? materialXRole(src, trace) : null) ?? (src.userData.gltfScatter ? scatterRole(src) : null)
+        ?? ((src as { isNodeMaterial?: boolean }).isNodeMaterial ? fromNode(src) : null);
       if (!role) return undefined;   // matériau three classique (objets GLB) : conversion de mutracer
       let m = converted.get(src);
       if (!m) {
@@ -649,7 +672,8 @@ export function createPathTracer(ctx: PathTracerContext): PathTracer & { convert
         else (o as RectAreaLight).dispose();
       }
     };
-    return { convertMaterial, convertLight, tick, dispose };
+    const bakedLook = (m: OpenPBR): BakedLook | null => materialXTraces.get(m)?.threeGpu(renderer as WebGPURenderer) ?? null;
+    return { convertMaterial, convertLight, tick, dispose, bakedLook };
   }
 
   function open(M: MT, canvas: HTMLCanvasElement): void {

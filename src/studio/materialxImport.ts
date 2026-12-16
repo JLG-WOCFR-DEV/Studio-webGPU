@@ -14,6 +14,10 @@ export interface MaterialXDocument {
   /** Problèmes de traduction : nœuds non pris en charge, textures introuvables. */
   readonly errors: readonly string[];
   readonly warnings: readonly string[];
+  /** Texte XML du document (celui de l'archive pour un .mtlx.zip) : relu par le traducteur de Mutracer. */
+  readonly text: string;
+  /** Images jointes, par nom de fichier en minuscules : celles de l'archive, sinon les fichiers choisis avec le .mtlx. */
+  readonly images: ReadonlyMap<string, Blob>;
   dispose(): void;
 }
 
@@ -40,6 +44,21 @@ function texturesOf(material: Material, into: Set<Texture>): void {
   for (const [key, value] of Object.entries(material)) if (key.endsWith('Node')) visit(value, 0);
 }
 
+/** Texte du document et images qui l'accompagnent (archive .mtlx.zip lue avec fflate, comme le fait MaterialXLoader). */
+async function documentSources(main: File, attached: readonly File[]): Promise<{ text: string; images: Map<string, Blob> }> {
+  const images = new Map<string, Blob>(attached.map(f => [f.name.toLowerCase(), f]));
+  const bytes = new Uint8Array(await main.arrayBuffer());
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) return { text: new TextDecoder().decode(bytes), images };
+  const { unzipSync } = await import('three/addons/libs/fflate.module.js');
+  let text = '';
+  for (const [path, data] of Object.entries(unzipSync(bytes))) {
+    const name = path.slice(path.replace(/\\/g, '/').lastIndexOf('/') + 1).toLowerCase();
+    if (name.endsWith('.mtlx')) text = new TextDecoder().decode(data);
+    else if (name) images.set(name, new Blob([data as Uint8Array<ArrayBuffer>]));
+  }
+  return { text, images };
+}
+
 /**
  * Charge un document MaterialX choisi par l'utilisateur : un .mtlx seul (procédural), un .mtlx avec ses images
  * (sélection multiple : les chemins du document sont rapprochés des fichiers par leur nom), ou une archive .mtlx.zip.
@@ -61,6 +80,7 @@ export async function loadMaterialX(chosen: readonly File[]): Promise<MaterialXD
   const { MaterialXLoader } = await import('three/addons/loaders/MaterialXLoader.js');
   const loader = new MaterialXLoader(manager);
   try {
+    const { text, images } = await documentSources(main, files.slice(1));
     const result = await loader.loadAsync(documentURL, { throwOnErrors: false });
     const materials = new Map(Object.entries(result.materials) as [string, Material][]);
     if (!materials.size) {
@@ -79,6 +99,8 @@ export async function loadMaterialX(chosen: readonly File[]): Promise<MaterialXD
       materials,
       errors: result.errors.map(e => e.message),
       warnings: result.warnings.map(w => w.message),
+      text,
+      images,
       dispose() {
         if (disposed) return;
         disposed = true;

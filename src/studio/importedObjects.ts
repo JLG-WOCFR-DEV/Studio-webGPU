@@ -15,6 +15,7 @@ import { loadCardState } from './holoCardControls.js';
 import type { PartRelief } from './partRelief.js';
 import { applyPartRelief, copyPartMaterial } from './partReliefMaterial.js';
 import type { MaterialXDocument } from './materialxImport.js';
+import { MaterialXTrace, linkTrace, traceOf, type EngineReport } from './materialxTrace.js';
 
 /** Matière d'un document MaterialX posée sur une pièce à la place de celle du modèle. */
 export interface PartMaterialX { doc: MaterialXDocument; name: string }
@@ -150,6 +151,8 @@ export class ImportedObject {
    * d'historique (Annuler) ou la liste du volet peut encore y revenir.
    */
   private readonly materialXDocs = new Set<MaterialXDocument>();
+  /** Copies par pièce des matières MaterialX (voir base). */
+  private readonly materialXCopies = new Map<Part, Map<Material, Material>>();
 
   constructor(readonly name: string, model: Object3D, socle: number) {
     this.group.name = name;
@@ -260,6 +263,8 @@ export class ImportedObject {
     const active = relief && relief.map !== 'none' && relief.strength > 0 && relief.tiling > 0;
     const foil = look ? new ObjectFoilMaterial(look, width, height, this.base(part), undefined, !!active && relief.layer === 'foil') : null;
     const edited = foil ?? (active ? copyPartMaterial(this.base(part)) : null);
+    // Copie portant un relief : les traceurs y retrouvent la matière MaterialX de la pièce.
+    if (edited && !foil) linkTrace(edited, this.base(part));
     const normal = active && edited ? applyPartRelief(edited, relief, width, height) : null;
     this.show(part, edited ?? this.base(part));
     part.edited?.dispose();
@@ -269,8 +274,39 @@ export class ImportedObject {
   }
 
   /** Matière de départ d'une pièce : celle d'un document MaterialX si on en a posé une, sinon celle du modèle. */
+  /**
+   * Matière de départ d'une pièce : celle d'un document MaterialX si on en a posé une, sinon celle du modèle. Chaque pièce
+   * reçoit sa copie de la matière du document (mêmes nœuds) : les traceurs la cuisent sur la géométrie de cette pièce.
+   */
   private base(part: Part): Material {
-    return part.materialX?.doc.materials.get(part.materialX.name) ?? part.original;
+    const choice = part.materialX, source = choice?.doc.materials.get(choice.name);
+    if (!choice || !source) return part.original;
+    let copies = this.materialXCopies.get(part);
+    if (!copies) this.materialXCopies.set(part, copies = new Map());
+    let copy = copies.get(source);
+    if (!copy) {
+      copy = source.clone();
+      copy.name = source.name;
+      const trace = new MaterialXTrace(choice.doc, choice.name, copy, part.mesh.geometry);
+      trace.onChange = () => this.onMaterialXChange();
+      copies.set(source, copy);
+    }
+    return copy;
+  }
+
+  /** Appelé quand l'analyse ou la cuisson d'une matière MaterialX aboutit (volet de fidélité). */
+  onMaterialXChange: () => void = () => {};
+
+  /** Fidélité par moteur de la matière MaterialX d'une pièce ; null : matière du modèle. */
+  materialXReport(index: number): EngineReport[] | null {
+    const part = this.parts[index];
+    if (!part?.materialX) return null;
+    return traceOf(this.base(part))?.report() ?? null;
+  }
+
+  /** Analyse MaterialX de toutes les pièces terminée (tests). */
+  materialXReady(): Promise<unknown> {
+    return Promise.all(this.parts.filter(p => p.materialX).map(p => traceOf(this.base(p))?.ready()));
   }
 
   materialX(index: number): PartMaterialX | null {
@@ -334,6 +370,8 @@ export class ImportedObject {
     for (const part of this.parts) if (part.edited) this.rebuild(part, null, null);
     // Les pièces reviennent à leur matière d'origine avant la libération des documents MaterialX.
     for (const part of this.parts) if (part.materialX) { part.materialX = null; this.show(part, part.original); }
+    for (const copies of this.materialXCopies.values()) for (const copy of copies.values()) { traceOf(copy)?.dispose(); copy.dispose(); }
+    this.materialXCopies.clear();
     for (const doc of this.materialXDocs) doc.dispose();
     this.materialXDocs.clear();
     this.holo?.dispose();

@@ -222,6 +222,18 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
       p.normalScale.set(m.normalScale?.[0] ?? 1, m.normalScale?.[1] ?? 1);
       p.clearcoatNormalMap = texOf(m.coatNormalMap);
       p.clearcoatNormalScale.set(m.coatNormalScale[0], m.coatNormalScale[1]);
+      // Matière MaterialX : entrées branchées sur un graphe, cuites en textures dans l'espace UV de la pièce.
+      const baked = conversion.bakedLook(m);
+      if (baked) {
+        if (Array.isArray(baked.color)) p.color.setRGB(...baked.color);
+        else if (baked.color) { p.color.setRGB(1, 1, 1); p.map = baked.color; }
+        if (baked.metallicRoughness) { p.roughness = 1; p.metalness = 1; p.roughnessMap = p.metalnessMap = baked.metallicRoughness; }
+        if (baked.roughness !== undefined) p.roughness = baked.roughness;
+        if (baked.metalness !== undefined) p.metalness = baked.metalness;
+        if (baked.normal) { p.normalMap = baked.normal; p.normalScale.set(1, 1); }
+        if (Array.isArray(baked.emissive)) { p.emissive.setRGB(...baked.emissive); p.emissiveIntensity = baked.emissiveIntensity ?? 1; }
+        else if (baked.emissive) { p.emissive.setRGB(1, 1, 1); p.emissiveMap = baked.emissive; p.emissiveIntensity = baked.emissiveIntensity ?? 1; }
+      }
       if (m.specularColor?.[2] === FOIL_MATERIAL_TAG) {
         p.specularColor.setRGB(...m.specularColor);
         p.specularColorMap = texOf(m.specularColorMap);
@@ -233,14 +245,19 @@ export function createThreeGpuTracer(ctx: PathTracerContext, convertScene: (M: M
     };
     /** Signature des valeurs des matériaux convertis : relance le calcul quand un réglage change. */
     const materialKey = (list: ProxyScene['materials']): string => JSON.stringify(list.map(({ m }) =>
-      [lookOf(m), m.normalMap?.uvScale, m.normalScale, m.coatNormalMap?.uvScale, m.coatNormalScale]));
+      [lookOf(m), m.normalMap?.uvScale, m.normalScale, m.coatNormalMap?.uvScale, m.coatNormalScale, conversion.bakedLook(m)?.version]));
     /**
      * Textures utilisées : un ensemble qui change exige une scène neuve, le tableau `textureInfo` du moteur étant dimensionné
      * à la compilation (`updateMaterials` le déborde : le socle lisait l'encre de l'étiquette quand ses cartes arrivaient après).
      */
     const textureKey = (list: ProxyScene['materials']): string =>
       list.map(({ m }) => [m.map, m.roughnessMap, m.metalnessMap, m.metallicRoughnessMap, m.normalMap, m.coatNormalMap,
-        m.specularColorMap, m.specularWeightMap].map((t) => t ? `${texOf(t)?.uuid}:${t.version}` : '').join()).join('|');
+        m.specularColorMap, m.specularWeightMap].map((t) => t ? `${texOf(t)?.uuid}:${t.version}` : '').join() + bakedKey(m)).join('|');
+    /** Cartes cuites d'une matière MaterialX : leur arrivée exige une scène neuve, comme toute nouvelle texture. */
+    const bakedKey = (m: OpenPBR): string => {
+      const b = conversion.bakedLook(m);
+      return b ? [b.color, b.metallicRoughness, b.normal, b.emissive].map(t => t && !Array.isArray(t) ? t.uuid : '').join(':') : '';
+    };
 
     /** Géométrie et poses de la scène d'origine : la scène de rendu est reconstruite quand elles changent. */
     const structureKey = (): string => {

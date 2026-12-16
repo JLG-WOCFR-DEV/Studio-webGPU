@@ -89,7 +89,7 @@ await build({
   entryPoints: ['src/studio/main.ts'],
   banner: thirdPartyBanner,
   bundle: true, format: 'esm', target: 'es2022', outfile: 'dist/studio.js',
-  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*', '@meimu/mutracer', '@meimu/mutracer/three', ...PT_EXTERNAL],
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*', '@meimu/mutracer', '@meimu/mutracer/three', '@meimu/mutracer/materialx', ...PT_EXTERNAL],
   minify: process.argv.includes('--min'), legalComments: 'none', logLevel: 'warning',
 });
 const sjs = fs.readFileSync('dist/studio.js', 'utf8');
@@ -102,7 +102,7 @@ fs.writeFileSync('dist/studio.html', spage(BASES.local, `<script type="module" s
 // Version CDN (artefact) : page autonome, bundle minifié intégré. Objet « dragon » : lu en base64 (même fichier que le lab).
 const smin = (await build({
   entryPoints: ['src/studio/main.ts'], banner: thirdPartyBanner, bundle: true, format: 'esm', target: 'es2022', write: false,
-  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*', '@meimu/mutracer', '@meimu/mutracer/three', ...PT_EXTERNAL],
+  external: ['three', 'three/webgpu', 'three/tsl', 'three/addons/*', '@meimu/mutracer', '@meimu/mutracer/three', '@meimu/mutracer/materialx', ...PT_EXTERNAL],
   minify: true, legalComments: 'none', logLevel: 'warning',
 })).outputFiles[0].text;
 fs.writeFileSync('dist/studio-artifact.html', spage(BASES.cdn, `<script type="module">\n${smin}\n</script>`).replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<meta name="dragon-url" content="dragon.b64.txt">'));

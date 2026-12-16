@@ -30,6 +30,7 @@ export async function buildTracedFoil() {
 export const tracedFoilImports = {
   '@meimu/mutracer': './tracers/mutracer/lib/main.js',
   '@meimu/mutracer/three': './tracers/mutracer/lib/three.js',
+  '@meimu/mutracer/materialx': './tracers/mutracer/lib/materialx.js',
   'three-gpu-pathtracer/webgpu': './tracers/three-gpu-pathtracer/src/webgpu/index.js',
   'three-gpu-pathtracer/src/': './tracers/three-gpu-pathtracer/src/',
 };
