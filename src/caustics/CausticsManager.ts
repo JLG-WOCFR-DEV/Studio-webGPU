@@ -81,7 +81,7 @@ function rt(size: number, kind: 'geometry' | 'irradiance', filterable32: boolean
   // Géométrie : Float32, filtrage linéaire si 'float32-filterable' (sinon au plus proche) — un sommet de grille
   // tombe entre deux texels ; le plus proche décale les triangles d'un sous-pixel et bruite le rapport d'aires.
   const f = geo ? (filterable32 ? LinearFilter : NearestFilter) : LinearFilter;
-  return new RenderTarget(size, size, { type: geo ? FloatType : HalfFloatType, format: RGBAFormat, minFilter: f, magFilter: f, generateMipmaps: false, depthBuffer: true });
+  return new RenderTarget(size, size, { type: geo ? FloatType : HalfFloatType, format: RGBAFormat, minFilter: f, magFilter: f, generateMipmaps: false, depthBuffer: geo });
 }
 
 /** Matériau de passe : écrit un vec4 calculé dans la cible (pas d'éclairage, pas de tone mapping). */
@@ -119,7 +119,14 @@ export class CausticsManager {
   readonly backNrm: RenderTarget;
   /** Carte d'éclairement E (rgb), dans l'espace de la lumière : la carte accumulée COURANTE (change à chaque update accumulé). */
   get map(): RenderTarget { return this.cur; }
-  enabled = true;
+  private _enabled = true;
+  /** Active ou coupe les caustiques (met à jour l'uniforme immédiatement même si l'ordonnanceur saute update()). */
+  get enabled(): boolean { return this._enabled; }
+  set enabled(v: boolean) {
+    this._enabled = v;
+    this.enabledU.value = v ? 1 : 0;
+    if (!v) this.wasEnabled = false;
+  }
   /** Lab : 1 = poids de transmission forcé à 1 (test de conservation du splat). */
   readonly debugUnitWeight = uniform(0).setGroup(renderGroup);
   /** Lab : 1 = carte d'origine des rayons (rouge = perdu sans récepteur, bleu = réflexion totale interne, vert = arrivé). */

@@ -350,13 +350,19 @@ export interface BottleSceneOptions {
    * plus dense, elle sème des points). Mémoire vidéo : ≈ 720 Mo au lieu de ≈ 180 Mo (`shadowCausticsMemory`).
    */
   highQuality?: boolean;
+  /**
+   * GPU modeste (iGPU, mobile, ancien GPU) : réduit les coûts fixes (caustiques 512² et grille moitié, ombres 2048²,
+   * verre 1 échantillon, passe arrière 0.5x, miroir sans MSAA).
+   */
+  modest?: boolean;
 }
 
-/** Mémoire vidéo (octets) des cartes d'ombre et de caustiques : 6 cartes géométriques Float32 RGBA, 3 d'éclairement
- *  Half RGBA, une profondeur 32 bits par carte de caustiques ; profondeur 32 bits de la carte d'ombre. */
-export function shadowCausticsMemory(highQuality: boolean, causticsMaps = true): number {
-  const c = causticsMaps ? (highQuality ? 2048 : 1024) : CAUSTICS_OFF_SIZE, s = highQuality ? 8192 : 4096;
-  return c * c * (6 * 16 + 3 * 8 + 9 * 4) + s * s * 4;
+/** Mémoire vidéo (octets) des cartes d'ombre et de caustiques : 6 cartes géométriques Float32 RGBA avec profondeur
+ *  32 bits, 3 cartes d'éclairement Half RGBA sans profondeur ; profondeur 32 bits de la carte d'ombre. */
+export function shadowCausticsMemory(highQuality: boolean, causticsMaps = true, modest = false): number {
+  const c = causticsMaps ? (highQuality ? 2048 : modest ? 512 : 1024) : CAUSTICS_OFF_SIZE;
+  const s = highQuality ? 8192 : modest ? 2048 : 4096;
+  return c * c * (6 * 16 + 3 * 8 + 6 * 4) + s * s * 4;
 }
 
 /** Côté des cartes de caustiques d'une scène qui n'en a jamais (fruits, canette sans bac, lettrage) : quasi rien. */
@@ -533,7 +539,9 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   key.castShadow = true;
   key.shadow.autoUpdate = false;
   // 6,4 unités sur 4096 texels : un soleil rasant étire les texels au sol, et 2048 y laissait des marches visibles.
-  const SHADOW_SIZE = opts.highQuality ? 8192 : 4096;
+  // Sur GPU modeste, 2048 divise par 4 le coût et la mémoire de la carte d'ombre.
+  const modest = !!opts.modest;
+  const SHADOW_SIZE = opts.highQuality ? 8192 : modest ? 2048 : 4096;
   key.shadow.mapSize.set(SHADOW_SIZE, SHADOW_SIZE);
   key.shadow.camera.left = -3.2; key.shadow.camera.right = 3.2; key.shadow.camera.top = 3.2; key.shadow.camera.bottom = -3.2;
   key.shadow.camera.near = 1; key.shadow.camera.far = 20;
@@ -549,14 +557,15 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
 
   // Caustiques de la base et du cyclorama, lueur de la flaque dans l'eau (C15).
   // Cadre serré sur un petit objet (obj.caustics) : mêmes cartes et grille, plus de rayons et de texels sur lui.
-  // Haute définition : cartes et grille doublées (voir `highQuality`).
-  const CF = obj?.caustics, HQ = opts.highQuality ? 2 : 1;
+  // Haute définition : cartes et grille doublées ; GPU modeste : divisées par 2 (512², -75 % VRAM et rayons).
+  const CF = obj?.caustics, causticsScale = opts.highQuality ? 2 : modest ? 0.5 : 1;
   // Canette sans bac, fruits, lettrage : jamais de caustiques. Leurs neuf cartes (6 Float32 + 3 Half, ≈ 160 Mo en
   // standard, 650 Mo en haute définition) et la grille de rayons restent minuscules ; rien d'autre ne change.
   const causticsOff = !!((CAN && !CAN.tray) || FRUIT || obj?.lettering || obj?.inflatable || obj?.cake);
   const caustics = new CausticsManager(renderer, {
     ...(CF ? { extent: CF.extent, center: new Vector3(0, stage.socleTop + obj!.y + CF.centerY, 0) } : { extent: 2.6, center: new Vector3(0, 0.5, 0) }),
-    mapSize: causticsOff ? CAUSTICS_OFF_SIZE : 1024 * HQ, gridSize: causticsOff ? CAUSTICS_OFF_SIZE : (CF?.grid ?? 384) * HQ,
+    mapSize: causticsOff ? CAUSTICS_OFF_SIZE : Math.round(1024 * causticsScale),
+    gridSize: causticsOff ? CAUSTICS_OFF_SIZE : Math.round((CF?.grid ?? 384) * causticsScale),
   });
   caustics.options.dispersion = true;
   caustics.options.softness = sunHalfAngle;
@@ -592,7 +601,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
     obj.geometry.computeBoundingBox();
     glassInterior = new GlassInterior(obj.geometry.boundingBox!.max.x, chord);
   }
-  const glass = new GlassMaterial({ samples: SET.glass.samples, thicknessNode: chord, interior: glassInterior });
+  const glass = new GlassMaterial({ samples: modest ? 1 : SET.glass.samples, thicknessNode: chord, interior: glassInterior });
   glass.color.set(SET.glass.color);
   glass.roughness = SET.glass.roughness;
   // Reflets du verre : environnement de la scène plus la boîte frontale (envBoxes), le décor garde le sien.
@@ -716,7 +725,7 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // Réfracter directement la capture à travers cette paroi évite le pointillé de flamme et de laiton.
   manager.setGroupOptions(group, {
     backside: !obj?.lamp && !obj?.barContents && !chord, backsideThickness: obj?.lamp?.wallThickness ?? 0.35,
-    backdropResolutionScale: obj?.interior || chord ? 1 : 0.75, backsideResolutionScale: 1,
+    backdropResolutionScale: obj?.interior || chord ? 1 : 0.75, backsideResolutionScale: modest ? 0.5 : 1,
   });
   caustics.addSource(glassMesh);
   // Canette sans bac : pas de verre visible, pas de caustiques.
@@ -1101,14 +1110,15 @@ export function buildBottleScene(renderer: WebGPURenderer, scene: Scene, camera:
   // plaque est assez lisse (elle change sur place, d'où la condition vérifiée à chaque image).
   const pedestal = decorSet?.pedestal ?? null;
   let mirror: PedestalMirror | null = null;
+  const mirrorSamples: 1 | 4 = modest ? 1 : 4;
   if (opts.pedestalMirror !== false) {
     if (pedestal) {
       const m = pedestal.material;
       if (m instanceof MeshPhysicalNodeMaterial && (m.clearcoat >= 0.5 ? m.clearcoatRoughness : m.roughness) <= MIRROR_MAX_ROUGHNESS) {
-        mirror = new PedestalMirror(pedestal, pedestal.position.y + PEDESTAL.height / 2);
+        mirror = new PedestalMirror(pedestal, pedestal.position.y + PEDESTAL.height / 2, () => true, mirrorSamples);
       }
     } else if (!decorSet) {
-      mirror = new PedestalMirror(stage.socle, stage.socleTop, () => image.currentFlags?.coatSSR === true);
+      mirror = new PedestalMirror(stage.socle, stage.socleTop, () => image.currentFlags?.coatSSR === true, mirrorSamples);
     }
   }
   mirror?.include(root);

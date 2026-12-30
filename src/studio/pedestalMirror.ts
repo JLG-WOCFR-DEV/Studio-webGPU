@@ -14,7 +14,7 @@
 // Le verre custom lit une capture de ce qu'il y a derrière lui, faite pour une caméra : `camera()` donne la caméra du
 // miroir, pour laquelle l'appelant refait cette capture avant `update()` (sinon le verre reflété montrerait l'arrière-plan
 // de la vue principale). Cette caméra a la pose de l'image précédente : un retard d'une image pendant un mouvement.
-import { Color, Vector3, type Camera, type Mesh, type MeshPhysicalNodeMaterial, type Object3D, type Scene, type WebGPURenderer } from 'three/webgpu';
+import { Color, Vector3, type Camera, type Mesh, type MeshPhysicalNodeMaterial, type Object3D, type Scene, type Texture, type WebGPURenderer } from 'three/webgpu';
 import {
   dot, float, materialClearcoat, materialClearcoatRoughness, materialColor, materialMetalness, materialRoughness, mix, mrt,
   normalView, normalWorld, output, positionView, positionWorld, reflector, smoothstep, texture, uniform, vec2, vec3, vec4,
@@ -37,16 +37,20 @@ function reflectRoughness(m: MeshPhysicalNodeMaterial): number {
 
 export class PedestalMirror {
   private readonly material: MeshPhysicalNodeMaterial;
-  private readonly node = reflector({ resolutionScale: 0.5, generateMipmaps: true, bounces: false, samples: 4 });
-  private readonly sample = texture(this.node.value, this.node.uvNode as never);
+  private readonly node: ReturnType<typeof reflector>;
+  private readonly sample: { value: Texture };
   private readonly on = uniform(1);
   private readonly clear = new Color();
 
   /**
    * `topY` : hauteur (monde) du dessus. `gate` : condition supplémentaire (réglage de l'image) ; sans elle, le miroir
    * suit seulement la rugosité de la matière, qui peut changer (plaques du socle).
+   * `samples` : MSAA de la cible miroir (1 = sans MSAA, 4 = MSAA 4x).
    */
-  constructor(support: Mesh, topY: number, private readonly gate: () => boolean = () => true) {
+  constructor(support: Mesh, topY: number, private readonly gate: () => boolean = () => true, samples: 1 | 4 = 4) {
+    this.node = reflector({ resolutionScale: 0.5, generateMipmaps: true, bounces: false, samples: samples > 1 ? samples : 0 });
+    const sample = texture(this.node.value, this.node.uvNode as never);
+    this.sample = sample;
     this.material = support.material as MeshPhysicalNodeMaterial;
     const target = this.node.target;
     target.rotation.x = -Math.PI / 2;
@@ -57,7 +61,7 @@ export class PedestalMirror {
     const coat = materialClearcoat.clamp(0, 1);
     const rough = mix(materialRoughness, materialClearcoatRoughness, coat.greaterThanEqual(0.5).select(float(1), float(0)));
     const screen = this.node.uvNode as unknown as ReturnType<typeof vec2>;
-    const seen = this.sample.sample(screen.add(normalWorld.xz.mul(SLOPE_SHIFT))).level(rough.mul(LOD_PER_ROUGHNESS));
+    const seen = sample.sample(screen.add(normalWorld.xz.mul(SLOPE_SHIFT))).level(rough.mul(LOD_PER_ROUGHNESS));
     // Dessus seulement : face horizontale, à sa hauteur (les arêtes arrondies gardent l'environnement).
     const top = smoothstep(0.96, 0.995, normalWorld.y).mul(smoothstep(topY - 0.002, topY - 0.0005, positionWorld.y)).mul(this.on);
     const cosV = dot(normalView, positionView.normalize().negate()).clamp(0, 1);

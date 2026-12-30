@@ -25,6 +25,7 @@ import { SettingsHistory, labelOf, storedLooks, storeLooks, parseLook, lookFile,
 import { CommandPalette, ShortcutHelp, type Command } from './palette.js';
 import { CompareCurtain } from './compare.js';
 import { detectGpuTier, type AdapterInfoLike } from '../render/gpuTier.js';
+import type { GlassSamples } from '../glass/index.js';
 import { setGlassOpticsDefaults } from '../glass/glassOptics.js';
 import { bindClothDrag } from './clothDrag.js';
 import { TYPE_FACES, type Face } from './liquidType.js';
@@ -258,6 +259,7 @@ const bs: BottleScene = buildBottleScene(renderer, scene, camera, {
   ...(qs.has('ao') ? { ao: qs.get('ao') !== '0' } : {}), ...(qs.has('rectshadows') ? { rectShadows: qs.get('rectshadows') !== '0' } : {}),
   shafts: qCache && GOBOS.some((g) => g.id === qCache) ? { gobo: qCache } : undefined,
   highQuality: SHADOWS_HQ,
+  modest: gpuTier.tier === 'modeste',
   bottle: reference ? referenceBottle(reference) ?? undefined : undefined,
 });
 /** Diffusion sous la surface des GLB (peau, cire), branchée au premier objet qui en porte. */
@@ -306,8 +308,8 @@ const FROST_DEFAULT = object?.barContents ? 0.6 : qs.has('c18') || object?.id.st
 const CO2_DEFAULT = object?.barContents?.bubbles ? 0.58 : settings.co2;
 /** Vitesse maximale du plateau tournant (tr/min), celle des curseurs `c-turn` et `c-live-turn` du gabarit. */
 const TURN_MAX = 10;
-/** Résolution de rendu : part de la résolution native (densité de l'écran bornée à 2). */
-const NATIVE_DPR = Math.min(window.devicePixelRatio, 2);
+/** Résolution de rendu : part de la résolution native (densité de l'écran bornée à 2, ou 1 sur GPU modeste). */
+const NATIVE_DPR = Math.min(window.devicePixelRatio, gpuTier.tier === 'modeste' ? 1 : 2);
 const rakingFromURL = qs.get('eclairage') === 'rasant';
 /** Ambiance de départ : celle du décor (atelier sombre), sinon 1. */
 // Fruits : ambiance et soleil baissés, le contre-jour et la lumière qui traverse les fruits portent l'image.
@@ -411,7 +413,7 @@ function saveState(): void {
 const dynRes = new DynamicResolution();
 const resAuto = (): boolean => S.res < 0.25;
 function syncPixelRatio(): void {
-  const ratio = NATIVE_DPR * (resAuto() || bs.image.upscalingActive ? 1 : S.res);
+  const ratio = NATIVE_DPR * (bs.image.upscalingActive ? 1 : resAuto() ? dynRes.scale : S.res);
   if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
 }
 /** Applique S.res. Peut reconstruire le graphe d'image : l'appelant attend `bs.image.prepare()` avant de s'y fier. */
@@ -2437,6 +2439,28 @@ const QUALITIES: readonly Quality[] = ['rapide', 'equilibre', 'eleve', 'cinema']
  */
 /** L'utilisateur a choisi un préréglage : la page ne l'abaisse plus d'elle-même. */
 let qualityTouched = false;
+/** Coûts fixes sauvegardés avant passage en Rapide, rétablis en quittant ce préréglage. */
+let fastOverrides: { samples: GlassSamples; backsideScale: number; caustics: boolean } | null = null;
+function applyQualityExtras(q: Quality): void {
+  if (q === 'rapide') {
+    fastOverrides ??= {
+      samples: bs.glass.samples,
+      backsideScale: bs.group.options.backsideResolutionScale,
+      caustics: bs.caustics.enabled,
+    };
+    bs.glass.samples = 1;
+    bs.manager.setGroupOptions(bs.group, { backsideResolutionScale: 0.5 });
+    if (bs.causticsMaps) bs.caustics.enabled = false;
+  } else if (fastOverrides) {
+    bs.glass.samples = fastOverrides.samples;
+    bs.manager.setGroupOptions(bs.group, { backsideResolutionScale: fastOverrides.backsideScale });
+    if (bs.causticsMaps && !bs.importedRoot.children.length) {
+      bs.caustics.enabled = fastOverrides.caustics;
+      if (fastOverrides.caustics) bs.scheduler.invalidate('caustiques');
+    }
+    fastOverrides = null;
+  }
+}
 function qualityFlags(q: Quality): Omit<Required<typeof ORIGIN_FLAGS>, 'lens' | 'lensDirt' | 'godrays' | 'gi' | 'contactShadows' | 'painterly'> {
   const ssr = ssrState.ok;
   switch (q) {
@@ -3115,6 +3139,7 @@ quick.segmented(qSec, 'Préréglage', [{ value: 'rapide', label: 'Rapide' }, { v
   const f = IMG.currentFlags;
   if (!f) return;
   qualityTouched = true;
+  applyQualityExtras(q);
   IMG.configure({ ...f, ...qualityFlags(q) });
   IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Préréglage : graphe d’image non compilé', e));
   engine.refresh();
@@ -3137,12 +3162,12 @@ quick.segmented(qSec, 'TAAU à résolution réduite', [{ value: 'standard', labe
   });
 quick.readout(qSec, 'Image calculée', () => {
   const d = renderer.getDrawingBufferSize(new Vector2());
-  if (!IMG.upscalingActive) return `${d.x} × ${d.y} px`;
+  if (!IMG.upscalingActive) return `${d.x} × ${d.y} px${resAuto() ? ` (auto, ${Math.round(dynRes.scale * 100)} %)` : ''}`;
   const k = IMG.renderScale;
   return `${Math.floor(d.x * k)} × ${Math.floor(d.y * k)} → ${d.x} × ${d.y} px${resAuto() ? ` (auto, ${Math.round(k * 100)} %)` : ''}`;
 });
 quick.readout(qSec, 'Mise à l’échelle', () => (IMG.upscalingActive ? 'suréchantillonnage temporel (TAAU)'
-  : S.res < 1 ? (resAuto() ? 'inactive sans anticrénelage temporel' : 'canevas réduit (anticrénelage temporel coupé)') : 'aucune'));
+  : S.res < 1 ? (resAuto() ? 'canevas réduit (auto, anticrénelage temporel coupé)' : 'canevas réduit (anticrénelage temporel coupé)') : 'aucune'));
 // Ombres et caustiques : cartes doublées en « Haute » (plus nettes, plus de mémoire vidéo). Tailles fixées à la
 // construction : la scène est reconstruite (rechargement, ?ombres=haute).
 quick.segmented(qSec, 'Ombres et caustiques', [{ value: 'standard', label: 'Standard' }, { value: 'haute', label: 'Haute' }] as const,
@@ -3155,7 +3180,7 @@ quick.segmented(qSec, 'Ombres et caustiques', [{ value: 'standard', label: 'Stan
   });
 // Ordre du volet : choisir le moteur, puis la qualité ; l'export vient en dernier, une fois l'image réglée.
 quick.root.append(exrSec);
-quick.readout(qSec, 'Mémoire des ombres et caustiques', () => `≈ ${Math.round(shadowCausticsMemory(SHADOWS_HQ, bs.causticsMaps) / 2 ** 20)} Mo${bs.causticsMaps ? '' : ' (scène sans caustiques)'}`);
+quick.readout(qSec, 'Mémoire des ombres et caustiques', () => `≈ ${Math.round(shadowCausticsMemory(SHADOWS_HQ, bs.causticsMaps, gpuTier.tier === 'modeste') / 2 ** 20)} Mo${bs.causticsMaps ? '' : ' (scène sans caustiques)'}`);
 quick.refreshAll();
 
 // Repli : un compilateur de shaders qui refuse celui des réflexions d'écran (FXC sous Windows, sans DXC) laisse un pipeline
@@ -3629,7 +3654,11 @@ if (renderSnapshot) {
 const qQuality = qs.get('qualite') as Quality | null;
 const startQuality: Quality | null = qQuality && QUALITIES.includes(qQuality) ? qQuality
   : gpuTier.tier === 'modeste' && !renderSnapshot?.flags ? 'equilibre' : null;
-if (startQuality && IMG.currentFlags) { IMG.configure({ ...IMG.currentFlags, ...qualityFlags(startQuality) }); engine.refresh(); quick.refreshAll(); }
+if (startQuality && IMG.currentFlags) {
+  applyQualityExtras(startQuality);
+  IMG.configure({ ...IMG.currentFlags, ...qualityFlags(startQuality) });
+  engine.refresh(); quick.refreshAll();
+}
 // Bokeh à couches séparées (+0,8 ms en 1080p sur RTX 4080, sans doute plusieurs ms sur un GPU intégré) : gardé par
 // défaut, sauf sur un GPU modeste où l'ancienne collecte suffit (rétablissable dans « Réglages de l'objectif »).
 if (gpuTier.tier === 'modeste' && !qs.has('bokehsplit')) { IMG.setBokehSplit(false); engine.refresh(); }
@@ -3704,25 +3733,34 @@ function loop(): void {
   if (cadenceProbe) probeCadence(frameMs);
 }
 // Vérification de la cadence après le démarrage : sur 120 images, intervalle médian au-delà de 30 ms (moins de 33 i/s)
-// en Élevé ou Cinéma → un cran plus bas (Équilibré, résolution automatique), une seule fois, avec de quoi revenir.
+// -> un cran plus bas (Élevé/Cinéma -> Équilibré -> Rapide, avec résolution automatique), avec de quoi revenir.
 // Jamais si l'utilisateur a choisi la qualité, ni en navigateur piloté (tests reproductibles).
 let cadenceProbe: number[] | null = navigator.webdriver || qQuality || renderSnapshot ? null : [];
 function probeCadence(frameMs: number): void {
-  if (!cadenceProbe || document.hidden) return;
+  if (!cadenceProbe || document.hidden || !IMG.ready) return;
   if (cadenceProbe.length === 0 && frameMs > 100) return;   // première image après la révélation : hors mesure
   cadenceProbe.push(frameMs);
   if (cadenceProbe.length < 120) return;
   const median = [...cadenceProbe].sort((a, b) => a - b)[60]!;
-  cadenceProbe = null;
   const q = quality(), f = IMG.currentFlags;
-  if (median <= 30 || qualityTouched || !f || (q !== 'eleve' && q !== 'cinema')) return;
-  const before = { flags: { ...f }, res: S.res };
-  IMG.configure({ ...f, ...qualityFlags('equilibre') });
+  if (median <= 30 || qualityTouched || !f || (q !== 'eleve' && q !== 'cinema' && q !== 'equilibre')) {
+    cadenceProbe = null;
+    return;
+  }
+  const nextQuality: Quality = q === 'equilibre' ? 'rapide' : 'equilibre';
+  const nextLabel = nextQuality === 'rapide' ? 'Rapide' : 'Équilibré';
+  // Si on descend en Équilibré, on réarme une fenêtre pour pouvoir descendre en Rapide si cela reste trop lent.
+  cadenceProbe = nextQuality === 'equilibre' ? [] : null;
+  const before = { flags: { ...f }, res: S.res, quality: q };
+  applyQualityExtras(nextQuality);
+  IMG.configure({ ...f, ...qualityFlags(nextQuality) });
   if (S.res === 1 && !qs.has('res')) { S.res = 0; applyResolution(); }
   IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Qualité adaptée : graphe d’image non compilé', e));
   engine.refresh();
-  toast(`Qualité abaissée à Équilibré : ${Math.round(1000 / median)} i/s mesurées`, { ms: 8000, action: { label: 'Rétablir', run: () => {
+  toast(`Qualité abaissée à ${nextLabel} : ${Math.round(1000 / median)} i/s mesurées`, { ms: 8000, action: { label: 'Rétablir', run: () => {
     qualityTouched = true;
+    cadenceProbe = null;
+    applyQualityExtras(before.quality);
     IMG.configure(before.flags);
     if (S.res !== before.res) { S.res = before.res; applyResolution(); }
     IMG.prepare().then(() => { engine.refresh(); quick.refreshAll(); }, (e: unknown) => console.warn('Qualité rétablie : graphe d’image non compilé', e));
@@ -3730,15 +3768,16 @@ function probeCadence(frameMs: number): void {
 }
 // Résolution dynamique : le régulateur reçoit l'intervalle entre images et, une image sur trois, le temps de travail GPU
 // de l'image (somme de ses passes, requêtes d'horodatage de three ; absent avec ?nots ou sans la fonction du GPU).
-// Seulement en mode Auto, pipeline prêt, onglet visible.
+// Fonctionne en mode Auto avec TAAU (échelle de la passe de scène) comme sans TRAA (pixelRatio du canevas).
 const gpuTime = new GpuFrameTime(renderer, !qs.has('nots'));
 let gpuSkip = 0;
-const regulated = (): boolean => resAuto() && IMG.upscalingActive && IMG.ready && !document.hidden && !S.wire;
+const regulated = (): boolean => resAuto() && IMG.ready && !document.hidden && !S.wire;
 function regulate(interval: number, gpu: number | null): void {
   if (!regulated()) return;
   const scale = dynRes.frame(interval, gpu);
   if (scale === null) return;
   IMG.setRenderScale(scale);
+  if (!IMG.upscalingActive) syncPixelRatio();
   if (!engineEl.hidden) quick.refreshAll();
 }
 if (!qs.has('noloop')) renderer.setAnimationLoop(loop);

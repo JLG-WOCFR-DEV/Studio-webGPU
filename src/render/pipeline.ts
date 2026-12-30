@@ -495,6 +495,13 @@ export class ImagePipeline {
   }
 
 
+  private asTexture(node: Node<'vec4'>): ReturnType<typeof convertToTexture> {
+    const src = convertToTexture(node);
+    // Seule la cible créée ici nous appartient. Une entrée déjà échantillonnable reste gérée par son étage.
+    if (src !== node && src.isRTTNode) this.owned.push(src);
+    return src;
+  }
+
   private build(f: Required<ImageFlags>): void {
     this.reflections?.configure(f.ssr);
     for (const n of this.owned) n.dispose?.();
@@ -545,6 +552,8 @@ export class ImagePipeline {
         resolutionScale: 0.5,
       });
       this.owned.push(ao);
+      // XeGTAO se cale sur le drawing buffer (pas sur depthPass) : suivre renderScale évite de tourner en 1:1 à 50 %.
+      this.scaled.push({ node: ao as unknown as ScaledStage['node'], factor: 0.5 });
       this.aoNode = ao as unknown as { radius: number; intensity: number };
       const xeAO = ao.getMaterialAONode();
       const matAO = sdfAO ? (xeAO as unknown as Node<'float'>).mul(sdfAO) as unknown as typeof xeAO : xeAO;
@@ -571,6 +580,7 @@ export class ImagePipeline {
     let node: Node<'vec4'> = color;
 
     if (f.ssr && this.mrtNewtonSSR) {
+      // SSRNode (et sa ColorPyramidNode) suivent déjà la taille de scenePass (donc renderScale) et tracent à 0.5x de ce G-buffer.
       const refl = newtonSSR(color, sp, {
         thickness: 0.15,
         roughnessCutoff: 0.6,
@@ -679,7 +689,7 @@ export class ImagePipeline {
     // Flou de mouvement par tuiles compute (McGuire/Guertin/Jimenez, three-advanced-techniques) : silhouettes propres et ciel corrigé.
     if (f.motionBlur) {
       const scale = this.motionScale.value as number;
-      const mb = tileMotionBlur(convertToTexture(node), depth, this.camera, {
+      const mb = tileMotionBlur(this.asTexture(node), depth, this.camera, {
         velocityNode: sp.getTextureNode('velocity'),
         shutterAngle: 180,
         samples: MOTION_SAMPLES,
@@ -703,7 +713,7 @@ export class ImagePipeline {
     // uniforms), décalage radial de R (vers l'extérieur) et de B (vers le centre) proportionnel au CoC : nul sur le net.
     // Chaque étage lit la sortie du précédent : le bloom part de l'image aberrée (sinon il écraserait l'aberration).
     if (f.chroma) {
-      const src = convertToTexture(node);
+      const src = this.asTexture(node);
       const viewZ = sp.getViewZNode();
       // Fond sans géométrie (profondeur 1) : traité comme net. Sinon ses pixels, au CoC maximal, iraient chercher l'encre
       // voisine et borderaient de couleur le texte posé dans le plan net (mesuré : liseré jaune/cyan).
@@ -718,7 +728,7 @@ export class ImagePipeline {
     }
 
     if (f.bloom) {
-      const src = convertToTexture(node);
+      const src = this.asTexture(node);
       // Bloom 8 passes (three-advanced-techniques) : parité visuelle > 62 dB avec BloomNode 12 passes, −13 % temps GPU.
       const b = fastBloom(src, {
         strength: this.bloomStrength.value as number,
@@ -739,9 +749,7 @@ export class ImagePipeline {
     if (f.lens) node = lensOptics(node, this.lens.u);
 
     if (f.painterly) {
-      const src = convertToTexture(node);
-      // Seule la cible créée ici nous appartient. Une entrée déjà échantillonnable reste gérée par son étage.
-      if (src !== node && src.isRTTNode) this.owned.push(src);
+      const src = this.asTexture(node);
       node = painterly(src, this.painterlyIntensity);
     }
 
